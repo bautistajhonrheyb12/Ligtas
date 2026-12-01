@@ -1,23 +1,43 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { PhoneInput } from '../components/PhoneInput.jsx'
 import { isValidMobile } from '../lib/phone.js'
-import { sendPasswordReset, signInWithGoogle } from '../lib/supabase.js'
+import { isNetworkError, sendPasswordReset, signInWithGoogle } from '../lib/supabase.js'
 import { AuthBrand, Icon, Logo, PasswordChecklist, passwordProblem } from '../lib/ui.jsx'
 import { LEGAL_VERSION, privacyUrl, termsUrl } from '../lib/legal.js'
 import { GOOGLE_CLIENT_ID, loadGoogleButton, makeNonce } from '../lib/googleSignIn.js'
+import { isDarkLook } from '../lib/theme.js'
 
+// Names and descriptions are in lib/i18n.js.
 const roles = [
-  { id: 'citizen', name: 'Citizen', description: 'Stay informed, report incidents, and receive important alerts.', icon: 'citizen' },
-  { id: 'rescuer', name: 'Rescuer', description: 'Coordinate operations, manage reports, and assist communities.', icon: 'rescue' },
-  { id: 'admin', name: 'Admin', description: 'Coordinate alerts, review reports, and manage community safety information.', icon: 'admin' },
+  { id: 'citizen', name: 'roleCitizen', description: 'roleCitizenText' },
+  { id: 'rescuer', name: 'roleRescuer', description: 'roleRescuerText' },
+  { id: 'admin', name: 'roleAdmin', description: 'roleAdminText' },
 ]
 
 // One short line under the title: what the citizen gets, or who may sign in
 // to a staff account.
 const TAGLINES = {
-  citizen: { login: 'Hazards, alerts and help for Santa Maria, Bulacan.', signup: 'Free for residents of Santa Maria, Bulacan.' },
-  rescuer: { login: 'For rescue teams. Accounts are created by the administrator.' },
-  admin: { login: 'For authorized staff. You will also need a code from your authenticator app.' },
+  citizen: { login: 'tagCitizenLogin', signup: 'tagCitizenSignup' },
+  rescuer: { login: 'tagRescuer' },
+  admin: { login: 'tagAdmin' },
+}
+
+// A message to show: { key, vars } from lib/i18n.js (translated when shown, so
+// it follows a language switch) or { text } as the server sent it.
+const keyed = (key, vars) => ({ key, vars })
+// Supabase's sign-in errors in plain words; unknown ones are shown as sent.
+function signInMessage(error, mode) {
+  if (error?.messageKey) return keyed(error.messageKey, error.messageVars)
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  if (/email rate limit exceeded|too many requests|rate limit/i.test(message)) {
+    if (mode === 'signup') console.warn('Supabase limited sign-up emails. For development, turn off email confirmations in Supabase Authentication settings; for production, set up custom SMTP (SETUP.md).')
+    return keyed(mode === 'signup' ? 'errTooManySignups' : 'errTooManyTries')
+  }
+  if (/invalid login credentials/i.test(message)) return keyed('errWrongPassword')
+  if (/email not confirmed/i.test(message)) return keyed('errEmailNotConfirmed')
+  if (/already (been )?registered/i.test(message)) return keyed('errAlreadyRegistered')
+  if (isNetworkError(error)) return keyed('loadErrorNetwork')
+  return message ? { text: message } : keyed('errSignInFailed')
 }
 
 const GoogleMark = () => <svg class="google-mark" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
@@ -31,7 +51,7 @@ const GoogleMark = () => <svg class="google-mark" viewBox="0 0 48 48" width="20"
 // so its sign-in window names LIGTAS's address. Until it has loaded, or if it
 // cannot load (no signal, blocked), LIGTAS's own button is shown and signs in
 // the older way, through the Supabase address.
-function GoogleSignIn({ busy, onCredential, onFallback }) {
+function GoogleSignIn({ busy, onCredential, onFallback, t, lang }) {
   const holderRef = useRef(null)
   const onCredentialRef = useRef(onCredential)
   onCredentialRef.current = onCredential
@@ -42,6 +62,7 @@ function GoogleSignIn({ busy, onCredential, onFallback }) {
     Promise.all([loadGoogleButton(), makeNonce()])
       .then(([google, nonce]) => {
         if (!isActive || !holderRef.current) return
+        holderRef.current.replaceChildren()
         google.accounts.id.initialize({
           client_id: GOOGLE_CLIENT_ID,
           nonce: nonce.hashed,
@@ -53,32 +74,33 @@ function GoogleSignIn({ busy, onCredential, onFallback }) {
         const width = Math.round(holderRef.current.getBoundingClientRect().width)
         google.accounts.id.renderButton(holderRef.current, {
           type: 'standard',
-          theme: 'outline',
+          // Google's own dark button in the dark look.
+          theme: isDarkLook() ? 'filled_black' : 'outline',
           size: 'large',
           text: 'continue_with',
           shape: 'rectangular',
           logo_alignment: 'center',
-          locale: 'en',
+          locale: lang === 'tl' ? 'fil' : 'en',
           width: Math.max(200, Math.min(400, width)),
         })
         setStatus('ready')
       })
       .catch(() => { if (isActive) setStatus('fallback') })
     return () => { isActive = false }
-  }, [])
+  }, [lang])
 
   return <div class={`google-signin is-${status}${busy ? ' is-busy' : ''}`}>
     <div class="google-signin-button" ref={holderRef} />
     {status !== 'ready' && <button type="button" class="google-button" onClick={onFallback} disabled={status === 'loading' || busy}>
       {busy ? <span class="btn-spinner" aria-hidden="true" /> : <GoogleMark />}
-      {busy ? 'Opening Google…' : 'Continue with Google'}
+      {busy ? t('openingGoogle') : t('continueGoogle')}
     </button>}
-    {busy && status === 'ready' && <p class="google-signin-status" role="status"><span class="btn-spinner" aria-hidden="true" /> Signing in with Google…</p>}
+    {busy && status === 'ready' && <p class="google-signin-status" role="status"><span class="btn-spinner" aria-hidden="true" /> {t('signingInGoogle')}</p>}
   </div>
 }
 
 function RoleIcon({ type }) {
-  return <span class="role-icon-placeholder"><img src={`/roles/${type}.png`} alt={`${type} icon`} onError={(event) => { event.currentTarget.style.display = 'none' }} /></span>
+  return <span class="role-icon-placeholder"><img src={`/roles/${type}.png`} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} /></span>
 }
 
 export function AuthScreen({
@@ -92,6 +114,9 @@ export function AuthScreen({
   onLogin,
   onGoogleCredential,
   authMessage,
+  lang,
+  setLang,
+  t,
 }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -104,8 +129,12 @@ export function AuthScreen({
   const [isOpeningGoogle, setIsOpeningGoogle] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const say = (message) => !message ? '' : typeof message === 'string' ? message : message.key ? t(message.key, message.vars) : message.text
+  // A message shown in one language is cleared when the language changes.
+  useEffect(() => { setError(null); setNotice(null) }, [lang])
+  const languageButton = <button type="button" class="auth-lang" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={15} /> {t('langToggle')}</button>
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const visibleRoles = showAdmin ? roles : roles.filter((item) => item.id !== 'admin')
@@ -113,36 +142,36 @@ export function AuthScreen({
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    setError('')
-    setNotice('')
+    setError(null)
+    setNotice(null)
 
     if (!email || !password) {
-      setError('Please fill in all fields')
+      setError(keyed('errFillAll'))
       return
     }
 
     if (mode === 'signup' && password !== confirmPassword) {
-      setError('Passwords do not match')
+      setError(keyed('errPasswordsDiffer'))
       return
     }
 
-    if (mode === 'signup' && passwordProblem(password)) {
-      setError(passwordProblem(password))
+    if (mode === 'signup' && passwordProblem(password, lang)) {
+      setError({ text: passwordProblem(password, lang) })
       return
     }
 
     if (mode === 'signup' && displayName.trim().length < 2) {
-      setError('Please enter your name')
+      setError(keyed('errEnterName'))
       return
     }
 
     if (mode === 'signup' && phone && !isValidMobile(phone)) {
-      setError('Enter the 10 digits after +63, for example 917 123 4567')
+      setError(keyed('phoneFormatHint'))
       return
     }
 
     if (mode === 'signup' && !agreedToTerms) {
-      setError('Please agree to the Terms of Use and Privacy Policy to create an account.')
+      setError(keyed('errAgreeTerms'))
       return
     }
 
@@ -155,37 +184,28 @@ export function AuthScreen({
         termsVersion: LEGAL_VERSION,
       })
       if (result?.confirmationRequired) {
-        setNotice('Check your email to confirm your account before signing in.')
+        setNotice(keyed('confirmEmailNotice'))
       }
     } catch (submitError) {
-      const message = submitError instanceof Error ? submitError.message : ''
-      if (/email rate limit exceeded|too many requests/i.test(message)) {
-        setError(
-          mode === 'signup'
-            ? 'Supabase has temporarily limited confirmation emails. Stop retrying sign-up. For development, disable email confirmations in Supabase Authentication settings; before production, configure custom SMTP.'
-            : 'Supabase has temporarily limited authentication requests. Wait before trying again.'
-        )
-      } else {
-        setError(message || 'Authentication failed. Please try again.')
-      }
+      setError(signInMessage(submitError, mode))
     } finally {
       setIsSubmitting(false)
     }
   }
 
   const resetPassword = async () => {
-    setError('')
-    setNotice('')
+    setError(null)
+    setNotice(null)
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError('Enter your email above first, then tap Forgot password again.')
+      setError(keyed('errResetNeedsEmail'))
       return
     }
     setIsSendingReset(true)
     try {
       await sendPasswordReset(email.trim())
-      setNotice('If that email has an account, a reset link is on its way. Open it on this device.')
+      setNotice(keyed('resetLinkSent'))
     } catch (resetError) {
-      setError(resetError.message)
+      setError(signInMessage(resetError, 'login'))
     } finally {
       setIsSendingReset(false)
     }
@@ -193,13 +213,13 @@ export function AuthScreen({
 
   // Google's button handed over its signed token: finish signing in here.
   const finishGoogleSignIn = async (token, nonce) => {
-    setError('')
-    setNotice('')
+    setError(null)
+    setNotice(null)
     setIsOpeningGoogle(true)
     try {
       await onGoogleCredential(token, nonce)
     } catch (googleError) {
-      setError(googleError.message)
+      setError(signInMessage(googleError, 'login'))
     } finally {
       setIsOpeningGoogle(false)
     }
@@ -208,13 +228,13 @@ export function AuthScreen({
   // The older way (when Google's button cannot load): leaves the page for
   // Google; the app finishes signing in when it comes back.
   const continueWithGoogle = async () => {
-    setError('')
-    setNotice('')
+    setError(null)
+    setNotice(null)
     setIsOpeningGoogle(true)
     try {
       await signInWithGoogle()
     } catch (googleError) {
-      setError(googleError.message)
+      setError(signInMessage(googleError, 'login'))
       setIsOpeningGoogle(false)
     }
   }
@@ -225,8 +245,9 @@ export function AuthScreen({
 
         <div class="auth-top">
           <button class="back-button" onClick={onClose}>
-            ← Back
+            ← {t('back')}
           </button>
+          {languageButton}
         </div>
 
         <div class="auth-intro">
@@ -236,12 +257,12 @@ export function AuthScreen({
           <h2>LIGTAS</h2>
 
           <p>
-            Choose how you want to access the system.
+            {t('chooseAccess')}
           </p>
 
         </div>
 
-        {authMessage && <div class="form-error">{authMessage}</div>}
+        {authMessage && <div class="form-error">{say(authMessage)}</div>}
 
         <div class={`role-list role-list--${visibleRoles.length}`}>
 
@@ -259,13 +280,13 @@ export function AuthScreen({
 
               <div class="role-card-copy">
 
-                <b>{item.name}</b>
+                <b>{t(item.name)}</b>
 
-                <small>{item.description}</small>
+                <small>{t(item.description)}</small>
 
               </div>
 
-              <span class="role-card-cta"><span>Continue</span><Icon name="arrow" size={18} /></span>
+              <span class="role-card-cta"><span>{t('continue')}</span><Icon name="arrow" size={18} /></span>
 
             </button>
 
@@ -274,8 +295,8 @@ export function AuthScreen({
         </div>
 
         <p class="auth-legal">
-          <a href={termsUrl} target="_blank" rel="noopener">Terms of Use</a>
-          <a href={privacyUrl} target="_blank" rel="noopener">Privacy Policy</a>
+          <a href={termsUrl} target="_blank" rel="noopener">{t('navTerms')}</a>
+          <a href={privacyUrl} target="_blank" rel="noopener">{t('navPrivacy')}</a>
         </p>
 
       </section>
@@ -291,50 +312,50 @@ export function AuthScreen({
 <div class={`login-card login-card--${selectedRole.id}`}>
 
 <AuthBrand />
-<h2 class="auth-title">{mode === 'signup' ? 'Create your account' : `${selectedRole.name} sign in`}</h2>
+<h2 class="auth-title">{mode === 'signup' ? t('createAccountTitle') : t('signInAs', { role: t(selectedRole.name) })}</h2>
 <p class={`auth-tagline${selectedRole.id !== 'citizen' ? ' is-restricted' : ''}`}>
   {selectedRole.id !== 'citizen' && <Icon name="shield" size={15} />}
-  {TAGLINES[selectedRole.id][mode] ?? TAGLINES[selectedRole.id].login}
+  {t(TAGLINES[selectedRole.id][mode] ?? TAGLINES[selectedRole.id].login)}
 </p>
 
 <form onSubmit={handleSubmit}>
 
-{error && <div class="form-error" role="alert" key={error}>{error}</div>}
-{authMessage && <div class="form-error" key={authMessage}>{authMessage}</div>}
-{notice && <div class="form-notice" role="status">{notice}</div>}
+{error && <div class="form-error" role="alert" key={say(error)}>{say(error)}</div>}
+{authMessage && <div class="form-error" key={say(authMessage)}>{say(authMessage)}</div>}
+{notice && <div class="form-notice" role="status">{say(notice)}</div>}
 
 {mode === 'signup' && <div class="signup-details field-reveal">
   <label>
-    FULL NAME
+    {t('fullName')}
     <div class="input-group input-group--plain">
-      <input type="text" name="name" autoComplete="name" required minLength="2" maxLength="80" placeholder="e.g. Juan Dela Cruz" value={displayName} onInput={(e) => setDisplayName(e.currentTarget.value)} />
+      <input type="text" name="name" autoComplete="name" required minLength="2" maxLength="80" placeholder={t('fullNameExample')} value={displayName} onInput={(e) => setDisplayName(e.currentTarget.value)} />
     </div>
   </label>
   <div class="signup-row">
     <label>
-      BARANGAY
+      {t('barangayLabel')}
       <div class="input-group input-group--plain">
-        <input type="text" name="barangay" autoComplete="address-level3" maxLength="80" placeholder="e.g. Poblacion" value={barangay} onInput={(e) => setBarangay(e.currentTarget.value)} />
+        <input type="text" name="barangay" autoComplete="address-level3" maxLength="80" placeholder={t('barangayExample')} value={barangay} onInput={(e) => setBarangay(e.currentTarget.value)} />
       </div>
     </label>
     <label>
-      MOBILE NUMBER
-      <PhoneInput class="input-group phone-field" name="phone" title="Enter the 10 digits after +63, for example 917 123 4567" value={phone} onChange={setPhone} />
+      {t('mobileLabel')}
+      <PhoneInput class="input-group phone-field" name="phone" title={t('phoneFormatHint')} value={phone} onChange={setPhone} />
     </label>
   </div>
-  <p class="signup-help">Responders use your number to call you back about your reports. You can change these later.</p>
+  <p class="signup-help">{t('signupHelp')}</p>
 </div>}
 
 <label>
 
-EMAIL
+{t('emailLabel')}
 
 <div class="input-group">
 
 <div class="input-icon">
 
 <img
-    src="/icons/email.png"
+    src="/icons/email.png" width="32" height="32"
     alt=""
 />
 
@@ -345,7 +366,7 @@ type="email"
 name="email"
 autoComplete={mode === 'signup' ? 'email' : 'username'}
 required
-placeholder="Enter your email"
+placeholder={t('emailPlaceholder')}
 value={email}
 onInput={(e) => setEmail(e.currentTarget.value)}
 />
@@ -356,14 +377,14 @@ onInput={(e) => setEmail(e.currentTarget.value)}
 
 <label>
 
-PASSWORD
+{t('passwordLabel')}
 
 <div class="input-group">
 
 <div class="input-icon">
 
 <img
-    src="/icons/lock.png"
+    src="/icons/lock.png" width="26" height="26"
     alt=""
 />
 
@@ -373,7 +394,7 @@ type={showPassword ? "text" : "password"}
 name="password"
 autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
 required
-placeholder="Enter your password"
+placeholder={t('passwordPlaceholder')}
 value={password}
 onInput={(e) => setPassword(e.currentTarget.value)}
 />
@@ -381,7 +402,7 @@ onInput={(e) => setPassword(e.currentTarget.value)}
 <button
 type="button"
 class={`eye-button ${showPassword ? 'is-visible' : ''}`}
-aria-label={showPassword ? 'Hide password' : 'Show password'}
+aria-label={showPassword ? t('hidePassword') : t('showPassword')}
 aria-pressed={showPassword}
 onClick={(e) => {
   e.preventDefault()
@@ -390,8 +411,8 @@ onClick={(e) => {
 >
 
 <img
-    src={showPassword ? '/icons/eye.png' : '/icons/eye-off.png'}
-    alt={showPassword ? 'Hide password' : 'Show password'}
+    src={showPassword ? '/icons/eye.png' : '/icons/eye-off.png'} width="48" height="48"
+    alt=""
 />
 
 </button>
@@ -400,19 +421,19 @@ onClick={(e) => {
 
 </label>
 
-{mode === 'signup' && <PasswordChecklist password={password} />}
+{mode === 'signup' && <PasswordChecklist password={password} lang={lang} />}
 
 {mode === 'signup' && (
 <label class="field-reveal">
 
-CONFIRM PASSWORD
+{t('confirmPasswordLabel')}
 
 <div class="input-group">
 
 <div class="input-icon">
 
 <img
-    src="/icons/lock.png"
+    src="/icons/lock.png" width="26" height="26"
     alt=""
 />
 
@@ -422,7 +443,7 @@ type={showConfirmPassword ? "text" : "password"}
 name="confirm-password"
 autoComplete="new-password"
 required
-placeholder="Confirm your password"
+placeholder={t('confirmPasswordPlaceholder')}
 value={confirmPassword}
 onInput={(e) => setConfirmPassword(e.currentTarget.value)}
 />
@@ -430,7 +451,7 @@ onInput={(e) => setConfirmPassword(e.currentTarget.value)}
 <button
   type="button"
   class={`eye-button ${showConfirmPassword ? 'is-visible' : ''}`}
-  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+  aria-label={showConfirmPassword ? t('hideConfirmPassword') : t('showConfirmPassword')}
   aria-pressed={showConfirmPassword}
   onClick={(e) => {
     e.preventDefault()
@@ -438,8 +459,8 @@ onInput={(e) => setConfirmPassword(e.currentTarget.value)}
   }}
 >
   <img
-    src={showConfirmPassword ? '/icons/eye.png' : '/icons/eye-off.png'}
-    alt={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+    src={showConfirmPassword ? '/icons/eye.png' : '/icons/eye-off.png'} width="48" height="48"
+    alt=""
   />
 </button>
 
@@ -450,12 +471,12 @@ onInput={(e) => setConfirmPassword(e.currentTarget.value)}
 
 {mode === 'signup' && <label class="terms-check field-reveal">
   <input type="checkbox" name="terms" checked={agreedToTerms} onChange={(e) => setAgreedToTerms(e.currentTarget.checked)} />
-  <span>I agree to the <a href={termsUrl} target="_blank" rel="noopener">Terms of Use</a> and <a href={privacyUrl} target="_blank" rel="noopener">Privacy Policy</a>.</span>
+  <span>{t('agreePre')}<a href={termsUrl} target="_blank" rel="noopener">{t('navTerms')}</a>{t('agreeAnd')}<a href={privacyUrl} target="_blank" rel="noopener">{t('navPrivacy')}</a>{t('agreePost')}</span>
 </label>}
 
 {mode === 'login' && <button type="button" class="forgot-password" onClick={resetPassword} disabled={isSendingReset}>
 
-{isSendingReset ? 'Sending reset link…' : 'Forgot password?'}
+{isSendingReset ? t('sendingResetLink') : t('forgotPassword')}
 
 </button>}
 
@@ -466,7 +487,7 @@ disabled={isSubmitting}
 >
 
 {isSubmitting && <span class="btn-spinner" aria-hidden="true" />}
-{isSubmitting ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Log in'}
+{isSubmitting ? t('pleaseWait') : mode === 'signup' ? t('createAccount') : t('logIn')}
 
 </button>
 
@@ -480,25 +501,25 @@ disabled={isSubmitting}
 
 <span></span>
 
-OR
+{t('orDivider')}
 
 <span></span>
 
 </div>
 
-<GoogleSignIn busy={isOpeningGoogle} onCredential={finishGoogleSignIn} onFallback={continueWithGoogle} />
+<GoogleSignIn busy={isOpeningGoogle} onCredential={finishGoogleSignIn} onFallback={continueWithGoogle} t={t} lang={lang} />
 
 <p class="signup-text">
 
-{mode === 'signup' ? 'Already have an account?' : "Don't have an account?"}
+{mode === 'signup' ? t('haveAccount') : t('noAccount')}
 
 <button
 type="button"
 class="signup-link"
-onClick={() => { setError(''); setNotice(''); onModeChange(mode === 'signup' ? 'login' : 'signup') }}
+onClick={() => { setError(null); setNotice(null); onModeChange(mode === 'signup' ? 'login' : 'signup') }}
 >
 
-{mode === 'signup' ? 'Log in' : 'Sign up'}
+{mode === 'signup' ? t('logIn') : t('signUp')}
 
 </button>
 
@@ -508,15 +529,16 @@ onClick={() => { setError(''); setNotice(''); onModeChange(mode === 'signup' ? '
 
 )}
 
-<nav class="auth-switch" aria-label="Leave sign-in">
-  <button type="button" onClick={onBack}><Icon name="back" size={15} /> Change role</button>
-  <button type="button" onClick={onClose}>Back to home</button>
+<nav class="auth-switch" aria-label={t('leaveSignIn')}>
+  <button type="button" onClick={onBack}><Icon name="back" size={15} /> {t('changeRole')}</button>
+  <button type="button" onClick={onClose}>{t('backToHome')}</button>
+  {languageButton}
 </nav>
 
 {/* Sign-up links them in the agreement box above. */}
 {mode === 'login' && <p class="auth-legal">
-  <a href={termsUrl} target="_blank" rel="noopener">Terms of Use</a>
-  <a href={privacyUrl} target="_blank" rel="noopener">Privacy Policy</a>
+  <a href={termsUrl} target="_blank" rel="noopener">{t('navTerms')}</a>
+  <a href={privacyUrl} target="_blank" rel="noopener">{t('navPrivacy')}</a>
 </p>}
 
 </div>

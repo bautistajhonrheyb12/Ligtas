@@ -16,6 +16,7 @@ import {
 } from './lib/supabase.js'
 import { rescueHotline } from './lib/hotlines.js'
 import { Icon, Logo } from './lib/ui.jsx'
+import { useLanguage } from './lib/i18n.js'
 import { LEGAL_VERSION, privacyUrl, termsUrl } from './lib/legal.js'
 import { TermsGate } from './components/TermsGate.jsx'
 import { InstallButton } from './components/PhoneSetup.jsx'
@@ -40,6 +41,9 @@ import './enhance.css'
 import './account.css'
 import './alerts.css'
 import './centers.css'
+import './states.css'
+import './touch.css'
+import './dark.css'
 
 // Each dashboard (and the map library) downloads only when that role signs in,
 // which keeps the first page light on slow mobile connections.
@@ -49,19 +53,34 @@ const dashboardLoaders = {
   admin: () => import('./screens/AdminDashboard.jsx').then((module) => module.AdminDashboard),
 }
 
+// The map pictures come from OpenStreetMap: connecting to it while the
+// dashboard itself downloads saves that wait before the map shows. Only for
+// people who are signed in; the landing page has no map.
+let tileServerConnected = false
+function connectToTileServer() {
+  if (tileServerConnected) return
+  tileServerConnected = true
+  const link = document.createElement('link')
+  link.rel = 'preconnect'
+  link.href = 'https://tile.openstreetmap.org'
+  document.head.append(link)
+}
+
 function useDashboard(role) {
   const [loaded, setLoaded] = useState({ role: null, component: null, error: '' })
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!role) return undefined
+    connectToTileServer()
     let isMounted = true
     dashboardLoaders[role]()
       .then((component) => { if (isMounted) setLoaded({ role, component, error: '' }) })
-      .catch(() => { if (isMounted) setLoaded({ role, component: null, error: 'Could not load this screen. Check your connection and try again.' }) })
+      .catch(() => { if (isMounted) setLoaded({ role, component: null, error: 'screenLoadFailed' }) })
     return () => { isMounted = false }
   }, [role, attempt])
 
+  // error: a key in lib/i18n.js.
   const isCurrent = loaded.role === role
   return {
     Dashboard: isCurrent ? loaded.component : null,
@@ -83,16 +102,24 @@ const wasGoogleSignIn = takeGoogleSignIn()
 // When Google sign-in is cancelled or an email link has expired, Supabase sends
 // the person back with the reason in the address. Read it before anything else
 // changes the URL.
+// Messages are { key, vars } for lib/i18n.js, translated when shown.
+const message = (key, vars) => ({ key, vars })
+// An error whose message is shown translated on the sign-in screen.
+const keyedError = (key, vars) => Object.assign(new Error(key), { messageKey: key, messageVars: vars })
 const returnError = (() => {
   const params = new URLSearchParams(`${window.location.search.slice(1)}&${window.location.hash.slice(1)}`)
   const reason = params.get('error_description') ?? params.get('error')
-  if (!reason) return ''
+  if (!reason) return null
   window.history.replaceState(null, '', window.location.pathname)
-  if (!wasGoogleSignIn) return `That link didn't work: ${reason}. Request a new one and try again.`
-  return params.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : `Google sign-in didn't finish: ${reason}`
+  if (!wasGoogleSignIn) return message('linkFailed', { reason })
+  return params.get('error') === 'access_denied' ? message('googleCancelled') : message('googleDidNotFinish', { reason })
 })()
 
 export function App() {
+  // The landing page, About, sign-in, two-step and password reset share one
+  // language choice; the dashboards read the same saved choice.
+  const { lang, setLang, t } = useLanguage()
+  const toggleLang = () => setLang(lang === 'en' ? 'tl' : 'en')
   const [active, setActive] = useState(0)
   const [isStaffAccess, setIsStaffAccess] = useState(isStaffAddress)
   const [showAuth, setShowAuth] = useState(() => isStaffAddress() || Boolean(returnError))
@@ -114,6 +141,7 @@ export function App() {
   // 'enroll' or 'challenge' while an admin still has to pass two-step sign-in.
   const [twoStep, setTwoStep] = useState(null)
   const slide = slides[active]
+  const slideText = t('landingSlides')[active]
   const dashboard = useDashboard(isAuthenticated ? userRole : null)
   // The Terms and Privacy pages (long, in two languages) download only when opened.
   const [legalPage, setLegalPage] = useState({ Page: null, error: '' })
@@ -121,7 +149,7 @@ export function App() {
     if (!legalDoc || legalPage.Page) return
     import('./screens/LegalPage.jsx')
       .then((module) => setLegalPage({ Page: module.LegalPage, error: '' }))
-      .catch(() => setLegalPage({ Page: null, error: 'Could not load this page. Check your connection and try again.' }))
+      .catch(() => setLegalPage({ Page: null, error: 'pageLoadFailed' }))
   }, [legalDoc])
 
   // Admins only reach their dashboard after the authenticator code step.
@@ -146,7 +174,7 @@ export function App() {
     let user
     if (mode === 'signup') {
       if (roleId !== 'citizen') {
-        throw new Error('Only citizen accounts can be created through sign-up.')
+        throw keyedError('errCitizenSignupOnly')
       }
 
       const { data, error } = await supabase.auth.signUp({
@@ -176,9 +204,9 @@ export function App() {
 
     if (actualRole !== roleId) {
       await supabase.auth.signOut({ scope: 'local' })
-      throw new Error(actualRole === 'admin'
-        ? 'This account cannot sign in here. Use the staff sign-in link.'
-        : `This account is registered as ${actualRole}. Choose that role to sign in.`)
+      throw actualRole === 'admin'
+        ? keyedError('errStaffLinkOnly')
+        : keyedError('errWrongRole', { role: t({ citizen: 'roleCitizen', rescuer: 'roleRescuer' }[actualRole] ?? actualRole) })
     }
 
     try {
@@ -209,7 +237,7 @@ export function App() {
     // Google is linked to the same email address.
     if (role !== 'citizen') {
       await supabase.auth.signOut({ scope: 'local' })
-      throw new Error('Google sign-in is for citizen accounts only. Sign in with your email and password instead.')
+      throw keyedError('errGoogleCitizensOnly')
     }
     await completeSignIn(role)
     setAuthMessage('')
@@ -219,13 +247,13 @@ export function App() {
   const handleSignOut = async () => {
     const { error } = await supabase.auth.signOut({ scope: 'local' })
     if (error) {
-      setAuthMessage(`Could not sign out: ${error.message}`)
+      setAuthMessage(message('errSignOut', { message: error.message }))
       return
     }
     clearCachedData()
     setIsAuthenticated(false)
     setUserRole(null)
-    setAuthMessage('')
+    setAuthMessage(null)
   }
 
   useEffect(() => {
@@ -265,7 +293,7 @@ export function App() {
       if (error) {
         userId = isNetworkError(error) ? savedSignInUserId() : null
         if (!userId) {
-          setAuthMessage(`Could not restore your session: ${error.message}`)
+          setAuthMessage(message('errRestoreSession', { message: error.message }))
           return
         }
       }
@@ -274,7 +302,7 @@ export function App() {
       try {
         const role = await getProfileRole(userId)
         if (!data?.session && role === 'admin') {
-          if (isMounted) setAuthMessage('You are offline. Connect to the internet to open the admin dashboard.')
+          if (isMounted) setAuthMessage(message('errAdminOffline'))
           return
         }
         // Rescuer and admin accounts must use their email and password, even
@@ -282,7 +310,7 @@ export function App() {
         if (role !== 'citizen' && data?.session && isGoogleSession(data.session)) {
           await supabase.auth.signOut({ scope: 'local' })
           if (isMounted) {
-            setAuthMessage('Google sign-in is for citizen accounts only. Sign in with your email and password instead.')
+            setAuthMessage(message('errGoogleCitizensOnly'))
             setShowAuth(true)
           }
           return
@@ -297,13 +325,13 @@ export function App() {
         if (!isNetworkError(profileError)) await supabase.auth.signOut({ scope: 'local' })
         if (isMounted) {
           setAuthMessage(isNetworkError(profileError)
-            ? 'You are offline, and LIGTAS has not been opened on this phone while signed in. Connect to the internet and try again.'
+            ? message('errNeverOpenedOffline')
             : profileError.message)
           setShowAuth(true)
         }
       }
     }).catch((sessionError) => {
-      if (isMounted) setAuthMessage(`Could not restore your session: ${sessionError.message}`)
+      if (isMounted) setAuthMessage(message('errRestoreSession', { message: sessionError.message }))
     }).finally(() => {
       if (isMounted) setIsRestoring(false)
     })
@@ -327,8 +355,8 @@ export function App() {
       isEnding = true
       await supabase.auth.signOut({ scope: 'local' })
       setAuthMessage(userRole === 'citizen'
-        ? `You were signed out on this phone, so please sign in again. Any report you were sending is saved and will be sent after you sign in. In an emergency, call ${rescueHotline.name} at ${rescueHotline.display}.`
-        : 'You were signed out because this session was ended on another device or by an admin.')
+        ? message('signedOutCitizen', { name: rescueHotline.name, number: rescueHotline.display })
+        : message('signedOutStaff'))
       setAuthRole(userRole === 'admin' ? null : userRole)
       setAuthMode('login')
       setShowAuth(true)
@@ -414,55 +442,57 @@ export function App() {
     window.history.replaceState(null, '', window.location.pathname)
     setLegalDoc(null)
   }
-  if (isRecoveringPassword) return <main class="site auth-site"><ResetPasswordScreen onDone={() => setIsRecoveringPassword(false)} onCancel={() => { setIsRecoveringPassword(false); handleSignOut() }} /></main>
-  if (twoStep) return <main class="site auth-site"><TwoStepScreen mode={twoStep} onVerified={() => completeSignIn('admin')} onCancel={() => { setTwoStep(null); handleSignOut() }} /></main>
+  if (isRecoveringPassword) return <main class="site auth-site"><ResetPasswordScreen lang={lang} setLang={setLang} t={t} onDone={() => setIsRecoveringPassword(false)} onCancel={() => { setIsRecoveringPassword(false); handleSignOut() }} /></main>
+  if (twoStep) return <main class="site auth-site"><TwoStepScreen lang={lang} setLang={setLang} t={t} mode={twoStep} onVerified={() => completeSignIn('admin')} onCancel={() => { setTwoStep(null); handleSignOut() }} /></main>
   if (legalDoc) {
     if (legalPage.Page) return <main class="site legal-site"><legalPage.Page doc={legalDoc} onBack={leaveLegal} /></main>
-    return <main class="app-splash" aria-busy={!legalPage.error} aria-label="Loading LIGTAS">
+    return <main class="app-splash" aria-busy={!legalPage.error} aria-label={t('loadingApp')}>
       <Logo />
       {legalPage.error
-        ? <><p class="app-splash-error" role="alert">{legalPage.error}</p><button type="button" class="primary" onClick={leaveLegal}>Back</button></>
+        ? <><p class="app-splash-error" role="alert">{t(legalPage.error)}</p><button type="button" class="primary" onClick={leaveLegal}>{t('back')}</button></>
         : <span class="btn-spinner" aria-hidden="true" />}
     </main>
   }
-  if (isRestoring) return <main class="app-splash" aria-busy="true" aria-label="Loading LIGTAS"><Logo /><span class="btn-spinner" aria-hidden="true" /></main>
-  if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(''); setAuthRole(role) }} onModeChange={setAuthMode} onBack={() => setAuthRole(null)} onClose={() => setShowAuth(false)} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} /></main>
+  if (isRestoring) return <main class="app-splash" aria-busy="true" aria-label={t('loadingApp')}><Logo /><span class="btn-spinner" aria-hidden="true" /></main>
+  if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); setAuthRole(role) }} onModeChange={setAuthMode} onBack={() => setAuthRole(null)} onClose={() => setShowAuth(false)} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} lang={lang} setLang={setLang} t={t} /></main>
   if (isAuthenticated && userRole) {
     if (dashboard.Dashboard) return <>
       <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} />
       {staffTerms !== 'accepted' && <TermsGate isStaff isUpdate={staffTerms === 'update'} onAccepted={() => setStaffTerms('accepted')} onSignOut={handleSignOut} />}
     </>
-    return <main class="app-splash" aria-busy={!dashboard.error} aria-label="Loading LIGTAS">
+    return <main class="app-splash" aria-busy={!dashboard.error} aria-label={t('loadingApp')}>
       <Logo />
       {dashboard.error
-        ? <><p class="app-splash-error" role="alert">{dashboard.error}</p><button type="button" class="primary" onClick={dashboard.retry}>Try again</button></>
+        ? <><p class="app-splash-error" role="alert">{t(dashboard.error)}</p><button type="button" class="primary" onClick={dashboard.retry}>{t('tryAgain')}</button></>
         : <span class="btn-spinner" aria-hidden="true" />}
     </main>
   }
 
   const topbar = <>
     <nav class="topbar">
-      <a class="brand" href="#top" aria-label="LIGTAS home"><Logo small /><span>LIGTAS</span></a>
+      <a class="brand" href="#top" aria-label={t('brandHome')}><Logo small /><span>LIGTAS</span></a>
       <div class="nav-links">
-        <a href="#how-it-works">How it works</a>
-        <a href="#features">Features</a>
-        <a href="#about-us" aria-current={showAbout ? 'page' : undefined}>About us</a>
-        <a href={termsUrl}>Terms &amp; Privacy</a>
-        <InstallButton class="nav-install" />
-        <button class="nav-cta" onClick={openAuth}>Log in</button>
+        <a href="#how-it-works">{t('navHow')}</a>
+        <a href="#features">{t('navFeatures')}</a>
+        <a href="#about-us" aria-current={showAbout ? 'page' : undefined}>{t('navAbout')}</a>
+        <a href={termsUrl}>{t('navTermsPrivacy')}</a>
+        <button type="button" class="lang-toggle nav-lang" onClick={toggleLang} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
+        <InstallButton class="nav-install" lang={lang} />
+        <button class="nav-cta" onClick={openAuth}>{t('navLogin')}</button>
       </div>
-      <button class="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Open menu" aria-expanded={menuOpen}><span/><span/></button>
+      <button type="button" class="lang-toggle topbar-lang" onClick={toggleLang} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
+      <button class="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label={t('navMenu')} aria-expanded={menuOpen}><span/><span/></button>
     </nav>
-    {menuOpen && <div class="mobile-nav"><a href="#how-it-works" onClick={() => setMenuOpen(false)}>How it works</a><a href="#features" onClick={() => setMenuOpen(false)}>Features</a><a href="#about-us" onClick={() => setMenuOpen(false)}>About us</a><a href={termsUrl} onClick={() => setMenuOpen(false)}>Terms of Use</a><a href={privacyUrl} onClick={() => setMenuOpen(false)}>Privacy Policy</a><InstallButton class="mobile-install" /><button onClick={openAuth}>Log in <b>→</b></button></div>}
+    {menuOpen && <div class="mobile-nav"><a href="#how-it-works" onClick={() => setMenuOpen(false)}>{t('navHow')}</a><a href="#features" onClick={() => setMenuOpen(false)}>{t('navFeatures')}</a><a href="#about-us" onClick={() => setMenuOpen(false)}>{t('navAbout')}</a><a href={termsUrl} onClick={() => setMenuOpen(false)}>{t('navTerms')}</a><a href={privacyUrl} onClick={() => setMenuOpen(false)}>{t('navPrivacy')}</a><InstallButton class="mobile-install" lang={lang} /><button onClick={openAuth}>{t('navLogin')} <b>→</b></button></div>}
   </>
   const footer = <footer class="site-footer">
     <span>© {new Date().getFullYear()} LIGTAS · Santa Maria, Bulacan</span>
-    <nav aria-label="Footer"><a href="#top">Home</a><a href="#about-us">About us</a><a href={termsUrl}>Terms of Use</a><a href={privacyUrl}>Privacy Policy</a></nav>
+    <nav aria-label={t('navFooter')}><a href="#top">{t('navHome')}</a><a href="#about-us">{t('navAbout')}</a><a href={termsUrl}>{t('navTerms')}</a><a href={privacyUrl}>{t('navPrivacy')}</a></nav>
   </footer>
 
   if (showAbout) return <main class="site about-site">
     {topbar}
-    <AboutPage onGetStarted={openAuth} />
+    <AboutPage t={t} onGetStarted={openAuth} />
     {footer}
   </main>
 
@@ -471,31 +501,29 @@ export function App() {
 
     <section class="hero" id="top">
       <div class="hero-copy">
-        <div class="kicker"><span class="pulse" /> <span class="kicker-text" key={`kicker-${active}`}>{slide.eyebrow}</span></div>
+        <div class="kicker"><span class="pulse" /> <span class="kicker-text" key={`kicker-${active}`}>{slideText.eyebrow}</span></div>
         <Logo />
-        <h1 class="hero-title" key={`title-${active}`}>{slide.title.split('\n').map((line, i) => <span key={line}>{line}{i === 0 && <br />}</span>)}</h1>
-        <p class="hero-lede" key={`copy-${active}`}>{slide.copy}</p>
-        <div class="hero-actions"><button class="primary" onClick={openAuth}>Get started <b>→</b></button><InstallButton class="hero-install" /></div>
-        <div class="progress" aria-label={`Slide ${active + 1} of ${slides.length}`}>{slides.map((_, index) => <button key={index} class={index === active ? 'active' : ''} onClick={() => setActive(index)} aria-label={`Go to slide ${index + 1}`} />)}</div>
+        <h1 class="hero-title" key={`title-${active}`}>{slideText.title.split('\n').map((line, i) => <span key={line}>{line}{i === 0 && <br />}</span>)}</h1>
+        <p class="hero-lede" key={`copy-${active}`}>{slideText.copy}</p>
+        <div class="hero-actions"><button class="primary" onClick={openAuth}>{t('getStarted')} <b>→</b></button><InstallButton class="hero-install" lang={lang} /></div>
+        <div class="progress" aria-label={t('slideOf', { n: active + 1, total: slides.length })}>{slides.map((_, index) => <button key={index} class={index === active ? 'active' : ''} onClick={() => setActive(index)} aria-label={t('goToSlide', { n: index + 1 })} />)}</div>
       </div>
       <div class="hero-art">
         <div class="glow" />
         <div class="hero-sonar" aria-hidden="true"><span /><span /><span /></div>
-        <div class="hero-scene" key={slide.type}><Illustration type={slide.type} /></div>
+        <div class="hero-scene" key={slide.type}><Illustration type={slide.type} t={t} /></div>
         <div class="artifact artifact-one"/><div class="artifact artifact-two"/>
       </div>
     </section>
 
-    <section class="trust" id="features" data-reveal><span>Designed for local communities</span><div/><span>Localized information for every response</span></section>
+    <section class="trust" id="features" data-reveal><span>{t('trustLocal')}</span><div/><span>{t('trustInfo')}</span></section>
     <section class="how-it-works" id="how-it-works">
-      <div class="section-heading" data-reveal><span>How it works</span><h2>Preparedness starts<br />with one clear view.</h2><p>LIGTAS brings important local information together, so every community member can act with confidence.</p></div>
+      <div class="section-heading" data-reveal><span>{t('navHow')}</span><h2>{t('howTitle').split('\n')[0]}<br />{t('howTitle').split('\n')[1]}</h2><p>{t('howText')}</p></div>
       <div class="steps">
-        <article class="step-card" data-reveal><b>01</b><div class="step-symbol"><Icon name="bell" size={30} /></div><h3>Receive verified alerts</h3><p>Get timely updates on heavy rainfall, flooding, earthquakes, and other hazards near you.</p></article>
-        <article class="step-card" data-reveal><b>02</b><div class="step-symbol"><Icon name="map" size={30} /></div><h3>See the situation clearly</h3><p>Use localized hazard maps and live reports to understand risks in your barangay.</p></article>
-        <article class="step-card" data-reveal><b>03</b><div class="step-symbol"><Icon name="users" size={30} /></div><h3>Respond together</h3><p>Report incidents, find safety information, and help responders coordinate faster.</p></article>
+        {t('howSteps').map((step, index) => <article class="step-card" data-reveal key={index}><b>{String(index + 1).padStart(2, '0')}</b><div class="step-symbol"><Icon name={['bell', 'map', 'users'][index]} size={30} /></div><h3>{step.title}</h3><p>{step.text}</p></article>)}
       </div>
     </section>
-    <section class="feature-strip" id="about" data-reveal><div><b>01</b><h2>Live mapping</h2><p>See locations and hazards with clarity.</p></div><div><b>02</b><h2>Verified alerts</h2><p>Stay informed with timely updates.</p></div><div><b>03</b><h2>Better coordination</h2><p>Help communities respond together.</p></div></section>
+    <section class="feature-strip" id="about" data-reveal>{t('featureStrip').map((item, index) => <div key={index}><b>{String(index + 1).padStart(2, '0')}</b><h2>{item.title}</h2><p>{item.text}</p></div>)}</section>
     {footer}
   </main>
 }

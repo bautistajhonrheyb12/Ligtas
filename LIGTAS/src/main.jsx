@@ -1,4 +1,6 @@
 import { render } from 'preact'
+import './fonts.css'
+import './tokens.css'
 import './index.css'
 import { App } from './app.jsx'
 // Loaded first so the browser's one-time install offer is caught.

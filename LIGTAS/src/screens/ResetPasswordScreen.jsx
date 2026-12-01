@@ -1,25 +1,27 @@
 import { useState } from 'preact/hooks'
-import { updatePassword } from '../lib/supabase.js'
-import { AuthBrand, PasswordChecklist, passwordProblem } from '../lib/ui.jsx'
+import { isNetworkError, updatePassword } from '../lib/supabase.js'
+import { AuthBrand, Icon, PasswordChecklist, passwordProblem } from '../lib/ui.jsx'
 
 // Shown after someone opens the password reset link from their email.
-export function ResetPasswordScreen({ onDone, onCancel }) {
+export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState('')
+  // { key } from lib/i18n.js, or { text } as the server sent it.
+  const [error, setError] = useState(null)
   const [isSaving, setIsSaving] = useState(false)
   const [isSaved, setIsSaved] = useState(false)
+  const say = (message) => !message ? '' : message.key ? t(message.key) : message.text
 
   const submit = async (event) => {
     event.preventDefault()
-    setError('')
-    if (passwordProblem(password)) {
-      setError(passwordProblem(password))
+    setError(null)
+    if (passwordProblem(password, lang)) {
+      setError({ text: passwordProblem(password, lang) })
       return
     }
     if (password !== confirmPassword) {
-      setError('Passwords do not match')
+      setError({ key: 'errPasswordsDiffer' })
       return
     }
     setIsSaving(true)
@@ -27,7 +29,7 @@ export function ResetPasswordScreen({ onDone, onCancel }) {
       await updatePassword(password)
       setIsSaved(true)
     } catch (saveError) {
-      setError(saveError.message)
+      setError(isNetworkError(saveError) ? { key: 'loadErrorNetwork' } : { text: saveError.message })
     } finally {
       setIsSaving(false)
     }
@@ -37,38 +39,41 @@ export function ResetPasswordScreen({ onDone, onCancel }) {
     <div class="login-overlay">
       <div class="login-card">
         <AuthBrand />
-        <h2 class="auth-title">{isSaved ? 'Password changed' : 'Set a new password'}</h2>
-        <p class="auth-tagline">{isSaved ? 'Your new password is saved. Use it the next time you sign in.' : 'Choose a new password for your account.'}</p>
+        <h2 class="auth-title">{isSaved ? t('passwordChangedTitle') : t('newPasswordTitle')}</h2>
+        <p class="auth-tagline">{isSaved ? t('passwordSavedText') : t('newPasswordText')}</p>
 
         {isSaved
-          ? <button type="button" class="login-button" onClick={onDone}>Continue →</button>
+          ? <button type="button" class="login-button" onClick={onDone}>{t('continue')} →</button>
           : <form onSubmit={submit}>
-            {error && <div class="form-error" role="alert" key={error}>{error}</div>}
+            {error && <div class="form-error" role="alert" key={say(error)}>{say(error)}</div>}
             <label>
-              NEW PASSWORD
+              {t('newPasswordLabel')}
               <div class="input-group">
-                <div class="input-icon"><img src="/icons/lock.png" alt="" /></div>
-                <input type={showPassword ? 'text' : 'password'} name="new-password" autoComplete="new-password" required minLength="8" maxLength="72" placeholder="Create a strong password" value={password} onInput={(event) => setPassword(event.currentTarget.value)} />
-                <button type="button" class={`eye-button ${showPassword ? 'is-visible' : ''}`} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>
-                  <img src={showPassword ? '/icons/eye.png' : '/icons/eye-off.png'} alt="" />
+                <div class="input-icon"><img src="/icons/lock.png" width="26" height="26" alt="" /></div>
+                <input type={showPassword ? 'text' : 'password'} name="new-password" autoComplete="new-password" required minLength="8" maxLength="72" placeholder={t('newPasswordPlaceholder')} value={password} onInput={(event) => setPassword(event.currentTarget.value)} />
+                <button type="button" class={`eye-button ${showPassword ? 'is-visible' : ''}`} aria-label={showPassword ? t('hidePassword') : t('showPassword')} aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>
+                  <img src={showPassword ? '/icons/eye.png' : '/icons/eye-off.png'} width="48" height="48" alt="" />
                 </button>
               </div>
             </label>
-            <PasswordChecklist password={password} />
+            <PasswordChecklist password={password} lang={lang} />
             <label>
-              CONFIRM PASSWORD
+              {t('confirmPasswordLabel')}
               <div class="input-group">
-                <div class="input-icon"><img src="/icons/lock.png" alt="" /></div>
-                <input type={showPassword ? 'text' : 'password'} name="confirm-password" autoComplete="new-password" required placeholder="Type it again" value={confirmPassword} onInput={(event) => setConfirmPassword(event.currentTarget.value)} />
+                <div class="input-icon"><img src="/icons/lock.png" width="26" height="26" alt="" /></div>
+                <input type={showPassword ? 'text' : 'password'} name="confirm-password" autoComplete="new-password" required placeholder={t('typeAgain')} value={confirmPassword} onInput={(event) => setConfirmPassword(event.currentTarget.value)} />
               </div>
             </label>
             <button type="submit" class="login-button" disabled={isSaving}>
               {isSaving && <span class="btn-spinner" aria-hidden="true" />}
-              {isSaving ? 'Saving…' : 'Save new password'}
+              {isSaving ? t('saving') : t('saveNewPassword')}
             </button>
           </form>}
 
-        {!isSaved && <nav class="auth-switch" aria-label="Leave"><button type="button" onClick={onCancel}>Cancel and sign out</button></nav>}
+        <nav class="auth-switch" aria-label={t('leave')}>
+          {!isSaved && <button type="button" onClick={onCancel}>{t('cancelSignOut')}</button>}
+          <button type="button" class="auth-lang" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={15} /> {t('langToggle')}</button>
+        </nav>
       </div>
     </div>
   </section>

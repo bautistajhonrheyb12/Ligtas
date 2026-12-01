@@ -1,0 +1,31 @@
+/* Dark look: the few things the colour tokens in tokens.css cannot reach,
+   Leaflet's own map controls, the map pictures and the picture icons on the
+   sign-in fields. Everything else turns dark through the tokens. data-theme
+   is set by public/theme-init.js (the Profile choice, or the phone's setting). */
+
+/* The map pictures: darkened, with water and parks keeping their colour. */
+:root[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9) saturate(.6); }
+/* Zoom buttons, the credit line, popups and labels Leaflet draws in white. */
+:root[data-theme="dark"] .leaflet-bar a,
+:root[data-theme="dark"] .leaflet-bar a:hover,
+:root[data-theme="dark"] .leaflet-bar a.leaflet-disabled {
+  border-bottom-color: rgb(var(--green-91-line));
+  color: rgb(var(--green-32-text));
+  background-color: rgb(var(--gray-100-bg));
+}
+:root[data-theme="dark"] .leaflet-bar a.leaflet-disabled { color: rgb(var(--green-57-2-text)); }
+:root[data-theme="dark"] .leaflet-control-attribution { color: rgb(var(--green-57-2-text)); background: rgb(var(--gray-100-bg) / .85); }
+:root[data-theme="dark"] .leaflet-control-attribution a { color: rgb(var(--blue-56-text)); }
+:root[data-theme="dark"] .leaflet-popup-content-wrapper,
+:root[data-theme="dark"] .leaflet-popup-tip,
+:root[data-theme="dark"] .leaflet-tooltip { color: rgb(var(--green-32-text)); background: rgb(var(--gray-100-bg)); }
+:root[data-theme="dark"] .leaflet-tooltip { border-color: rgb(var(--green-91-line)); }
+:root[data-theme="dark"] .leaflet-container a.leaflet-popup-close-button { color: rgb(var(--green-57-2-text)); }
+/* The sign-in field icons are dark pictures (public/icons): turned light. */
+:root[data-theme="dark"] .input-icon img,
+:root[data-theme="dark"] .eye-button img,
+:root[data-theme="dark"] .role-icon-placeholder img { filter: invert(1) hue-rotate(180deg); }
+
+/* The cover outside Santa Maria (lib/map.js): the page colour in either look
+   (in the light look this is the colour Leaflet is given anyway). */
+.map-outside { fill: rgb(var(--gray-96-bg)); stroke: rgb(var(--gray-96-bg)); }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useState, useRef } from 'preact/hooks'
 import { rescueHotline } from '../../lib/hotlines.js'
 import { PRIORITY_CATEGORIES, PRIORITY_ICONS, PROOF_ACCEPT, ageFromBirthYear, priorityFormProblem } from '../../lib/priority.js'
 import {
@@ -9,14 +9,14 @@ import {
   removePriorityMember,
   savePriorityMember,
 } from '../../lib/supabase.js'
-import { Icon, Logo } from '../../lib/ui.jsx'
+import { Icon, Logo, useDialogFocus } from '../../lib/ui.jsx'
 import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 
 export const categoryKeys = { pwd: 'priorityCatPwd', pregnant: 'priorityCatPregnant', senior: 'priorityCatSenior', child: 'priorityCatChild' }
 const statusKeys = { pending: 'priorityStatusPending', verified: 'priorityStatusVerified', rejected: 'priorityStatusRejected' }
 
 const isoDate = (offsetDays) => new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10)
-const formatDate = (value) => new Date(`${value}T00:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
+const formatDate = (value, lang) => new Date(`${value}T00:00:00`).toLocaleDateString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', year: 'numeric' })
 
 // A button that asks in a confirmation box before something that cannot be undone.
 function AskFirst({ class: className, label, ask, onConfirm, disabled }) {
@@ -135,7 +135,7 @@ function PriorityForm({ t, member, onSaved, onCancel }) {
   </form>
 }
 
-function PriorityList({ t, members, onEdit, onRemove }) {
+function PriorityList({ t, lang, members, onEdit, onRemove }) {
   return <ul class="priority-list">
     {members.map((member) => {
       const age = ageFromBirthYear(member.birth_year)
@@ -146,7 +146,7 @@ function PriorityList({ t, members, onEdit, onRemove }) {
           <small>
             {t(categoryKeys[member.category])}
             {age !== null ? ` · ${t('priorityAge', { age })}` : ''}
-            {member.due_date ? ` · ${t('priorityDue', { date: formatDate(member.due_date) })}` : ''}
+            {member.due_date ? ` · ${t('priorityDue', { date: formatDate(member.due_date, lang) })}` : ''}
           </small>
           <span class={`priority-status priority-status--${member.status}`}>
             <Icon name={member.status === 'verified' ? 'check' : member.status === 'rejected' ? 'alert' : 'clock'} size={12} />
@@ -205,7 +205,7 @@ function PriorityConsent({ t, onAgreed }) {
 
 // Consent first, then the list of people with their review status, and the
 // form to add or fix one.
-function PriorityEditor({ t, members, hasConsent, startAdding = false, onConsented, onChanged, onToast }) {
+function PriorityEditor({ t, lang, members, hasConsent, startAdding = false, onConsented, onChanged, onToast }) {
   const [editing, setEditing] = useState(startAdding && members.length === 0 ? 'new' : null)
 
   if (!hasConsent) return <PriorityConsent t={t} onAgreed={() => { onConsented(); if (members.length === 0) setEditing('new') }} />
@@ -221,7 +221,7 @@ function PriorityEditor({ t, members, hasConsent, startAdding = false, onConsent
   }
 
   return <div class="priority-editor">
-    {members.length > 0 && <PriorityList t={t} members={members} onEdit={setEditing} onRemove={remove} />}
+    {members.length > 0 && <PriorityList t={t} lang={lang} members={members} onEdit={setEditing} onRemove={remove} />}
     {editing
       ? <PriorityForm
         key={editing === 'new' ? 'new' : editing.id}
@@ -267,7 +267,9 @@ export function PriorityQuestion({ t, lang, setLang, profile, members, onReload,
     }
   }
 
-  return <div class="app-gate" role="dialog" aria-modal="true" aria-label={t('priorityQTitle')}>
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
+  return <div ref={dialogRef} class="app-gate" role="dialog" aria-modal="true" aria-label={t('priorityQTitle')}>
     <header class="app-gate-bar">
       <span class="app-gate-brand"><Logo small /> LIGTAS</span>
       <div>
@@ -306,7 +308,7 @@ export function PriorityQuestion({ t, lang, setLang, profile, members, onReload,
         {step === 'yes' && <>
           {members.length === 0 && <button type="button" class="priority-back" onClick={() => { setStep('ask'); setError('') }}>‹ {t('priorityBack')}</button>}
           {hasConsent && <h2>{t('priorityListTitle')}</h2>}
-          <PriorityEditor t={t} members={members} hasConsent={hasConsent} startAdding onConsented={onConsented} onChanged={onReload} onToast={onToast} />
+          <PriorityEditor t={t} lang={lang} members={members} hasConsent={hasConsent} startAdding onConsented={onConsented} onChanged={onReload} onToast={onToast} />
           {hasConsent && <>
             {error && <p class="form-error" role="alert">{error}</p>}
             <button type="button" class="priority-primary priority-finish" disabled={!members.length || isSaving} onClick={() => answer(true)}>
@@ -323,7 +325,7 @@ export function PriorityQuestion({ t, lang, setLang, profile, members, onReload,
 
 // The Prepare tab card: the list and its review status, adding people later,
 // and withdrawing consent (which deletes everything).
-export function PrioritySection({ t, profile, members, onReload, onConsented, onWithdrawn, onToast }) {
+export function PrioritySection({ t, lang, profile, members, onReload, onConsented, onWithdrawn, onToast }) {
   const [isAdding, setIsAdding] = useState(false)
   // Before the priority rescue migration the profile has no such field.
   if (!profile || profile.priority_answered_at === undefined) return null
@@ -344,7 +346,7 @@ export function PrioritySection({ t, profile, members, onReload, onConsented, on
     <h2><Icon name="accessible" size={18} /> {t('prioritySectionTitle')}</h2>
     <p class="prepare-note">{t('prioritySectionNote')}</p>
     {members.length > 0 || isAdding
-      ? <PriorityEditor t={t} members={members} hasConsent={hasConsent} startAdding={isAdding} onConsented={onConsented} onChanged={onReload} onToast={onToast} />
+      ? <PriorityEditor t={t} lang={lang} members={members} hasConsent={hasConsent} startAdding={isAdding} onConsented={onConsented} onChanged={onReload} onToast={onToast} />
       : <>
         <p class="priority-none">{t('prioritySectionNone')}</p>
         <button type="button" class="priority-add" onClick={() => setIsAdding(true)}><Icon name="plus" size={16} /> {t('priorityAdd')}</button>

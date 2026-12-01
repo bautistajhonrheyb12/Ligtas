@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Icon, REPORT_TYPE_LABELS } from '../../lib/ui.jsx'
+import { Icon, reportTypeLabel } from '../../lib/ui.jsx'
 import { getAnalyticsData } from '../../lib/supabase.js'
+import { EmptyState, LoadError } from '../../components/States.jsx'
+import { translate } from '../../lib/i18n.js'
 
-const RANGES = [
-  [7, 'Last 7 days'],
-  [14, 'Last 14 days'],
-  [30, 'Last 30 days'],
-  [90, 'Last 90 days'],
-  [365, 'Last 365 days'],
-  ['all', 'All time'],
-  ['custom', 'Custom'],
-]
+// Day counts, "all" and "custom"; their wording is in adRanges.
+const RANGES = [7, 14, 30, 90, 365, 'all', 'custom']
 const DAY_MS = 86400000
 // Days start at midnight in Santa Maria (Asia/Manila, UTC+8 all year), on
 // every device, whatever its own time zone.
@@ -25,7 +20,7 @@ function parseDateInput(value) {
   const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) - MANILA_OFFSET_MS
   return Number.isNaN(ms) ? null : ms
 }
-const formatDay = (ms, options) => new Date(ms).toLocaleDateString([], { timeZone: TIME_ZONE, ...options })
+const formatDay = (ms, options, lang = 'en') => new Date(ms).toLocaleDateString(lang === 'tl' ? 'fil-PH' : [], { timeZone: TIME_ZONE, ...options })
 
 // The chosen period as [start, end): whole Manila days, ending tonight.
 // "All time" starts at the first stored report (null until loaded).
@@ -37,19 +32,19 @@ function periodFor(range, custom) {
 }
 
 // Short periods are shown per day, longer ones per week or per month.
-function bucketsFor(start, end) {
+function bucketsFor(start, end, lang) {
   const days = Math.round((end - start) / DAY_MS)
   if (days <= 31) {
     return { unit: 'day', items: Array.from({ length: days }, (_, index) => {
       const from = start + index * DAY_MS
-      return { from, to: from + DAY_MS, label: formatDay(from, { month: 'numeric', day: 'numeric' }), fullLabel: formatDay(from, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) }
+      return { from, to: from + DAY_MS, label: formatDay(from, { month: 'numeric', day: 'numeric' }, lang), fullLabel: formatDay(from, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }, lang) }
     }) }
   }
   if (days <= 183) {
     const items = []
     for (let from = start; from < end; from += 7 * DAY_MS) {
       const to = Math.min(from + 7 * DAY_MS, end)
-      items.push({ from, to, label: formatDay(from, { month: 'numeric', day: 'numeric' }), fullLabel: `${formatDay(from, { month: 'short', day: 'numeric' })} – ${formatDay(to - DAY_MS, { month: 'short', day: 'numeric', year: 'numeric' })}` })
+      items.push({ from, to, label: formatDay(from, { month: 'numeric', day: 'numeric' }, lang), fullLabel: `${formatDay(from, { month: 'short', day: 'numeric' }, lang)} – ${formatDay(to - DAY_MS, { month: 'short', day: 'numeric', year: 'numeric' }, lang)}` })
     }
     return { unit: 'week', items }
   }
@@ -62,7 +57,7 @@ function bucketsFor(start, end) {
   for (let from = start; from < end;) {
     const next = Date.UTC(year, month + 1, 1) - MANILA_OFFSET_MS
     const to = Math.min(next, end)
-    items.push({ from, to, label: formatDay(from, monthLabel), fullLabel: formatDay(from, { month: 'long', year: 'numeric' }) })
+    items.push({ from, to, label: formatDay(from, monthLabel, lang), fullLabel: formatDay(from, { month: 'long', year: 'numeric' }, lang) })
     from = to
     month += 1
     if (month > 11) { month = 0; year += 1 }
@@ -70,11 +65,11 @@ function bucketsFor(start, end) {
   return { unit: 'month', items }
 }
 
-function formatDuration(minutes) {
+function formatDuration(minutes, lang) {
   if (minutes == null) return '–'
-  if (minutes < 60) return `${Math.round(minutes)} min`
+  if (minutes < 60) return translate(lang, 'adDurMin', { n: Math.round(minutes) })
   const hours = minutes / 60
-  return hours < 24 ? `${hours.toFixed(1)} hr` : `${(hours / 24).toFixed(1)} days`
+  return hours < 24 ? translate(lang, 'adDurHr', { n: hours.toFixed(1) }) : translate(lang, 'adDurDays', { n: (hours / 24).toFixed(1) })
 }
 
 function average(values) {
@@ -89,9 +84,9 @@ function niceMax(value) {
   return (max / magnitude) % 2 ? max + magnitude : max
 }
 
-function DataTable({ caption, rows, valueLabel }) {
+function DataTable({ caption, rows, valueLabel, lang }) {
   return <details class="chart-table">
-    <summary>Show data table</summary>
+    <summary>{translate(lang, 'adShowTable')}</summary>
     <table>
       <caption class="sr-only">{caption}</caption>
       <thead><tr><th scope="col">{rows.label}</th><th scope="col">{valueLabel}</th></tr></thead>
@@ -101,7 +96,7 @@ function DataTable({ caption, rows, valueLabel }) {
 }
 
 // Single-series column chart: one hue, no legend (the title names the series).
-function ColumnChart({ title, subtitle, items, unitLabel = 'Day' }) {
+function ColumnChart({ title, subtitle, items, unitLabel = 'Day', lang }) {
   const [active, setActive] = useState(null)
   const max = niceMax(Math.max(...items.map((item) => item.value), 0))
   const showEvery = items.length > 14 ? 3 : items.length > 7 ? 2 : 1
@@ -118,7 +113,7 @@ function ColumnChart({ title, subtitle, items, unitLabel = 'Day' }) {
           type="button"
           class={`chart-column${active === index ? ' is-active' : ''}`}
           key={item.label}
-          aria-label={`${item.fullLabel}: ${item.value} ${item.value === 1 ? 'report' : 'reports'}`}
+          aria-label={`${item.fullLabel}: ${translate(lang, item.value === 1 ? 'adReportCountOne' : 'adReportCountMany', { n: item.value })}`}
           onPointerEnter={() => setActive(index)}
           onFocus={() => setActive(index)}
           onBlur={() => setActive(null)}
@@ -130,17 +125,17 @@ function ColumnChart({ title, subtitle, items, unitLabel = 'Day' }) {
         </button>)}
       </div>
     </div>
-    <DataTable caption={title} rows={{ label: unitLabel, items: items.map((item) => ({ label: item.fullLabel, value: item.value })) }} valueLabel="Reports" />
+    <DataTable caption={title} rows={{ label: unitLabel, items: items.map((item) => ({ label: item.fullLabel, value: item.value })) }} valueLabel={translate(lang, 'adReports')} lang={lang} />
   </figure>
 }
 
 // Single-series horizontal bars with the value at each bar's tip.
-function BarList({ title, subtitle, items, empty }) {
+function BarList({ title, subtitle, items, empty, lang }) {
   const [active, setActive] = useState(null)
   const max = Math.max(...items.map((item) => item.value), 1)
   return <figure class="chart-card">
     <figcaption><strong>{title}</strong><span>{subtitle}</span></figcaption>
-    {items.length === 0 && <p class="admin-empty-state">{empty}</p>}
+    {items.length === 0 && <EmptyState icon="chart">{empty}</EmptyState>}
     <div class="bar-list">
       {items.map((item, index) => <button
         type="button"
@@ -157,26 +152,26 @@ function BarList({ title, subtitle, items, empty }) {
         {active === index && item.detail && <span class="chart-tooltip chart-tooltip--bar" role="presentation"><strong>{item.value}</strong><small>{item.detail}</small></span>}
       </button>)}
     </div>
-    {items.length > 0 && <DataTable caption={title} rows={{ label: 'Category', items }} valueLabel="Reports" />}
+    {items.length > 0 && <DataTable caption={title} rows={{ label: translate(lang, 'adCategory'), items }} valueLabel={translate(lang, 'adReports')} lang={lang} />}
   </figure>
 }
 
 
-const UNIT_LABELS = { day: 'Day', week: 'Week', month: 'Month' }
 const MIN_DATE = '2020-01-01'
 
 // The period in words, for the chart subtitle.
-function periodText(range, start, end) {
-  if (typeof range === 'number') return `in the last ${range} days`
-  const from = formatDay(start, { month: 'short', day: 'numeric', year: 'numeric' })
-  const to = formatDay(end - DAY_MS, { month: 'short', day: 'numeric', year: 'numeric' })
-  return range === 'all' ? `since the first report (${from})` : `from ${from} to ${to}`
+function periodText(range, start, end, lang) {
+  if (typeof range === 'number') return translate(lang, 'adPeriodLast', { n: range })
+  const from = formatDay(start, { month: 'short', day: 'numeric', year: 'numeric' }, lang)
+  const to = formatDay(end - DAY_MS, { month: 'short', day: 'numeric', year: 'numeric' }, lang)
+  return range === 'all' ? translate(lang, 'adPeriodAll', { from }) : translate(lang, 'adPeriodRange', { from, to })
 }
 
 // Everything is worked out from the stored records for the chosen period
 // (lib/supabase.js getAnalyticsData), read again shortly after any report
 // changes so the figures stay live. Nothing is estimated or filled in.
-export function AnalyticsPanel({ reports, checkins }) {
+export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
   const todayStart = manilaDayStart(Date.now())
   const [range, setRange] = useState(14)
   // The custom dates being typed, and the ones applied.
@@ -207,7 +202,7 @@ export function AnalyticsPanel({ reports, checkins }) {
           setData({ ...result, key: periodKey })
           setLoadError('')
         })
-        .catch((error) => { if (request === requestRef.current) setLoadError(error.message) })
+        .catch((error) => { if (request === requestRef.current) setLoadError(error) })
     }, delay)
     return () => clearTimeout(timer)
   }, [periodKey, reports, retry])
@@ -216,10 +211,10 @@ export function AnalyticsPanel({ reports, checkins }) {
     event.preventDefault()
     const from = parseDateInput(draft.from)
     const to = parseDateInput(draft.to)
-    const problem = from == null || to == null ? 'Choose both a start date and an end date.'
-      : from > to ? 'The start date must be on or before the end date.'
-      : to > todayStart ? 'The end date cannot be after today.'
-      : from < parseDateInput(MIN_DATE) ? 'Choose a start date in 2020 or later.'
+    const problem = from == null || to == null ? t('adDatesBoth')
+      : from > to ? t('adDatesOrder')
+      : to > todayStart ? t('adDatesFuture')
+      : from < parseDateInput(MIN_DATE) ? t('adDatesTooEarly')
       : ''
     setCustomError(problem)
     if (!problem) setCustom({ ...draft })
@@ -230,7 +225,7 @@ export function AnalyticsPanel({ reports, checkins }) {
   const inRange = isCurrent ? data.reports.filter((report) => report.status !== 'Cancelled') : []
   const start = period?.start ?? (inRange.length ? manilaDayStart(Math.min(...inRange.map((report) => new Date(report.created_at).getTime()))) : todayStart)
   const end = period?.end ?? todayStart + DAY_MS
-  const buckets = period ? bucketsFor(start, end) : { unit: 'day', items: [] }
+  const buckets = period ? bucketsFor(start, end, lang) : { unit: 'day', items: [] }
   const perBucket = buckets.items.map((bucket) => ({ ...bucket, value: 0 }))
   inRange.forEach((report) => {
     const time = new Date(report.created_at).getTime()
@@ -245,7 +240,7 @@ export function AnalyticsPanel({ reports, checkins }) {
 
   const typeCounts = inRange.reduce((counts, report) => counts.set(report.report_type, (counts.get(report.report_type) ?? 0) + 1), new Map())
   const byType = [...typeCounts]
-    .map(([type, value]) => ({ label: REPORT_TYPE_LABELS[type] ?? type, value, detail: `${Math.round(value / inRange.length * 100)}% of reports` }))
+    .map(([type, value]) => ({ label: reportTypeLabel(type, lang), value, detail: t('adPercentOfReports', { n: Math.round(value / inRange.length * 100) }) }))
     .sort((a, b) => b.value - a.value)
 
   const locationCounts = inRange.reduce((counts, report) => {
@@ -257,7 +252,7 @@ export function AnalyticsPanel({ reports, checkins }) {
     return counts
   }, {})
   const busiest = Object.values(locationCounts).sort((a, b) => b.value - a.value).slice(0, 5)
-    .map((item) => ({ ...item, detail: 'reports from this location' }))
+    .map((item) => ({ ...item, detail: t('adFromThisLocation') }))
 
   // Events come oldest first, so the first one kept per report is its first verification.
   const firstVerified = new Map()
@@ -276,37 +271,37 @@ export function AnalyticsPanel({ reports, checkins }) {
 
   return <section class="admin-analytics">
     <div class="analytics-toolbar">
-      <div><span class="ops-eyebrow">Response analytics</span><h2>How the response is going</h2></div>
-      <div class="rx-segment analytics-range" role="tablist" aria-label="Date range">
-        {RANGES.map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={range === value} class={range === value ? 'is-active' : ''} onClick={() => { setRange(value); setCustomError('') }}>{label}</button>)}
+      <div><span class="ops-eyebrow">{t('adResponseAnalytics')}</span><h2>{t('adHowResponse')}</h2></div>
+      <div class="rx-segment analytics-range" role="tablist" aria-label={t('adDateRange')}>
+        {RANGES.map((value) => <button type="button" role="tab" key={value} aria-selected={range === value} class={range === value ? 'is-active' : ''} onClick={() => { setRange(value); setCustomError('') }}>{t('adRanges')[value]}</button>)}
       </div>
     </div>
 
     {range === 'custom' && <form class="analytics-custom" onSubmit={applyCustom} noValidate>
-      <label>From<input type="date" value={draft.from} min={MIN_DATE} max={dateInputValue(todayStart)} onInput={(event) => setDraft({ ...draft, from: event.currentTarget.value })} /></label>
-      <label>To<input type="date" value={draft.to} min={MIN_DATE} max={dateInputValue(todayStart)} onInput={(event) => setDraft({ ...draft, to: event.currentTarget.value })} /></label>
-      <button type="submit" class="secondary-action"><Icon name="calendar" size={16} /> Apply</button>
-      <small>Whole days, Philippine time (Asia/Manila).</small>
+      <label>{t('adFrom')}<input type="date" value={draft.from} min={MIN_DATE} max={dateInputValue(todayStart)} onInput={(event) => setDraft({ ...draft, from: event.currentTarget.value })} /></label>
+      <label>{t('adTo')}<input type="date" value={draft.to} min={MIN_DATE} max={dateInputValue(todayStart)} onInput={(event) => setDraft({ ...draft, to: event.currentTarget.value })} /></label>
+      <button type="submit" class="secondary-action"><Icon name="calendar" size={16} /> {t('adApply')}</button>
+      <small>{t('adWholeDays')}</small>
       {customError && <p class="form-error" role="alert">{customError}</p>}
     </form>}
 
-    {!period && <p class="admin-empty-state">Choose the start and end dates, then Apply.</p>}
-    {period && loadError && <p class="admin-notice is-error" role="alert">{loadError} <button type="button" class="inline-link" onClick={() => setRetry((count) => count + 1)}>Try again</button></p>}
-    {period && !isCurrent && !loadError && <p class="analytics-loading" role="status"><span class="btn-spinner" aria-hidden="true" /> Loading reports for this period…</p>}
+    {!period && <EmptyState icon="calendar">{t('adChooseDates')}</EmptyState>}
+    {period && <LoadError error={loadError} onRetry={() => setRetry((count) => count + 1)} text={t} />}
+    {period && !isCurrent && !loadError && <p class="analytics-loading" role="status"><span class="btn-spinner" aria-hidden="true" /> {t('adLoadingPeriod')}</p>}
 
     {period && isCurrent && <>
-      {inRange.length === 0 && <p class="admin-empty-state">No reports in this period.</p>}
+      {inRange.length === 0 && <EmptyState icon="chart">{t('adNoReportsPeriod')}</EmptyState>}
       <div class="analytics-tiles">
-        <article class="stat-tile"><span>Reports</span><strong>{inRange.length.toLocaleString()}</strong><small>{resolved} resolved · {inRange.filter((report) => report.report_type === 'SOS').length} SOS</small></article>
-        <article class="stat-tile"><span>Average time to verify</span><strong>{formatDuration(average(verifyMinutes))}</strong><small>From report to admin approval</small></article>
-        <article class="stat-tile"><span>Average time to resolve</span><strong>{formatDuration(average(resolveMinutes))}</strong><small>From report to resolution</small></article>
-        <article class="stat-tile"><span>Safety check-ins</span><strong>{safe.toLocaleString()} safe</strong><small class={needHelp ? 'is-warning' : ''}>{needHelp ? <><Icon name="alert" size={12} /> {needHelp} need help</> : 'No one marked as needing help'}</small><small>Each person's latest check-in, if made in this period</small></article>
+        <article class="stat-tile"><span>{t('adReports')}</span><strong>{inRange.length.toLocaleString()}</strong><small>{t('adTileReportsSub', { resolved, sos: inRange.filter((report) => report.report_type === 'SOS').length })}</small></article>
+        <article class="stat-tile"><span>{t('adAvgVerify')}</span><strong>{formatDuration(average(verifyMinutes), lang)}</strong><small>{t('adAvgVerifySub')}</small></article>
+        <article class="stat-tile"><span>{t('adAvgResolve')}</span><strong>{formatDuration(average(resolveMinutes), lang)}</strong><small>{t('adAvgResolveSub')}</small></article>
+        <article class="stat-tile"><span>{t('adCheckins')}</span><strong>{t('adSafeCount', { n: safe.toLocaleString() })}</strong><small class={needHelp ? 'is-warning' : ''}>{needHelp ? <><Icon name="alert" size={12} /> {t('adNeedHelp', { n: needHelp })}</> : t('adNoNeedHelp')}</small><small>{t('adCheckinsSub')}</small></article>
       </div>
 
       <div class="analytics-grid">
-        <ColumnChart title={`Reports per ${buckets.unit}`} subtitle={`${inRange.length.toLocaleString()} reports ${periodText(range, start, end)}`} items={perBucket} unitLabel={UNIT_LABELS[buckets.unit]} />
-        <BarList title="Reports by type" subtitle="Which hazards people report most" items={byType} empty="No reports in this period." />
-        <BarList title="Busiest locations" subtitle="Top 5 report locations (GPS-only SOS excluded)" items={busiest} empty="No reports in this period." />
+        <ColumnChart title={t('adReportsPer')[buckets.unit]} subtitle={t('adChartSubtitle', { n: inRange.length.toLocaleString(), period: periodText(range, start, end, lang) })} items={perBucket} unitLabel={t('adUnits')[buckets.unit]} lang={lang} />
+        <BarList title={t('adByType')} subtitle={t('adByTypeSub')} items={byType} empty={t('adNoReportsPeriod')} lang={lang} />
+        <BarList title={t('adBusiest')} subtitle={t('adBusiestSub')} items={busiest} empty={t('adNoReportsPeriod')} lang={lang} />
       </div>
     </>}
   </section>

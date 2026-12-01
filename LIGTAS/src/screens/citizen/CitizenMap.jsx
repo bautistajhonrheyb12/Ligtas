@@ -122,7 +122,7 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    drawMapPoints(layer, points)
+    drawMapPoints(layer, points, { lang })
     drawEvacuationCenters(layer, centers, {
       labels: centerMapLabels(t, lang),
       actions: [

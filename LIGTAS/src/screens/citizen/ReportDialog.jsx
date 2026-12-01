@@ -4,7 +4,7 @@ import { PinPicker } from '../../components/PinPicker.jsx'
 import { coordinatesLabel, describeLocation } from '../../lib/geocode.js'
 import { queueReport } from '../../lib/offlineQueue.js'
 import { isInsideSantaMaria } from '../../lib/santaMaria.js'
-import { Icon, REPORT_CATEGORIES, formatDistance, getCurrentPosition, reportTypeStyle } from '../../lib/ui.jsx'
+import { Icon, REPORT_CATEGORIES, formatDistance, getCurrentPosition, reportTypeStyle, useDialogFocus } from '../../lib/ui.jsx'
 import { bilingualReportType } from '../../lib/i18n.js'
 import { isRoughFix } from '../../lib/map.js'
 import { rescueHotline } from '../../lib/hotlines.js'
@@ -194,10 +194,12 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     }
   }
 
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
   return <div class="alert-modal-backdrop citizen-report-backdrop" onClick={(event) => {
     if (event.target === event.currentTarget && !isSubmitting) onClose()
   }}>
-    <section class="alert-modal citizen-report-dialog" role="dialog" aria-modal="true" aria-labelledby="citizen-report-title">
+    <section ref={dialogRef} class="alert-modal citizen-report-dialog" role="dialog" aria-modal="true" aria-labelledby="citizen-report-title">
       <div class="alert-modal-heading">
         <div><span class="ops-eyebrow">{t('reportEyebrow')}</span><h2 id="citizen-report-title">{t('reportTitle')}</h2></div>
         <button type="button" class="alert-modal-close" aria-label={t('close')} disabled={isSubmitting} onClick={onClose}>×</button>

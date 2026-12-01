@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Icon, iconHtml } from './icons.jsx'
+import { translate } from './i18n.js'
 
 export function toAlertView(alert) {
   const accent = alert.severity === 'High' ? 'red' : alert.severity === 'Moderate' ? 'yellow' : 'blue'
@@ -66,13 +67,13 @@ export function useAlertClock(alerts) {
 }
 
 // When an alert ends, in words: "Ends today, 4:30 PM (in 3 h)".
-export function alertEndText(expiresAt, now = Date.now()) {
+export function alertEndText(expiresAt, now = Date.now(), lang = 'en') {
   const end = new Date(expiresAt)
   const minutes = Math.max(0, Math.round((end.getTime() - now) / 60000))
-  const left = minutes < 60 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`
+  const left = minutes < 60 ? translate(lang, 'adLeftMin', { n: minutes }) : minutes < 48 * 60 ? translate(lang, 'adLeftHr', { n: Math.round(minutes / 60) }) : translate(lang, 'adLeftDays', { n: Math.round(minutes / 1440) })
   const sameDay = end.toDateString() === new Date(now).toDateString()
-  const when = end.toLocaleString([], sameDay ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-  return `${sameDay ? `today, ${when}` : when} (in ${left})`
+  const when = end.toLocaleString(lang === 'tl' ? 'fil-PH' : [], sameDay ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return translate(lang, 'adInLeft', { when: sameDay ? translate(lang, 'adTodayAt', { time: when }) : when, left })
 }
 
 // The icon for an alert, by what it is about.
@@ -130,13 +131,13 @@ export function LoadingCards({ label, count = 3 }) {
 // Icons are Lucide icons; see lib/icons.jsx for the names.
 export { Icon, iconHtml }
 
-export function timeAgo(value) {
+export function timeAgo(value, lang = 'en') {
   const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000)
-  if (minutes < 1) return 'Just now'
-  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 1) return translate(lang, 'timeJustNow')
+  if (minutes < 60) return translate(lang, 'timeMinAgo', { n: minutes })
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours} hr ago`
-  return new Date(value).toLocaleDateString()
+  if (hours < 24) return translate(lang, 'timeHrAgo', { n: hours })
+  return new Date(value).toLocaleDateString(lang === 'tl' ? 'fil-PH' : undefined)
 }
 
 // The categories residents choose from when they report, in this order. The
@@ -181,9 +182,9 @@ export const REPORT_TYPE_LABELS = {
   SOS: 'SOS',
 }
 
-export function reportTypeLabel(report) {
+export function reportTypeLabel(report, lang = 'en') {
   const type = typeof report === 'string' ? report : report?.report_type
-  const label = REPORT_TYPE_LABELS[type] ?? type ?? 'Report'
+  const label = translate(lang, 'types')[type] ?? REPORT_TYPE_LABELS[type] ?? type ?? 'Report'
   const other = typeof report === 'object' ? report?.report_type_other : null
   return type === 'Other' && other ? `${label}: ${other}` : label
 }
@@ -223,7 +224,7 @@ export function useTabIndicator(activeKey) {
 
 export function Logo({ small = false }) {
   return <div class={`logo-slot ${small ? 'logo-small' : ''}`}>
-    <img src="/LigtasLogo.png" alt="LIGTAS logo" onError={(event) => { event.currentTarget.style.display = 'none' }} />
+    <img src="/LigtasLogo.webp" alt="LIGTAS logo" width="256" height="256" decoding="async" onError={(event) => { event.currentTarget.style.display = 'none' }} />
   </div>
 }
 
@@ -247,31 +248,34 @@ export function formatDistance(km) {
 
 // Password rules, matching Supabase's strongest password setting (see SETUP.md).
 // The symbols are exactly the ones Supabase counts as symbols.
+// The text of each rule is in lib/i18n.js (pwLength … pwSymbol).
 export const PASSWORD_RULES = [
-  { id: 'length', label: 'At least 8 characters', test: (password) => password.length >= 8 },
-  { id: 'upper', label: 'An uppercase letter (A–Z)', test: (password) => /[A-Z]/.test(password) },
-  { id: 'lower', label: 'A lowercase letter (a–z)', test: (password) => /[a-z]/.test(password) },
-  { id: 'number', label: 'A number (0–9)', test: (password) => /\d/.test(password) },
-  { id: 'symbol', label: 'A symbol, like ! @ # $ ?', test: (password) => /[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/.test(password) },
+  { id: 'length', key: 'pwLength', test: (password) => password.length >= 8 },
+  { id: 'upper', key: 'pwUpper', test: (password) => /[A-Z]/.test(password) },
+  { id: 'lower', key: 'pwLower', test: (password) => /[a-z]/.test(password) },
+  { id: 'number', key: 'pwNumber', test: (password) => /\d/.test(password) },
+  { id: 'symbol', key: 'pwSymbol', test: (password) => /[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/.test(password) },
 ]
 
 // Returns '' when the password meets every rule, otherwise what is missing.
-export function passwordProblem(password) {
+export function passwordProblem(password, lang = 'en') {
   // Supabase only uses the first 72 characters of a password.
-  if (password.length > 72) return 'Password must be 72 characters or fewer'
+  if (password.length > 72) return translate(lang, 'pwTooLong')
   const missing = PASSWORD_RULES.find((rule) => !rule.test(password))
-  return missing ? `Password needs ${missing.label.charAt(0).toLowerCase()}${missing.label.slice(1)}` : ''
+  if (!missing) return ''
+  const label = translate(lang, missing.key)
+  return translate(lang, 'pwNeeds', { rule: `${label.charAt(0).toLowerCase()}${label.slice(1)}` })
 }
 
 // Ticks off each rule as the person types a new password.
-export function PasswordChecklist({ password }) {
-  return <ul class="password-rules" aria-label="Password requirements">
+export function PasswordChecklist({ password, lang = 'en' }) {
+  return <ul class="password-rules" aria-label={translate(lang, 'pwRules')}>
     {PASSWORD_RULES.map((rule) => {
       const isMet = rule.test(password)
       return <li class={isMet ? 'is-met' : ''} key={rule.id}>
         <span class="password-rule-mark" aria-hidden="true">{isMet ? <Icon name="check" size={12} /> : null}</span>
-        {rule.label}
-        <span class="sr-only">{isMet ? ' (done)' : ' (missing)'}</span>
+        {translate(lang, rule.key)}
+        <span class="sr-only">{` ${translate(lang, isMet ? 'pwDone' : 'pwMissing')}`}</span>
       </li>
     })}
   </ul>
@@ -411,6 +415,56 @@ export function useOnlineStatus() {
   return isOnline
 }
 
+// Keyboard focus for a dialog (pass a ref to its outer element): focus moves
+// into it when it opens (to the element it focuses itself, or to the dialog,
+// never straight into a text field, so a phone keyboard does not pop up), Tab
+// and Shift+Tab stay inside the top-most open dialog, and focus goes back to
+// the button that opened it when it closes. Escape stays with each dialog.
+const openDialogs = []
+const FOCUSABLE = 'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
+export function useDialogFocus(ref, active = true) {
+  // The opener is noted while the dialog is first drawn, before any effect
+  // (the dialog's own included) moves the focus into it.
+  const openerRef = useRef(null)
+  const wasActive = useRef(false)
+  if (active && !wasActive.current && typeof document !== 'undefined') openerRef.current = document.activeElement
+  wasActive.current = active
+  useEffect(() => {
+    const dialog = ref.current
+    if (!active || !dialog) return undefined
+    const opener = openerRef.current
+    openDialogs.push(dialog)
+    // After the dialog's own effects, which may already have focused a button.
+    const settle = setTimeout(() => {
+      if (dialog.contains(document.activeElement)) return
+      if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1')
+      dialog.focus({ preventScroll: true })
+    }, 0)
+    const onKey = (event) => {
+      if (event.key !== 'Tab' || openDialogs[openDialogs.length - 1] !== dialog) return
+      const items = [...dialog.querySelectorAll(FOCUSABLE)].filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
+      if (!items.length) { event.preventDefault(); dialog.focus({ preventScroll: true }); return }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const current = document.activeElement
+      const inside = dialog.contains(current) && current !== dialog
+      if (event.shiftKey && (!inside || current === first)) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && (!inside || current === last)) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      clearTimeout(settle)
+      document.removeEventListener('keydown', onKey, true)
+      const index = openDialogs.lastIndexOf(dialog)
+      if (index >= 0) openDialogs.splice(index, 1)
+      // Back to the opener, unless focus has already moved somewhere on purpose.
+      const current = document.activeElement
+      const lost = !current || current === document.body || dialog.contains(current) || !current.isConnected
+      if (lost && opener && opener !== document.body && opener.isConnected && typeof opener.focus === 'function') opener.focus({ preventScroll: true })
+    }
+  }, [active])
+}
+
 // While a staff map is full screen: Escape closes it (unless a dialog is open
 // on top), and the page behind stops scrolling.
 export function useFullscreenMap(isFullscreen, onExit) {
@@ -435,16 +489,16 @@ export function useFullscreenMap(isFullscreen, onExit) {
 }
 
 // The button that opens a map full screen, and closes it with a clear label.
-export function MapFullscreenButton({ isFullscreen, onToggle }) {
+export function MapFullscreenButton({ isFullscreen, onToggle, lang = 'en' }) {
   return <button
     type="button"
     class={`map-fullscreen-btn${isFullscreen ? ' is-active' : ''}`}
     onClick={onToggle}
-    aria-label={isFullscreen ? 'Exit full screen map' : 'Open full screen map'}
-    title={isFullscreen ? 'Exit full screen (Esc)' : 'Open full screen map'}
+    aria-label={translate(lang, isFullscreen ? 'fullscreenExit' : 'fullscreenOpen')}
+    title={translate(lang, isFullscreen ? 'fullscreenExitEsc' : 'fullscreenOpen')}
   >
     <span class="map-fullscreen-icon" aria-hidden="true"><Icon name={isFullscreen ? 'collapse' : 'expand'} size={18} /></span>
-    {isFullscreen && <span class="map-fullscreen-label">Exit full screen</span>}
+    {isFullscreen && <span class="map-fullscreen-label">{translate(lang, 'fullscreenExitShort')}</span>}
   </button>
 }
 
@@ -452,7 +506,10 @@ export function MapFullscreenButton({ isFullscreen, onToggle }) {
 // alerts and reports changed meanwhile would be missed. This reloads a screen's
 // data when LIGTAS comes back to the front (after a few seconds away), when it
 // is restored from the recent-apps list, and when the connection returns.
-export function useRefreshOnReturn(reload) {
+// `onRecovered` (optional): subscribes to "live updates came back after a
+// drop" (onRealtimeRecovered in lib/supabase.js); changes made in between were
+// never sent, so everything is read again then too.
+export function useRefreshOnReturn(reload, onRecovered = null) {
   const reloadRef = useRef(reload)
   reloadRef.current = reload
   useEffect(() => {
@@ -467,15 +524,110 @@ export function useRefreshOnReturn(reload) {
     }
     const onPageShow = (event) => { if (event.persisted) reloadRef.current() }
     const onOnline = () => reloadRef.current()
+    const stopWatchingHealth = onRecovered ? onRecovered(() => reloadRef.current()) : () => {}
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pageshow', onPageShow)
     window.addEventListener('online', onOnline)
     return () => {
+      stopWatchingHealth()
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pageshow', onPageShow)
       window.removeEventListener('online', onOnline)
     }
   }, [])
+}
+
+// Live changes often come in bursts (a rescuer's location every few seconds,
+// several fields of one report changed in a row). A coalesced reload runs at
+// once, then at most once more per `wait` ms however often it is asked for;
+// the last request is never dropped, and two loads never overlap, so an older
+// answer cannot replace a newer one. `.now()` skips the wait (a new SOS call):
+// it runs at once, or as soon as a load already under way has finished.
+export function coalesce(fn, wait = 600) {
+  let running = false
+  let pending = false
+  let urgent = false
+  let timer = null
+  let lastStart = 0
+  const run = () => {
+    clearTimeout(timer)
+    timer = null
+    pending = false
+    urgent = false
+    running = true
+    lastStart = Date.now()
+    Promise.resolve().then(fn).catch(() => {}).finally(() => {
+      running = false
+      if (pending) schedule()
+    })
+  }
+  const schedule = () => {
+    if (running) return
+    const delay = urgent ? 0 : Math.max(0, lastStart + wait - Date.now())
+    if (delay === 0) run()
+    else if (!timer) timer = setTimeout(run, delay)
+  }
+  const request = () => {
+    pending = true
+    schedule()
+  }
+  request.now = () => {
+    pending = true
+    urgent = true
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    schedule()
+  }
+  request.cancel = () => {
+    clearTimeout(timer)
+    timer = null
+    pending = false
+    urgent = false
+  }
+  return request
+}
+
+// coalesce() for a component: the same reload for its whole life, always
+// calling the latest `load`, and stopped when the component goes away.
+export function useCoalesced(load, wait = 600) {
+  const loadRef = useRef(load)
+  loadRef.current = load
+  const [request] = useState(() => coalesce(() => loadRef.current(), wait))
+  useEffect(() => () => request.cancel(), [])
+  return request
+}
+
+// The ids of items that are new or have changed since the list was first
+// shown, each for `ms` after the change, so a row can be briefly highlighted.
+// Nothing is marked until `ready` (the first load), so a list never lights up
+// just by opening it. `signature(item)` says what counts as a change.
+export function useFreshIds(items, signature, { ready = true, ms = 6000 } = {}) {
+  const seenRef = useRef(null)
+  const [fresh, setFresh] = useState(() => new Map())
+  useEffect(() => {
+    if (!ready || !items) return
+    const next = new Map(items.map((item) => [item.id, signature(item)]))
+    const seen = seenRef.current
+    seenRef.current = next
+    if (!seen) return
+    const changed = [...next].filter(([id, value]) => seen.get(id) !== value).map(([id]) => id)
+    if (!changed.length) return
+    const now = Date.now()
+    setFresh((current) => {
+      const marked = new Map(current)
+      changed.forEach((id) => marked.set(id, now))
+      return marked
+    })
+  }, [items, ready])
+  useEffect(() => {
+    if (!fresh.size) return undefined
+    const soonest = Math.min(...fresh.values()) + ms - Date.now()
+    const timer = setTimeout(() => setFresh((current) => new Map([...current].filter(([, at]) => Date.now() - at < ms))), Math.max(0, soonest) + 50)
+    return () => clearTimeout(timer)
+  }, [fresh])
+  return fresh
 }
 
 let audioContext = null
@@ -514,12 +666,12 @@ export function useToasts() {
   return [toasts, push, dismiss]
 }
 
-export function ToastStack({ toasts, onDismiss }) {
+export function ToastStack({ toasts, onDismiss, lang = 'en' }) {
   return <div class="toast-stack" aria-live="assertive">
     {toasts.map((toast) => <div class={`toast toast--${toast.tone}`} key={toast.id} role="status">
       <Icon name={toast.tone === 'urgent' ? 'alert' : toast.tone === 'success' ? 'check' : 'bell'} size={18} />
       <span>{toast.message}</span>
-      <button type="button" onClick={() => onDismiss(toast.id)} aria-label="Dismiss notification"><Icon name="x" size={16} /></button>
+      <button type="button" onClick={() => onDismiss(toast.id)} aria-label={translate(lang, 'dismissNotification')}><Icon name="x" size={16} /></button>
     </div>)}
   </div>
 }

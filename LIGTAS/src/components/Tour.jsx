@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { Icon } from '../lib/ui.jsx'
+import { Icon, useDialogFocus } from '../lib/ui.jsx'
 
 // A guided tour: dims the screen, highlights one button at a time and explains
 // it in a card beside it. Steps come from lib/tours.js. While it runs, the app
@@ -75,7 +75,6 @@ export function Tour({ steps, lang = 'en', prepare = {}, onClose }) {
       setTimeout(() => {
         if (cancelled) return
         setPlaced({ index, box: element ? element.getBoundingClientRect() : null })
-        nextRef.current?.focus({ preventScroll: true })
       }, 260)
     }
     const timer = setTimeout(locate, step.prepare ? 220 : 40)
@@ -152,6 +151,15 @@ export function Tour({ steps, lang = 'en', prepare = {}, onClose }) {
     setCardStyle({ width: `${cardWidth}px`, left: `${left}px`, top: `${top}px` })
   }, [placed, index, lang])
 
+  // Next gets the focus once the card is visible (a hidden card cannot take
+  // it), once per step, so a later re-placement does not pull focus off Back or Skip.
+  const focusedStep = useRef(-1)
+  useEffect(() => {
+    if (!isPlaced || cardStyle.visibility === 'hidden' || focusedStep.current === index) return
+    focusedStep.current = index
+    nextRef.current?.focus({ preventScroll: true })
+  }, [cardStyle, isPlaced, index])
+
   const spot = box && {
     left: `${box.left - PAD}px`,
     top: `${box.top - PAD}px`,
@@ -159,6 +167,7 @@ export function Tour({ steps, lang = 'en', prepare = {}, onClose }) {
     height: `${box.height + PAD * 2}px`,
   }
 
+  useDialogFocus(cardRef)
   return <div class="tour" role="presentation">
     <div class={`tour-shade${spot ? '' : ' is-full'}`} aria-hidden="true" />
     {spot && <div class="tour-spot" style={spot} aria-hidden="true" />}

@@ -4,7 +4,7 @@
 const SHELL_CACHE = 'ligtas-shell-v1'
 const TILE_CACHE = 'ligtas-tiles-v1'
 const MAX_TILES = 400
-const SHELL_FILES = ['/', '/manifest.webmanifest', '/LigtasLogo.png', '/icon-192.png', '/icon-512.png']
+const SHELL_FILES = ['/', '/manifest.webmanifest', '/LigtasLogo.webp', '/icon-192.png', '/icon-512.png', '/fonts/dm-sans-latin.woff2', '/fonts/manrope-latin.woff2', '/theme-init.js']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES)).then(() => self.skipWaiting()))
@@ -17,6 +17,17 @@ self.addEventListener('activate', (event) => {
       .then(() => self.clients.claim()),
   )
 })
+
+// Tiles saved before LIGTAS moved to OpenStreetMap's single address
+// (tile.openstreetmap.org) are stored under a., b. or c.; they still count.
+async function oldTileCopy(cache, url) {
+  if (url.hostname !== 'tile.openstreetmap.org') return undefined
+  for (const sub of ['a', 'b', 'c']) {
+    const found = await cache.match(`https://${sub}.tile.openstreetmap.org${url.pathname}`)
+    if (found) return found
+  }
+  return undefined
+}
 
 async function trimCache(name, maxEntries) {
   const cache = await caches.open(name)
@@ -47,7 +58,7 @@ self.addEventListener('fetch', (event) => {
   if (url.hostname.endsWith('tile.openstreetmap.org')) {
     event.respondWith(
       caches.open(TILE_CACHE).then(async (cache) => {
-        const cached = await cache.match(request)
+        const cached = (await cache.match(request)) ?? (await oldTileCopy(cache, url))
         const network = fetch(request)
           .then((response) => {
             cache.put(request, response.clone()).then(() => trimCache(TILE_CACHE, MAX_TILES))
@@ -61,7 +72,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Built assets have hashed names, so a cached copy never goes stale.
-  if (url.origin === self.location.origin && (url.pathname.startsWith('/assets/') || SHELL_FILES.includes(url.pathname) || /\.(png|svg|webp)$/.test(url.pathname))) {
+  if (url.origin === self.location.origin && (url.pathname.startsWith('/assets/') || SHELL_FILES.includes(url.pathname) || /\.(png|svg|webp|woff2)$/.test(url.pathname))) {
     event.respondWith(
       caches.match(request).then((cached) => cached ?? fetch(request).then((response) => {
         if (response.ok) {

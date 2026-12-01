@@ -2,10 +2,14 @@ import L from 'leaflet'
 import { santaMariaBoundary } from './santaMaria.js'
 import { iconHtml } from './icons.jsx'
 import { reportTypeLabel, reportTypeStyle } from './ui.jsx'
+import { translate } from './i18n.js'
 import { addressParts, centerLoad, classificationOf, facilityTypeLabel, hasPin, locationStatusOf } from './centers.js'
 
 export const mapCenter = [14.842, 120.985]
-export const mapTileUrl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+// OpenStreetMap's single address (one connection carries every tile; the old
+// a., b. and c. addresses each needed their own). public/sw.js still finds
+// tiles saved under the old addresses for offline use.
+export const mapTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 export const mapAttribution = '&copy; OpenStreetMap contributors'
 
 // Every map is Santa Maria, Bulacan and nothing else: it opens with the whole
@@ -126,7 +130,7 @@ export function createLigtasMap(container, center = null, zoom = 13, { zoomPosit
   // Everything outside the border is covered completely. The cover's own
   // outline, in the same plain colour, also hides the border line and the
   // neighbouring towns' edges that the map images draw along the boundary.
-  L.polygon([worldRing, santaMariaBoundary], { pane: 'areaMask', interactive: false, color: OUTSIDE_COLOR, weight: 6, opacity: 1, fillColor: OUTSIDE_COLOR, fillOpacity: 1 }).addTo(map)
+  L.polygon([worldRing, santaMariaBoundary], { pane: 'areaMask', className: 'map-outside', interactive: false, color: OUTSIDE_COLOR, weight: 6, opacity: 1, fillColor: OUTSIDE_COLOR, fillOpacity: 1 }).addTo(map)
   // Then one clean, thin line marks the town's edge.
   L.polygon(santaMariaBoundary, { pane: 'areaMask', interactive: false, fill: false, color: EDGE_COLOR, weight: 1.5, opacity: 0.55 }).addTo(map)
   // Sits below the vector overlay pane so pulse rings render behind hazard markers.
@@ -179,9 +183,14 @@ export const pointStyles = {
   'Other info': { stroke: '#3d86c0', fill: '#8cc2e8', tone: 'info' },
 }
 
-export function drawMapPoints(layer, points, { newIds = null } = {}) {
+// lang: the popup wording ('en' or 'tl'); the stored types stay in English.
+const SEVERITY_KEYS = { High: 'sevHigh', Moderate: 'sevModerate', Medium: 'sevMedium', Low: 'sevLow' }
+export function drawMapPoints(layer, points, { newIds = null, lang = 'en' } = {}) {
   points.forEach((point) => {
     const style = pointStyles[point.point_type] ?? pointStyles['Other info']
+    const typeName = translate(lang, 'pointTypes')[point.point_type] ?? point.point_type
+    const level = SEVERITY_KEYS[point.severity] ? translate(lang, SEVERITY_KEYS[point.severity]) : point.severity
+    const risk = translate(lang, 'riskLabel', { level })
     if (point.point_type === 'Danger zone' || (point.point_type === 'Closed road' && point.severity === 'High')) {
       addHazardPulse(layer, point.latitude, point.longitude, style.tone)
     }
@@ -193,26 +202,30 @@ export function drawMapPoints(layer, points, { newIds = null } = {}) {
       weight: 2,
       className: newIds?.has(point.id) ? 'map-point is-new' : 'map-point',
     })
-      .bindPopup(hazardPopup(point.name, point.description, `${point.severity} risk`, style.tone === 'info' ? 'safe' : style.tone, point.point_type), { maxWidth: 240 })
+      .bindPopup(hazardPopup(point.name, point.description, risk, style.tone === 'info' ? 'safe' : style.tone, typeName), { maxWidth: 240 })
       .addTo(layer)
   })
 }
 
-// Wording for evacuation center popups; the resident map passes its own
-// language (see CitizenMap).
-export const centerPopupLabels = {
-  official: 'Official evacuation center',
-  temporary: 'Temporary evacuation site',
-  center: 'Evacuation center',
-  closed: 'Closed',
-  type: (type) => facilityTypeLabel(type),
-  capacity: (center, load) => (load.status === 'documented'
-    ? `${load.spaceLow} of ${center.capacity} spaces available`
-    : load.status === 'estimated'
-      ? (center.occupants > 0 ? `${center.occupants} here · room for about ${load.spaceLow}–${load.spaceHigh} more (estimate)` : `Estimated capacity ${center.capacity}–${center.capacity_max} people`)
-      : center.occupants > 0 ? `${center.occupants} people here · capacity not confirmed` : 'Capacity not confirmed'),
-  unconfirmedPin: 'Pin not yet checked on site',
+// Wording for evacuation center popups on the staff maps, in their language;
+// the resident map passes its own (see CitizenMap).
+export function staffCenterLabels(lang = 'en') {
+  const t = (key, vars) => translate(lang, key, vars)
+  return {
+    official: t('centerOfficialLong'),
+    temporary: t('centerTemporaryLong'),
+    center: t('legendCenter'),
+    closed: t('closed'),
+    type: (type) => facilityTypeLabel(type, lang),
+    capacity: (center, load) => (load.status === 'documented'
+      ? t('mapSpacesAvailable', { left: load.spaceLow, capacity: center.capacity })
+      : load.status === 'estimated'
+        ? (center.occupants > 0 ? t('capEstimate', { occupants: center.occupants, low: load.spaceLow, high: load.spaceHigh }) : t('capEstimateEmpty', { low: center.capacity, high: center.capacity_max }))
+        : center.occupants > 0 ? t('capUnverifiedCount', { occupants: center.occupants }) : t('capUnknown')),
+    unconfirmedPin: t('locUnconfirmed'),
+  }
 }
+export const centerPopupLabels = staffCenterLabels('en')
 
 // Official centers are solid green squares; temporary sites are white circles
 // with a dashed green edge, so the two differ in shape as well as colour.
@@ -306,7 +319,7 @@ const reportMarkerColors = {
 // circle) and `isLive` (a ring that pulses while the person shares their live
 // location). With `onSelect`, tapping a pin selects the call instead of
 // opening a popup; `selectedId` highlights it.
-export function drawReports(layer, reports, { onSelect, selectedId } = {}) {
+export function drawReports(layer, reports, { onSelect, selectedId, lang = 'en' } = {}) {
   reports.filter((report) => report.latitude != null).forEach((report) => {
     const [stroke, fill] = reportMarkerColors[report.priority] ?? reportMarkerColors.Normal
     const isOpen = report.status !== 'Resolved'
@@ -335,11 +348,11 @@ export function drawReports(layer, reports, { onSelect, selectedId } = {}) {
         iconAnchor: [17, 34],
         popupAnchor: [0, -30],
       }),
-      title: `${reportTypeLabel(report)} · ${report.location}`,
+      title: `${reportTypeLabel(report, lang)} · ${report.location}`,
       zIndexOffset: report.id === selectedId ? 1000 : report.report_type === 'SOS' ? 500 : 0,
     })
     if (onSelect) marker.on('click', () => onSelect(report))
-    else marker.bindPopup(hazardPopup(reportTypeLabel(report), report.notes, report.location, report.priority === 'Normal' ? 'safe' : 'high', `${report.priority} · ${report.status}`), { maxWidth: 260 })
+    else marker.bindPopup(hazardPopup(reportTypeLabel(report, lang), report.notes, report.location, report.priority === 'Normal' ? 'safe' : 'high', `${translate(lang, 'priorities')[report.priority] ?? report.priority} · ${translate(lang, 'reportStatuses')[report.status] ?? report.status}`), { maxWidth: 260 })
     marker.addTo(layer)
   })
 }

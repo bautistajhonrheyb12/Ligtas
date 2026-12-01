@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Icon } from '../lib/ui.jsx'
+import { Icon, useDialogFocus } from '../lib/ui.jsx'
 import { Portal } from './Portal.jsx'
 
 // A confirmation box for actions that are hard to undo (rejecting, deleting,
@@ -28,8 +28,10 @@ function ConfirmDialog({ title, message, details, confirmLabel = 'Confirm', canc
     }
   }, [])
 
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
   return <Portal><div class="alert-modal-backdrop confirm-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onCancel() }}>
-    <section class={`alert-modal confirm-dialog confirm-dialog--${tone}`} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <section ref={dialogRef} class={`alert-modal confirm-dialog confirm-dialog--${tone}`} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
       <span class="confirm-icon" aria-hidden="true"><Icon name={icon ?? (tone === 'danger' ? 'alert' : 'check')} size={22} /></span>
       <h2 id="confirm-title">{title}</h2>
       {message && <p id="confirm-message">{message}</p>}

@@ -8,11 +8,13 @@ import {
   escapeHtml,
   refitArea,
   removeLigtasMap,
+  staffCenterLabels,
   watchMapSize,
 } from '../../lib/map.js'
 import { MapFullscreenButton, timeAgo, useFullscreenMap } from '../../lib/ui.jsx'
+import { translate } from '../../lib/i18n.js'
 
-function drawTeams(layer, teams) {
+function drawTeams(layer, teams, lang) {
   teams.forEach((team) => {
     const initials = (team.name || 'R').split(/\s+/).map((word) => word[0]).join('').slice(0, 2).toUpperCase()
     const isStale = Date.now() - new Date(team.updated_at).getTime() > 10 * 60000
@@ -21,7 +23,7 @@ function drawTeams(layer, teams) {
       title: team.name,
       zIndexOffset: 500,
     })
-      .bindPopup(`<span class="map-popup-tag map-popup-tag--safe">Rescue team</span><strong>${escapeHtml(team.name)}</strong><br /><small>Location updated ${escapeHtml(timeAgo(team.updated_at).toLowerCase())}</small>`)
+      .bindPopup(`<span class="map-popup-tag map-popup-tag--safe">${escapeHtml(translate(lang, 'adRescueTeam'))}</span><strong>${escapeHtml(team.name)}</strong><br /><small>${escapeHtml(translate(lang, 'adLocationUpdated', { time: timeAgo(team.updated_at, lang).toLowerCase() }))}</small>`)
       .addTo(layer)
   })
 }
@@ -36,7 +38,9 @@ export function AdminOperationsMap({
   isFullscreen,
   onToggleFullscreen,
   newPointIds = null,
+  lang = 'en',
 }) {
+  const t = (key, vars) => translate(lang, key, vars)
   const mapRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const layerRef = useRef(null)
@@ -69,11 +73,11 @@ export function AdminOperationsMap({
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    drawMapPoints(layer, points, { newIds: newPointIds })
-    drawEvacuationCenters(layer, centers)
-    drawReports(layer, reports)
-    drawTeams(layer, teams)
-  }, [points, centers, reports, teams])
+    drawMapPoints(layer, points, { newIds: newPointIds, lang })
+    drawEvacuationCenters(layer, centers, { labels: staffCenterLabels(lang) })
+    drawReports(layer, reports, { lang })
+    drawTeams(layer, teams, lang)
+  }, [points, centers, reports, teams, lang])
 
   // Leaflet adds its own classes to this element (including the one that clips the
   // tiles), so the placing-mode class is toggled here rather than set in JSX,
@@ -84,20 +88,21 @@ export function AdminOperationsMap({
 
   const located = reports.filter((report) => report.latitude != null).length
   useFullscreenMap(isFullscreen, onToggleFullscreen)
+  const legend = t('adLegend')
 
   return <section class={`ops-map-frame admin-map-frame${isFullscreen ? ' is-fullscreen' : ''}`}>
     <div class="map-toolbar">
-      <div><strong>Community operations map</strong><span>{points.length} map points · {located} located reports · {teams.length} teams sharing location</span></div>
-      <MapFullscreenButton isFullscreen={isFullscreen} onToggle={onToggleFullscreen} />
+      <div><strong>{t('adOpsMap')}</strong><span>{t('adMapSummary', { points: points.length, reports: located, teams: teams.length })}</span></div>
+      <MapFullscreenButton isFullscreen={isFullscreen} onToggle={onToggleFullscreen} lang={lang} />
     </div>
     <div class="real-map" ref={mapRef} />
     <div class="map-legend">
-      <span><i class="legend-red" /> Danger zone / critical</span>
-      <span><i class="legend-yellow" /> Closed road / urgent</span>
-      <span><i class="legend-blue" /> Report</span>
-      <span><i class="legend-official" /> Official evac. center</span>
-      <span><i class="legend-temporary" /> Temporary evac. site</span>
-      <span><i class="legend-team" /> Rescue team</span>
+      <span><i class="legend-red" /> {legend.danger}</span>
+      <span><i class="legend-yellow" /> {legend.closed}</span>
+      <span><i class="legend-blue" /> {legend.report}</span>
+      <span><i class="legend-official" /> {legend.official}</span>
+      <span><i class="legend-temporary" /> {legend.temporary}</span>
+      <span><i class="legend-team" /> {legend.team}</span>
     </div>
   </section>
 }

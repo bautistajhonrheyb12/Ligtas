@@ -264,8 +264,14 @@ until the connection returns. Service workers only run over HTTPS (or `localhost
 
 `vercel.json` sends security headers with every page. The Content Security Policy
 only lets the app load scripts from its own site and talk to its own Supabase project,
-OpenStreetMap tiles and Google Fonts, plus Google's sign-in button
-(`accounts.google.com/gsi/`). `Cross-Origin-Opener-Policy` is
+OpenStreetMap tiles (`tile.openstreetmap.org`, and the older `a.`/`b.`/`c.`
+addresses), the routing and address services, and Google's sign-in button
+(`accounts.google.com/gsi/`). LIGTAS serves its own fonts; the policy still allows
+Google's font servers, which the app no longer uses. Scripts must be files on the
+site: the policy blocks script written into `index.html` (that is why the saved
+light/dark choice is applied by `public/theme-init.js`). A new outside address
+(another map or service) has to be added here, or browsers block it on the live
+site even though it works on a computer running `npm run dev`. `Cross-Origin-Opener-Policy` is
 `same-origin-allow-popups` so Google's sign-in window can hand its result back. **If the Supabase project changes, update the
 project address in `vercel.json`**, or the app cannot reach the database.
 
@@ -652,6 +658,145 @@ needs help, or marks themselves safe, even when LIGTAS is closed.
 - After the migration, redeploy the function:
   `npx supabase functions deploy send-push --no-verify-jwt --use-api`
 
+## 16. Colours, text sizes and contrast
+
+Every colour and size comes from `src/tokens.css`, which `src/main.jsx` loads
+before the other styles. There are no colour codes in the other CSS files.
+
+- **Using a colour.** Colours are stored as three numbers so they work with and
+  without transparency: `color: rgb(var(--color-text));` or
+  `background: rgb(var(--color-danger) / .12);`.
+- **Roles first.** The roles at the end of the colour list say what a colour is
+  for (`--color-text`, `--color-text-muted`, `--color-brand`, `--color-danger`,
+  `--color-warning`, `--color-text-on-warning` …). Use a role in new styles. The
+  palette above them (`--green-50`, `--red-53` …) holds every colour the app
+  uses, named by family and lightness; colours too close to tell apart share one.
+  Muted text uses `--ui-muted`.
+- **Contrast.** Text must reach 4.5:1 against what is behind it (3:1 for text of
+  24 px, or 18.7 px bold, and for icons, dots and borders that carry meaning).
+  White text does not work on amber or orange: use `--color-text-on-warning`.
+  Behind white text, check the lightest end of a gradient, and use a dark tint
+  (`rgb(var(--gray-0) / .16)`) for pills on coloured panels; a white tint lowers
+  the contrast. Fading text with `opacity` lowers it too.
+- **Text size.** Nothing is smaller than `--text-xs` (12 px). The type, spacing,
+  corner, shadow, layer (`--z-…`) and motion scales are in the same file.
+- **Changing a style.** The style files load in the order listed at the top of
+  `src/app.jsx`; with equal selectors, the later file wins. Change the rule that
+  is in effect instead of adding an override further down: rules that were
+  fully overridden this way, or that styled class names no longer in the code,
+  were removed in November 2026.
+- **Light and dark.** In the stylesheets each palette colour carries its use
+  (`--green-32-text`, `--gray-100-bg`, `--green-91-line`), so the dark look can
+  give it a different value; see section 21. Use the suffix for what the colour
+  does; a role (`--color-…`) only for the use it already has.
+
+## 17. Loading, empty, error and connection states
+
+Every screen shows these the same way, from `src/components/States.jsx`
+(styles in `src/states.css`):
+
+- **Loading:** grey placeholder cards (`LoadingCards`). Counts show "–" until
+  their data has arrived.
+- **Could not load:** a red box saying what failed, why (no connection, or the
+  server's message), and a *Try again* button (`LoadError`). A list that failed
+  to load is never shown as empty: no "All clear", no "No evacuation centers",
+  and its counts stay "–". Keep it that way in new screens: people act on these.
+- **Empty:** an icon with a short line (`EmptyState`); a whole empty list gets a
+  title as well.
+- **Connection badge** (staff headers, `ConnectionStatus`): *Live* (green) when
+  live updates are flowing, *Reconnecting…* (amber) when they have stopped for
+  more than 4 seconds, *Offline · last updated 3:58 PM* (grey) with no
+  connection. Every role also gets the offline banner.
+- Their text is in `src/lib/i18n.js` in English and Filipino, in the language
+  each screen is shown in.
+
+## 18. Keyboard, touch and screen readers
+
+- **Dialogs.** Every pop-up calls `useDialogFocus(ref)` (`src/lib/ui.jsx`) on its
+  outer element: focus moves into it when it opens (never into a text field, so
+  a phone keyboard does not pop up), Tab and Shift+Tab stay inside the top-most
+  dialog, Escape closes it (each dialog decides when, e.g. not while an SOS is
+  sending), and focus goes back to the button that opened it. Give a new dialog
+  the same: `role="dialog"`, `aria-modal="true"`, a label, and the hook.
+- **Tap size.** On touch screens every control is at least 44 × 44 px
+  (`src/touch.css`, loaded last; a mouse keeps the compact sizes). Add a new
+  small button there. Map markers and chart bars are left as they are, and so
+  is the citizen sheet's drag handle: a bigger tap area would reach over SOS.
+- **Read aloud.** After an SOS is sent, focus moves to the result so it is read
+  out at once. Errors use `role="alert"`, loading and saved messages
+  `role="status"`, notifications are announced, and staff hear when live updates
+  stop and come back.
+
+## 19. Live updates and the admin lists
+
+- **Bursts are read once.** A live change makes the screen read that list again
+  through `useCoalesced` (`src/lib/ui.jsx`): at once for the first change, then
+  at most about once a second however many follow (rescuer locations: every 1.5
+  seconds), and never two reads of the same list at the same time. A new SOS, a
+  call given to you, and a new high alert skip the wait. Toasts, sounds and
+  notifications still come for every single change, straight away.
+- **Nothing missed after a drop.** When live updates stop and come back
+  (`onRealtimeRecovered` in `src/lib/supabase.js`), every dashboard reads all
+  its lists again, the same as when the phone comes back online or LIGTAS comes
+  back to the front. Changes made in between are never sent by the server.
+- **Admin lists.** Reports, rescue teams and evacuation centers can be
+  searched, filtered (with a count per choice) and sorted. Open SOS calls and
+  critical reports are pinned above the rest of the Reports page, under their
+  own heading, in any order you choose. Each report status has an icon as well
+  as its colour and word.
+- **Changes show without moving anything.** A row that is new or has just
+  changed gets a short blue ring that fades (`useFreshIds`; it stays still with
+  reduced motion). When reports come in above while you are scrolled down, the
+  rows you are looking at stay where they are and a *“2 new reports above”*
+  button takes you up to them.
+
+## 20. Speed on slow phones
+
+- **Measured** with Lighthouse (mobile, simulated slow 4G, first visit with
+  nothing saved): landing page Performance 95–97, Accessibility 100. The
+  dashboards (with a test sign-in) score lower on a first visit because the map
+  needs its library and pictures; an installed LIGTAS loads its code, styles
+  and fonts from the phone.
+- **Fonts** are served by LIGTAS (`public/fonts`, loaded by `src/fonts.css`,
+  the two main files preloaded in `index.html`), not Google Fonts: they start
+  loading with the page, work offline, and no request goes to Google. Both are
+  under the SIL Open Font License (`public/fonts/OFL-*.txt`).
+- **Images** are WebP at the size they are shown (logo 11 KB, landing map 14 KB,
+  team photos about 10 KB each), with their width and height given so nothing
+  shifts. The original PNG/JPG files are still in `public/`, unused.
+- **Code** for each dashboard, and its text, downloads only when that role signs
+  in; the map library comes with the dashboards, never on the landing page.
+- **Map pictures** come from OpenStreetMap's single address
+  (`tile.openstreetmap.org`), connected to as soon as a dashboard starts
+  loading. Pictures saved under the old `a.`/`b.`/`c.` addresses still work
+  offline (`public/sw.js`).
+- **No jumps:** the notifications prompt knows at once whether to show when the
+  phone can tell without waiting, so it no longer pops in above the page.
+
+## 21. Light and dark look
+
+- **Choosing.** LIGTAS follows the phone's light or dark setting. In *Profile →
+  Appearance* anyone can pick Auto (follow the phone), Light or Dark; the choice
+  is saved on that phone (`src/lib/theme.js`). `public/theme-init.js` sets the look
+  on the page before it draws (the choice, or else the phone's setting, followed
+  live as it changes), so it never flashes the other look.
+- **How the colours work.** Every colour in the stylesheets is a palette colour
+  with what it is used for: `--green-32-text` (text and icons), `--gray-100-bg`
+  (backgrounds and fills), `--green-91-line` (borders and rings). In the light
+  look each one is the palette colour itself; the dark look gives each its own
+  value, all in `src/tokens.css` between the "Colours by use" markers. Shadows
+  use the palette colour as it is. Text meant for a coloured fill
+  (`--color-text-on-warning`) keeps its colour, since the fills stay bright.
+- **Adding a colour.** Use the token for its use (`rgb(var(--green-50-bg))` for a
+  fill, `-text` for text, `-line` for a border). A palette colour used a new way
+  needs its new token: add the light line (`--x-bg: var(--x);`) and a dark value
+  in the dark section of `tokens.css`, then check contrast in both looks.
+- **Beyond the tokens** (`src/dark.css`): the map pictures are darkened,
+  Leaflet's own zoom buttons and popups follow the look, and the dark sign-in
+  field icons are turned light. Google's sign-in button uses its dark style.
+- **Checked:** text reaches 4.5:1 on its background in both looks (3:1 for large
+  text and icons); SOS stays red, and the green buttons keep white text.
+
 ## Working without signal
 
 LIGTAS keeps working when a phone has no data connection:
@@ -681,12 +826,40 @@ LIGTAS keeps working when a phone has no data connection:
 
 - **Guided tour.** The first time someone reaches their dashboard (after accepting the
   terms), a short tour highlights each main button and explains it: 12 steps for
-  citizens (English or Filipino), 10 for rescuers, 8 for admins. It can be skipped,
+  citizens, 14 for rescuers and 8 for admins, each in English or Filipino. It can be skipped,
   and replayed from *Profile → How to use LIGTAS*. Each phone remembers that it
   was shown. The text is in `src/lib/tours.js`; keep button
   names there in step with the screens.
+- **Languages.** Every screen (citizen, rescuer and admin) and the public pages
+  (landing page, About, sign-in, two-step sign-in and password reset) is in
+  English and Filipino. The globe button switches it (rescuers and admins:
+  *Profile → Language*); the choice is saved on the device, so the dashboard opens in the
+  same language after sign-in. Times ("5 min ago") and dates follow the chosen
+  language too. Text is in `src/lib/i18n.js` (public pages, citizens and
+  anything shared), `src/lib/i18n-rescuer.js` and `src/lib/i18n-admin.js` (loaded
+  with those dashboards only, so other visitors do not download them), English
+  and Filipino under the same key: add both when adding text. A key that a
+  shared file (`lib/`, `components/`) uses belongs in `i18n.js`. Known Supabase sign-in errors (wrong password, unconfirmed email,
+  too many attempts) are shown in plain words; others as Supabase sends them.
+  What is saved stays as it was written: report types, statuses and outcomes are
+  stored in English and only shown translated, while a reason an admin picks when
+  rejecting or resolving a report is saved in the admin's language and shown to
+  the citizen that way. The reports spreadsheet (*Export CSV*) is always in
+  English, so files from different people match. Phone notifications about calls
+  (new SOS, a call assigned to your team) are always in English: they are written
+  by the `send-push` Edge Function, which does not know the person's language.
+  Alert notifications already follow each person's language.
 - **SOS reports skip admin review** so they reach rescuers immediately. They have
   their own limit of 3 per person every 10 minutes.
+- **SOS is always in reach and never waits for GPS.** On phones, SOS and Report sit
+  in a bar just above the tabs, on every tab, with the sheet open or closed; on
+  larger screens they lead the Home panel and the bar shows on the other tabs.
+  Tapping SOS opens one confirmation (*Send SOS*), which works at once: with a GPS
+  fix it is sent with it; without one yet, the SOS goes out straight away (the
+  location text says the position is still being found, or that GPS was
+  unavailable) and the position is added the moment the phone finds it, through
+  `share_sos_location` (live SOS location, section 11). Typing a location is
+  optional. The person is told whether the location was added.
 - **Deactivating a rescuer** turns the account back into a citizen account. It does not
   delete the login; remove the user under *Authentication → Users* if needed.
 - **Report photos** are resized to 1600 px in the browser before upload.

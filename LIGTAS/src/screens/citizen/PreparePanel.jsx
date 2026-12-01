@@ -20,9 +20,9 @@ function readChecklist() {
 
 // "I'm safe": the same check-in as before (status Safe, with the position when
 // known), which responders and the family see.
-function SafetyCheckin({ t, status, saving, onMarkSafe }) {
+function SafetyCheckin({ t, lang, status, saving, onMarkSafe }) {
   const isSafe = status?.status === 'Safe'
-  const when = status?.updated_at ? timeAgo(status.updated_at).toLowerCase() : ''
+  const when = status?.updated_at ? timeAgo(status.updated_at, lang).toLowerCase() : ''
   return <section class="prepare-card safety-checkin" id="safety-checkin">
     <h2><Icon name="heart" size={18} /> {t('checkinTitle')}</h2>
     <p class="prepare-note">{t('checkinText')}</p>
@@ -36,7 +36,7 @@ function SafetyCheckin({ t, status, saving, onMarkSafe }) {
   </section>
 }
 
-export function PreparePanel({ t, profile, priority, family, checkin }) {
+export function PreparePanel({ t, lang, profile, priority, family, checkin }) {
   const [packed, setPacked] = useState(readChecklist)
   const [hazard, setHazard] = useState('flood')
   const [phase, setPhase] = useState('before')
@@ -56,7 +56,7 @@ export function PreparePanel({ t, profile, priority, family, checkin }) {
     : [...current, index])
 
   return <div class="citizen-panel prepare-panel">
-    {checkin && <SafetyCheckin t={t} {...checkin} />}
+    {checkin && <SafetyCheckin t={t} lang={lang} {...checkin} />}
 
     <section class="prepare-card">
       <h2><Icon name="phone" size={18} /> {t('hotlinesTitle')}</h2>
@@ -70,9 +70,9 @@ export function PreparePanel({ t, profile, priority, family, checkin }) {
       </div>
     </section>
 
-    {family && <FamilyCard t={t} {...family} />}
+    {family && <FamilyCard t={t} lang={lang} {...family} />}
 
-    <PrioritySection t={t} profile={profile} {...priority} />
+    <PrioritySection t={t} lang={lang} profile={profile} {...priority} />
 
     <section class="prepare-card">
       <div class="prepare-card-head">

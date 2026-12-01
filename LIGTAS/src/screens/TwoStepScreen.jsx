@@ -1,30 +1,39 @@
 import { useEffect, useState } from 'preact/hooks'
-import { startTwoStepSetup, verifyTwoStepCode } from '../lib/supabase.js'
-import { AuthBrand } from '../lib/ui.jsx'
+import { isNetworkError, startTwoStepSetup, verifyTwoStepCode } from '../lib/supabase.js'
+import { AuthBrand, Icon } from '../lib/ui.jsx'
+
+// A message to show: { key } from lib/i18n.js or { text } as the server sent it.
+const messageFor = (error, wrongCodeKey) => {
+  const text = error instanceof Error ? error.message : String(error ?? '')
+  if (isNetworkError(error)) return { key: 'loadErrorNetwork' }
+  if (wrongCodeKey && /invalid|expired/i.test(text)) return { key: wrongCodeKey }
+  return { text }
+}
 
 // Shown to admins after their password. The first time, it links an
 // authenticator app; every sign-in after that asks for the app's code.
-export function TwoStepScreen({ mode, onVerified, onCancel }) {
+export function TwoStepScreen({ mode, onVerified, onCancel, lang, setLang, t }) {
   const [setup, setSetup] = useState(null)
-  const [setupError, setSetupError] = useState('')
+  const [setupError, setSetupError] = useState(null)
   const [code, setCode] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(null)
   const [isVerifying, setIsVerifying] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [copied, setCopied] = useState(false)
+  const say = (message) => !message ? '' : message.key ? t(message.key) : message.text
 
   const loadSetup = () => {
-    setSetupError('')
-    startTwoStepSetup().then(setSetup).catch((loadError) => setSetupError(loadError.message))
+    setSetupError(null)
+    startTwoStepSetup().then(setSetup).catch((loadError) => setSetupError(messageFor(loadError)))
   }
 
   useEffect(() => { if (mode === 'enroll') loadSetup() }, [mode])
 
   const submit = async (event) => {
     event.preventDefault()
-    setError('')
+    setError(null)
     if (!/^\d{6}$/.test(code)) {
-      setError('Enter the 6-digit code from your authenticator app')
+      setError({ key: 'twoStepCodeNeeded' })
       return
     }
     setIsVerifying(true)
@@ -32,7 +41,7 @@ export function TwoStepScreen({ mode, onVerified, onCancel }) {
       await verifyTwoStepCode(code, setup?.factorId)
       await onVerified()
     } catch (verifyError) {
-      setError(verifyError.message)
+      setError(messageFor(verifyError, 'twoStepWrongCode'))
       setCode('')
     } finally {
       setIsVerifying(false)
@@ -51,9 +60,9 @@ export function TwoStepScreen({ mode, onVerified, onCancel }) {
 
   const isEnroll = mode === 'enroll'
   const codeForm = <form onSubmit={submit}>
-    {error && <div class="form-error" role="alert" key={error}>{error}</div>}
+    {error && <div class="form-error" role="alert" key={say(error)}>{say(error)}</div>}
     <label>
-      6-DIGIT CODE
+      {t('twoStepCodeLabel')}
       <div class="input-group input-group--plain">
         <input
           class="two-step-code"
@@ -72,7 +81,7 @@ export function TwoStepScreen({ mode, onVerified, onCancel }) {
     </label>
     <button type="submit" class="login-button" disabled={isVerifying || (isEnroll && !setup)}>
       {isVerifying && <span class="btn-spinner" aria-hidden="true" />}
-      {isVerifying ? 'Checking…' : isEnroll ? 'Turn on two-step sign-in' : 'Confirm and continue'}
+      {isVerifying ? t('checking') : isEnroll ? t('twoStepTurnOn') : t('twoStepConfirm')}
     </button>
   </form>
 
@@ -80,40 +89,35 @@ export function TwoStepScreen({ mode, onVerified, onCancel }) {
     <div class="login-overlay">
       <div class="login-card two-step-card">
         <AuthBrand />
-        <h2 class="auth-title">{isEnroll ? 'Set up two-step sign-in' : 'Two-step sign-in'}</h2>
-        <p class="auth-tagline">
-          {isEnroll
-            ? 'Admin accounts need a code from an authenticator app as well as the password, so a stolen password alone cannot get in.'
-            : 'Open your authenticator app and enter the code shown for LIGTAS.'}
-        </p>
+        <h2 class="auth-title">{isEnroll ? t('twoStepSetupTitle') : t('twoStepTitle')}</h2>
+        <p class="auth-tagline">{isEnroll ? t('twoStepSetupText') : t('twoStepText')}</p>
 
         {isEnroll && <ol class="two-step-steps">
-          <li>Install an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or Authy.</li>
+          <li>{t('twoStepInstall')}</li>
           <li>
-            In the app, add an account and scan this code.
+            {t('twoStepScan')}
             <div class="two-step-qr">
-              {setup && <img src={setup.qrCode} alt="QR code for your authenticator app" width="180" height="180" />}
+              {setup && <img src={setup.qrCode} alt={t('twoStepQrAlt')} width="180" height="180" />}
               {!setup && !setupError && <span class="btn-spinner" aria-hidden="true" />}
-              {setupError && <div class="two-step-qr-error"><p role="alert">{setupError}</p><button type="button" class="back-role" onClick={loadSetup}>Try again</button></div>}
+              {setupError && <div class="two-step-qr-error"><p role="alert">{say(setupError)}</p><button type="button" class="back-role" onClick={loadSetup}>{t('tryAgain')}</button></div>}
             </div>
             {setup && <div class="two-step-key">
               {showKey
                 ? <code>{setup.secret}</code>
-                : <button type="button" class="signup-link" onClick={() => setShowKey(true)}>Unable to scan? Show the setup key</button>}
-              {showKey && <button type="button" class="signup-link" onClick={copyKey}>{copied ? 'Copied' : 'Copy key'}</button>}
+                : <button type="button" class="signup-link" onClick={() => setShowKey(true)}>{t('twoStepShowKey')}</button>}
+              {showKey && <button type="button" class="signup-link" onClick={copyKey}>{copied ? t('copied') : t('copyKey')}</button>}
             </div>}
           </li>
-          <li>Enter the 6-digit code the app shows.</li>
+          <li>{t('twoStepEnterCode')}</li>
         </ol>}
 
         {codeForm}
 
-        <p class="two-step-help">
-          {isEnroll
-            ? 'Keep this phone safe. If you lose it, the Supabase project owner can reset two-step sign-in for your account.'
-            : 'Lost your phone? Ask the Supabase project owner to reset two-step sign-in for your account.'}
-        </p>
-        <nav class="auth-switch" aria-label="Leave"><button type="button" onClick={onCancel}>Cancel and sign out</button></nav>
+        <p class="two-step-help">{isEnroll ? t('twoStepSetupHelp') : t('twoStepHelp')}</p>
+        <nav class="auth-switch" aria-label={t('leave')}>
+          <button type="button" onClick={onCancel}>{t('cancelSignOut')}</button>
+          <button type="button" class="auth-lang" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={15} /> {t('langToggle')}</button>
+        </nav>
       </div>
     </div>
   </section>

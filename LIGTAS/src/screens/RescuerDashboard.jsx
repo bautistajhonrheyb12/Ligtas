@@ -1,3 +1,5 @@
+// The rescuer screens' own text, loaded with them (lib/i18n-rescuer.js).
+import '../lib/i18n-rescuer.js'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import {
@@ -19,12 +21,14 @@ import {
   setMyAvailability,
   shareRescuerLocation,
   stopSharingRescuerLocation,
+  onRealtimeRecovered,
   subscribeToTable,
   updateIncidentReport,
 } from '../lib/supabase.js'
 import {
   createLigtasMap,
   drawEvacuationCenters,
+  staffCenterLabels,
   drawMapPoints,
   drawReports,
   drawUserPosition,
@@ -52,15 +56,22 @@ import {
   useLivePosition,
   useAlertClock,
   useOnlineStatus,
+  useCoalesced,
   useRefreshOnReturn,
   useTabIndicator,
   useToasts,
+  useDialogFocus,
   useWakeLock,
 } from '../lib/ui.jsx'
+import { ConnectionStatus, EmptyState, LoadError } from '../components/States.jsx'
+import { translate, useLanguage } from '../lib/i18n.js'
 import {
   DEFAULT_CALL_FILTERS,
   RESCUE_OUTCOMES,
+  availabilityLabel,
   availabilityOf,
+  outcomeLabel,
+  priorityLabel,
   buildNotifications,
   byUrgency,
   filterCalls,
@@ -87,9 +98,10 @@ import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
 
 const nextStage = { Assigned: 'En route', 'En route': 'On scene' }
-const URGENCY_FILTERS = [['all', 'All'], ['Critical', 'Critical'], ['Urgent', 'Urgent'], ['Normal', 'Normal']]
+const URGENCY_FILTERS = ['all', 'Critical', 'Urgent', 'Normal']
+const SEVERITY_KEYS = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
 
-function RescuerSituationMap({ reports, points, centers, myPosition, isFullscreen, onToggleFullscreen, selectedId, onSelect, children }) {
+function RescuerSituationMap({ reports, points, centers, myPosition, isFullscreen, onToggleFullscreen, selectedId, onSelect, children, t, lang }) {
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
   const mapRef = useRef(null)
@@ -124,16 +136,16 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    drawMapPoints(layer, points)
-    drawEvacuationCenters(layer, centers)
-    drawReports(layer, reports, { selectedId, onSelect: (report) => onSelectRef.current?.(report) })
+    drawMapPoints(layer, points, { lang })
+    drawEvacuationCenters(layer, centers, { labels: staffCenterLabels(lang) })
+    drawReports(layer, reports, { selectedId, onSelect: (report) => onSelectRef.current?.(report), lang })
     const located = reports.filter((report) => report.latitude != null).map((report) => [report.latitude, report.longitude])
     const frame = located.length ? located : points.map((point) => [point.latitude, point.longitude])
     if (!userMovedRef.current && frame.length > fittedCountRef.current) {
       fitToContent(map, frame)
       fittedCountRef.current = frame.length
     }
-  }, [reports, points, centers, selectedId])
+  }, [reports, points, centers, selectedId, lang])
 
   // The selected call is brought into view where the call details do not
   // cover it: above them on phones, beside them on wider screens.
@@ -161,23 +173,28 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
 
   return <section class={`ops-map-frame${isFullscreen ? ' is-fullscreen' : ''}`}>
     <div class="map-toolbar">
-      <div><strong>Field map</strong><span>{reports.length} open calls{unlocated ? ` · ${unlocated} without GPS (see Calls)` : ''} · tap a call for details</span></div>
-      <MapFullscreenButton isFullscreen={isFullscreen} onToggle={onToggleFullscreen} />
+      <div><strong>{t('rxMapTitle')}</strong><span>{t('rxMapCalls', { n: reports.length })}{unlocated ? ` · ${t('rxMapNoGps', { n: unlocated })}` : ''} · {t('rxMapTap')}</span></div>
+      <MapFullscreenButton isFullscreen={isFullscreen} onToggle={onToggleFullscreen} lang={lang} />
     </div>
     <div class="real-map" ref={mapRef} />
     {children}
     <div class="map-legend">
-      <span><i class="legend-red" /> Critical call</span>
-      <span><i class="legend-yellow" /> Urgent call</span>
-      <span><i class="legend-blue" /> Call / you</span>
-      <span><i class="legend-priority" /> Priority household</span>
-      <span><i class="legend-official" /> Official evac. center</span>
-      <span><i class="legend-temporary" /> Temporary evac. site</span>
+      <span><i class="legend-red" /> {t('rxLegendCritical')}</span>
+      <span><i class="legend-yellow" /> {t('rxLegendUrgent')}</span>
+      <span><i class="legend-blue" /> {t('rxLegendCall')}</span>
+      <span><i class="legend-priority" /> {t('rxLegendPriority')}</span>
+      <span><i class="legend-official" /> {t('legendOfficial')}</span>
+      <span><i class="legend-temporary" /> {t('legendTemporary')}</span>
     </div>
   </section>
 }
 
 export function RescuerDashboard({ onSignOut, canStartTour = true }) {
+  const { lang, setLang, t } = useLanguage()
+  const langRef = useRef(lang)
+  langRef.current = lang
+  const tr = (key, vars) => translate(langRef.current, key, vars)
+  const typeName = (report) => reportTypeLabel(report, langRef.current)
   const isOnline = useOnlineStatus()
   const [toasts, pushToast, dismissToast] = useToasts()
   const [activeTab, setActiveTab] = useState('calls')
@@ -186,6 +203,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const [reports, setReports] = useState([])
   const [reportsLoading, setReportsLoading] = useState(true)
   const [reportsError, setReportsError] = useState('')
+  // The call list could not be loaded (and nothing was saved on the phone).
+  const [reportsLoadError, setReportsLoadError] = useState(null)
   const [staff, setStaff] = useState([])
   const [points, setPoints] = useState([])
   const [centers, setCenters] = useState([])
@@ -229,6 +248,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const alerts = allAlerts.filter((alert) => isCurrentAlert(alert, alertClock))
   const [alertsLoading, setAlertsLoading] = useState(true)
   const [alertsError, setAlertsError] = useState('')
+  const [alertsLoadError, setAlertsLoadError] = useState(null)
   const [alertFilter, setAlertFilter] = useState('all')
   const [isAlertFormOpen, setIsAlertFormOpen] = useState(false)
   const [isAlertSaving, setIsAlertSaving] = useState(false)
@@ -249,7 +269,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const rescuerNavRef = useTabIndicator(activeTab)
   useWakeLock(isSharingLocation)
   // Keeps this phone's notifications (if turned on) linked to this sign-in.
-  useEffect(() => { syncPush('en') }, [])
+  useEffect(() => { syncPush(lang) }, [lang])
   // The profile (name, password, notifications, help, sign out).
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [profileName, setProfileName] = useState('')
@@ -278,15 +298,27 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   }
 
   const loadReports = () => getRescuerIncidentReports()
-    .then((data) => { setReports(data.map(placeReport)); setReportsError(''); setLastUpdated(new Date()) })
-    .catch((error) => setReportsError(error.message))
+    .then((data) => { setReports(data.map(placeReport)); setReportsError(''); setReportsLoadError(null); setLastUpdated(new Date()) })
+    .catch((error) => setReportsLoadError(error))
     .finally(() => setReportsLoading(false))
   const loadAlerts = () => getAlerts()
-    .then((data) => { setAlerts(data.map(toAlertView)); setAlertsError('') })
-    .catch((error) => setAlertsError(error.message))
+    .then((data) => { setAlerts(data.map(toAlertView)); setAlertsLoadError(null) })
+    .catch((error) => setAlertsLoadError(error))
     .finally(() => setAlertsLoading(false))
+  const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); loadReports() }
+  const retryAlerts = () => { setAlertsLoadError(null); setAlertsLoading(true); loadAlerts() }
   const loadStatuses = () => getRescuerStatuses().then(setStatuses).catch(() => {})
   const loadActivity = () => getRescuerActivity().then(setActivity).catch(() => {})
+  const loadPoints = () => getMapPoints().then(setPoints).catch(() => {})
+  const loadCenters = () => getEvacuationCenters().then(setCenters).catch(() => {})
+  // Live changes come in bursts; each list is read again at most about once
+  // a second. A new call, or a call given to you, is read at once.
+  const reloadReports = useCoalesced(loadReports)
+  const reloadAlerts = useCoalesced(loadAlerts)
+  const reloadStatuses = useCoalesced(loadStatuses)
+  const reloadActivity = useCoalesced(loadActivity)
+  const reloadPoints = useCoalesced(loadPoints)
+  const reloadCenters = useCoalesced(loadCenters)
   const loadNotes = (ids) => {
     const wanted = [...new Set(ids)].filter(Boolean)
     if (!wanted.length) return Promise.resolve()
@@ -303,15 +335,16 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         return next
       }))
   }
-  // Catches up on anything missed while the phone had LIGTAS in the background.
+  // Catches up on anything missed while the phone had LIGTAS in the
+  // background, was offline, or lost its live updates for a while.
   useRefreshOnReturn(() => {
-    loadReports()
-    loadAlerts()
-    loadStatuses()
-    loadActivity()
-    getMapPoints().then(setPoints).catch(() => {})
-    getEvacuationCenters().then(setCenters).catch(() => {})
-  })
+    reloadReports()
+    reloadAlerts()
+    reloadStatuses()
+    reloadActivity()
+    reloadPoints()
+    reloadCenters()
+  }, onRealtimeRecovered)
 
   // A change to one of your calls that the data no longer shows afterwards.
   const addNotice = (notice) => setNotices((current) => {
@@ -328,12 +361,12 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       setNotices(readNotices(id))
     }).catch(() => {})
     getStaffProfiles().then(setStaff).catch(() => {})
-    getMapPoints().then(setPoints).catch(() => {})
-    getEvacuationCenters().then(setCenters).catch(() => {})
-    loadReports()
-    loadAlerts()
-    loadStatuses()
-    loadActivity()
+    reloadPoints()
+    reloadCenters()
+    reloadReports()
+    reloadAlerts()
+    reloadStatuses()
+    reloadActivity()
 
     const unsubscribers = [
       subscribeToTable('incident_reports', (change) => {
@@ -341,44 +374,50 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         const isNewCall = change.new?.status === 'Verified' && change.old?.status !== 'Verified' && !change.new.assigned_to
         if (isNewCall) {
           const critical = change.new.priority === 'Critical'
-          pushToast(`${critical ? 'Critical' : 'New'} call: ${reportTypeLabel(change.new)} · ${change.new.location}`, critical ? 'urgent' : 'info')
+          pushToast(tr(critical ? 'rxToastCritical' : 'rxToastNew', { type: typeName(change.new), place: change.new.location }), critical ? 'urgent' : 'info')
           playAlertChime(critical)
         }
         if (me && change.new?.assigned_to === me && change.old?.assigned_to !== me && !isSelfChange(change.new.id)) {
-          pushToast(`Assigned to you: ${reportTypeLabel(change.new)} · ${change.new.location}`, 'urgent')
+          pushToast(tr('rxToastAssigned', { type: typeName(change.new), place: change.new.location }), 'urgent')
           playAlertChime(true)
         }
         if (me && change.old?.assigned_to === me && change.new?.assigned_to !== me && change.new?.status === 'Verified' && !isSelfChange(change.new.id)) {
           addNotice({
             id: `moved:${change.new.id}:${Date.now()}`,
             kind: 'update',
-            title: `Taken off your call: ${reportTypeLabel(change.new)}`,
-            detail: `${change.new.location} · ${change.new.assigned_to ? 'given to another team' : 'back in the open queue'} by operations`,
+            // Worded when shown, in the language chosen then (lib/rescue.js).
+            titleKey: 'rxNoticeTaken',
+            detailKey: change.new.assigned_to ? 'rxNoticeGiven' : 'rxNoticeBack',
+            report: { report_type: change.new.report_type, report_type_other: change.new.report_type_other },
+            place: change.new.location,
             at: new Date().toISOString(),
             callId: change.new.id,
           })
-          pushToast(`Operations moved the ${reportTypeLabel(change.new)} call off your list.`, 'info')
+          pushToast(tr('rxToastMoved', { type: typeName(change.new) }), 'info')
         }
-        loadReports()
+        if (isNewCall || (me && change.new?.assigned_to === me && change.old?.assigned_to !== me)) reloadReports.now()
+        else reloadReports()
       }),
       subscribeToTable('alerts', (change) => {
         if (change.eventType === 'INSERT' && change.new.severity === 'High') {
-          pushToast(`Alert: ${change.new.title}`, 'urgent')
+          pushToast(tr('rxToastAlert', { title: change.new.title }), 'urgent')
           playAlertChime(true)
+          reloadAlerts.now()
+        } else {
+          reloadAlerts()
         }
-        loadAlerts()
       }),
-      subscribeToTable('map_points', () => getMapPoints().then(setPoints).catch(() => {})),
-      subscribeToTable('evacuation_centers', () => getEvacuationCenters().then(setCenters).catch(() => {})),
-      subscribeToTable('rescuer_status', loadStatuses),
+      subscribeToTable('map_points', () => reloadPoints()),
+      subscribeToTable('evacuation_centers', () => reloadCenters()),
+      subscribeToTable('rescuer_status', () => reloadStatuses()),
       // Field notes and assignments (rescuers can read the activity of the calls they see).
       subscribeToTable('report_events', (change) => {
-        loadActivity()
+        reloadActivity()
         if (change.new?.action === 'Field note' && change.new.report_id) loadNotes([change.new.report_id])
       }),
     ]
     // Safety net in case the realtime connection drops in the field.
-    const timer = setInterval(() => { loadReports(); loadActivity() }, 60000)
+    const timer = setInterval(() => { reloadReports(); reloadActivity() }, 60000)
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe())
       clearInterval(timer)
@@ -392,11 +431,11 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       watchIdRef.current = null
       setIsSharingLocation(false)
       stopSharingRescuerLocation().catch(() => {})
-      pushToast('Location sharing stopped.', 'info')
+      pushToast(tr('rxSharingStopped'), 'info')
       return
     }
     if (!navigator.geolocation) {
-      pushToast('This device cannot share its location.', 'urgent')
+      pushToast(tr('rxCannotShare'), 'urgent')
       return
     }
     setIsSharingLocation(true)
@@ -411,7 +450,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         }
       },
       () => {
-        pushToast('Could not get your location. Check location permission.', 'urgent')
+        pushToast(tr('rxNoLocation'), 'urgent')
         setIsSharingLocation(false)
       },
       { enableHighAccuracy: true, maximumAge: 15000 },
@@ -432,7 +471,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     setIsRefreshing(false)
   }
 
-  const staffName = (id) => staff.find((person) => person.id === id)?.display_name || 'another team'
+  const staffName = (id) => staff.find((person) => person.id === id)?.display_name || t('anotherTeam')
   const activeReports = reports.filter((report) => report.status === 'Verified')
   const openReports = activeReports.filter((report) => report.assigned_to !== myId)
   const unclaimedCount = activeReports.filter((report) => !report.assigned_to).length
@@ -447,7 +486,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const visibleAlerts = alertFilter === 'urgent' ? alerts.filter((alert) => alert.severity !== 'Low Severity') : alerts
   const latestUrgentAlert = urgentAlerts[0]
   const hour = new Date().getHours()
-  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  const greeting = t(hour < 12 ? 'rxGoodMorning' : hour < 18 ? 'rxGoodAfternoon' : 'rxGoodEvening')
   const myName = staff.find((person) => person.id === myId)?.display_name
   const myStatus = availabilityOf(statuses, myId)
 
@@ -464,7 +503,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     try {
       const saved = await setMyAvailability(availability)
       setStatuses((current) => [...current.filter((status) => status.rescuer_id !== saved.rescuer_id), saved])
-      if (!quiet) pushToast(`Operations now sees you as ${availability.toLowerCase()}.`, 'success')
+      if (!quiet) pushToast(tr('rxNowSeenAs', { status: availabilityLabel(availability, langRef.current).toLowerCase() }), 'success')
     } catch (error) {
       if (!quiet) setAvailabilityError(error.message)
     } finally {
@@ -480,7 +519,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   }
 
   // ---------- Notifications ----------
-  const notifications = buildNotifications({ calls: reports, alerts, events: activity, notices, myId, staffName, typeLabel: reportTypeLabel })
+  const notifications = buildNotifications({ calls: reports, alerts, events: activity, notices, myId, staffName, typeLabel: typeName, lang })
   const markRead = (ids) => setReadIds((current) => {
     const next = [...new Set([...current, ...ids])]
     saveNotificationIds(myIdRef.current, next)
@@ -494,7 +533,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     }
     const call = reports.find((report) => report.id === item.callId)
     if (!call || call.status !== 'Verified') {
-      pushToast('That call is no longer open.', 'info')
+      pushToast(tr('rxCallClosed'), 'info')
       return
     }
     const tab = call.assigned_to === myId ? 'active' : 'calls'
@@ -526,14 +565,14 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       const updated = await claimIncidentReport(report.id)
       setReports((current) => current.map((item) => item.id === report.id ? placeReport({ ...item, ...updated }) : item))
       markRead([`call:${report.id}`])
-      pushToast(`You took the ${reportTypeLabel(report)} call. It is in Active.`, 'success')
+      pushToast(tr('rxTookCall', { type: typeName(report) }), 'success')
       respondingNow()
       setActiveTab('active')
     } catch (error) {
       selfChangesRef.current.delete(report.id)
       // Usually another team was faster: say so (a toast, so the refreshed
       // queue below does not wipe it), then show the queue as it is now.
-      pushToast(error.message, 'urgent')
+      pushToast(error.messageKey ? tr(error.messageKey, error.messageVars) : error.message, 'urgent')
       loadReports()
     } finally {
       setUpdatingReportId(null)
@@ -541,9 +580,10 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   }
   const release = async (report) => {
     const sure = await confirm({
-      title: `Return this ${report.report_type === 'SOS' ? 'SOS' : reportTypeLabel(report).toLowerCase()} call?`,
-      message: 'It goes back to the open queue so another team can take it. Do this only if you cannot respond.',
-      confirmLabel: 'Return the call',
+      title: tr('rxReturnTitle', { type: report.report_type === 'SOS' ? 'SOS' : typeName(report).toLowerCase() }),
+      message: tr('rxReturnText'),
+      confirmLabel: tr('rxReturnConfirm'),
+      cancelLabel: tr('cancel'),
       tone: 'warning',
       icon: 'refresh',
     })
@@ -554,7 +594,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       return { assigned_to: null, response_stage: null, assigned_at: null }
     })
     if (ok) {
-      pushToast(`The ${reportTypeLabel(report)} call is back in the open queue.`, 'info')
+      pushToast(tr('rxReturned', { type: typeName(report) }), 'info')
       maybeAvailable(report.id)
     }
   }
@@ -564,18 +604,18 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const startedNavigation = (report) => {
     if (isMyCall(report) && report.response_stage === 'Assigned') {
       applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: 'En route' }))
-        .then((ok) => ok && pushToast('Marked en route.', 'success'))
+        .then((ok) => ok && pushToast(tr('rxMarkedEnRoute'), 'success'))
     }
   }
   const markOnScene = async (report) => {
     const ok = await applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: 'On scene' }))
-    if (!ok) throw new Error('Could not mark the call on scene. Try again from Active.')
-    pushToast('Marked on scene.', 'success')
+    if (!ok) throw new Error(tr('rxOnSceneFailed'))
+    pushToast(tr('rxMarkedOnScene'), 'success')
   }
   // The call being navigated to, with its latest stage.
   const navReport = navTarget && (reports.find((report) => report.id === navTarget.id) ?? navTarget)
   const advance = (report) => applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: nextStage[report.response_stage ?? 'Assigned'] }))
-    .then((ok) => ok && pushToast(`Marked ${nextStage[report.response_stage ?? 'Assigned'].toLowerCase()}.`, 'success'))
+    .then((ok) => ok && pushToast(tr(nextStage[report.response_stage ?? 'Assigned'] === 'En route' ? 'rxMarkedEnRoute' : 'rxMarkedOnScene'), 'success'))
   const openResolve = (report) => {
     setResolvingReport(report)
     setResolutionNote('')
@@ -586,7 +626,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     event.preventDefault()
     const report = resolvingReport
     if (!resolutionOutcome) {
-      setResolveError('Choose what came of this call.')
+      setResolveError(tr('rxChooseOutcome'))
       return
     }
     setResolveError('')
@@ -595,7 +635,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       setResolvingReport(null)
       setResolutionNote('')
       setResolutionOutcome('')
-      pushToast('Call marked as resolved. It is in History.', 'success')
+      pushToast(tr('rxResolvedToast'), 'success')
       maybeAvailable(report.id)
     }
   }
@@ -607,7 +647,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const addAlert = async (event) => {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
-    const typeProblem = alertTypeProblem(newAlertType, newAlertTypeOther)
+    const typeProblem = alertTypeProblem(newAlertType, newAlertTypeOther, lang)
     if (typeProblem) {
       setAlertsError(typeProblem)
       return
@@ -629,18 +669,18 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       setNewAlertTypeOther('')
       loadAlerts()
     } catch (error) {
-      setAlertsError(error instanceof Error ? error.message : 'Could not publish alert.')
+      setAlertsError(error instanceof Error ? error.message : tr('rxPublishFailed'))
     } finally {
       setIsAlertSaving(false)
     }
   }
 
   const tabs = [
-    { id: 'calls', label: 'Calls', icon: 'calls', count: unclaimedCount },
-    { id: 'active', label: 'Active', icon: 'navigate', count: myReports.length, tone: 'info' },
-    { id: 'map', label: 'Map', icon: 'map' },
-    { id: 'history', label: 'History', icon: 'history' },
-    { id: 'alerts', label: 'Alerts', icon: 'bell', count: urgentAlerts.length },
+    { id: 'calls', label: t('rxTabCalls'), icon: 'calls', count: unclaimedCount },
+    { id: 'active', label: t('rxTabActive'), icon: 'navigate', count: myReports.length, tone: 'info' },
+    { id: 'map', label: t('rxTabMap'), icon: 'map' },
+    { id: 'history', label: t('rxTabHistory'), icon: 'history' },
+    { id: 'alerts', label: t('rxTabAlerts'), icon: 'bell', count: urgentAlerts.length },
   ]
 
   const renderActions = (report) => {
@@ -648,8 +688,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     const isBusy = updatingReportId === report.id
     // In-app road navigation when the call has GPS; Google Maps by address otherwise.
     const navigate = report.latitude != null
-      ? <button type="button" class="rx-btn rx-btn--ghost" onClick={() => setNavTarget(report)}><Icon name="navigate" size={18} /> Navigate</button>
-      : <a class="rx-btn rx-btn--ghost" href={directionsUrl(report)} target="_blank" rel="noreferrer"><Icon name="navigate" size={18} /> Navigate</a>
+      ? <button type="button" class="rx-btn rx-btn--ghost" onClick={() => setNavTarget(report)}><Icon name="navigate" size={18} /> {t('rxNavigate')}</button>
+      : <a class="rx-btn rx-btn--ghost" href={directionsUrl(report)} target="_blank" rel="noreferrer"><Icon name="navigate" size={18} /> {t('rxNavigate')}</a>
     if (report.status === 'Resolved') return null
     if (report.assigned_to && !isMine) {
       return <div class="rx-call-actions rx-call-actions--single">{navigate}</div>
@@ -658,7 +698,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       return <div class="rx-call-actions">
         {navigate}
         <button type="button" class="rx-btn rx-btn--accent" disabled={isBusy} onClick={() => claim(report)}>
-          {isBusy ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="check" size={18} />} Accept this call
+          {isBusy ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="check" size={18} />} {t('rxAccept')}
         </button>
       </div>
     }
@@ -668,36 +708,54 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       {nextStage[stage]
         ? <button type="button" class="rx-btn rx-btn--stage" disabled={isBusy} onClick={() => advance(report)}>
           {isBusy ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name={stage === 'Assigned' ? 'navigate' : 'pin'} size={18} />}
-          {stage === 'Assigned' ? "I'm on the way" : "I'm on scene"}
+          {stage === 'Assigned' ? t('rxOnTheWay') : t('rxOnScene')}
         </button>
         : <button type="button" class="rx-btn rx-btn--resolve" disabled={isBusy} onClick={() => openResolve(report)}>
-          <Icon name="check" size={18} /> Mark resolved
+          <Icon name="check" size={18} /> {t('rxMarkResolved')}
         </button>}
       <div class="rx-call-secondary">
-        {stage !== 'On scene' && <button type="button" class="rx-link-button" onClick={() => openResolve(report)}>Resolve now</button>}
+        {stage !== 'On scene' && <button type="button" class="rx-link-button" onClick={() => openResolve(report)}>{t('rxResolveNow')}</button>}
         <button type="button" class="rx-link-button rx-link-button--muted" disabled={isBusy} onClick={() => release(report)}>
-          Unable to respond? Return the call
+          {t('rxReturnCall')}
         </button>
       </div>
     </div>
   }
 
-  const liveLine = <small>{lastUpdated ? `Live · updated ${lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Loading…'}</small>
-  const refreshButton = <button type="button" class={`rx-icon-btn${isRefreshing ? ' is-spinning' : ''}`} onClick={refresh} disabled={isRefreshing} aria-label="Refresh calls" title="Refresh"><Icon name="refresh" size={18} /></button>
+  const liveLine = <ConnectionStatus as="small" text={t} lastUpdated={lastUpdated} />
+  const refreshButton = <button type="button" class={`rx-icon-btn${isRefreshing ? ' is-spinning' : ''}`} onClick={refresh} disabled={isRefreshing} aria-label={t('rxRefreshCalls')} title={t('rxRefresh')}><Icon name="refresh" size={18} /></button>
 
+  const resolveDialogRef = useRef(null)
+  useDialogFocus(resolveDialogRef, !!resolvingReport)
+  const alertDialogRef = useRef(null)
+  useDialogFocus(alertDialogRef, isAlertFormOpen)
+  // Escape closes them like a tap outside does (not while saving, and not when
+  // a confirmation is open on top).
+  useEffect(() => {
+    if (!resolvingReport && !isAlertFormOpen) return undefined
+    const onKey = (event) => {
+      if (event.key !== 'Escape' || document.querySelector('.confirm-backdrop')) return
+      if (resolvingReport && !updatingReportId) setResolvingReport(null)
+      else if (isAlertFormOpen && !isAlertSaving) setIsAlertFormOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [resolvingReport, isAlertFormOpen, updatingReportId, isAlertSaving])
   return <main class="rx-app">
     <header class="rx-header">
-      <a class="rx-brand" href="#rescuer-home" aria-label="LIGTAS rescuer dashboard"><Logo small /><span>LIGTAS <em>Rescue</em></span></a>
+      <a class="rx-brand" href="#rescuer-home" aria-label={t('rxHomeLabel')}><Logo small /><span>LIGTAS <em>Rescue</em></span></a>
       <div class="rx-header-actions">
-        <button type="button" class={`rx-duty${isSharingLocation ? ' is-sharing' : ''}`} aria-pressed={isSharingLocation} onClick={toggleLocationSharing} title={isSharingLocation ? 'Stop sharing your location' : 'Share your location with operations'}>
-          <i /> <span class="rx-duty-long">{isSharingLocation ? 'Sharing location' : 'Share location'}</span><span class="rx-duty-short">{isSharingLocation ? 'Sharing' : 'Location'}</span>
+        <button type="button" class={`rx-duty${isSharingLocation ? ' is-sharing' : ''}`} aria-pressed={isSharingLocation} onClick={toggleLocationSharing} title={isSharingLocation ? t('rxDutyStopTitle') : t('rxDutyStartTitle')}>
+          <i /> <span class="rx-duty-long">{isSharingLocation ? t('rxDutySharing') : t('rxDutyShare')}</span><span class="rx-duty-short">{isSharingLocation ? t('rxDutySharingShort') : t('rxDutyShareShort')}</span>
         </button>
-        <NotificationBell items={notifications} readIds={readIds} onOpen={openNotification} onMarkAllRead={() => markRead(notifications.map((item) => item.id))} />
-        <ProfileButton role="rescuer" name={profileName || myName} photoPath={avatarPath} onClick={() => setIsProfileOpen(true)} />
+        <NotificationBell items={notifications} readIds={readIds} onOpen={openNotification} onMarkAllRead={() => markRead(notifications.map((item) => item.id))} lang={lang} />
+        <ProfileButton role="rescuer" lang={lang} name={profileName || myName} photoPath={avatarPath} onClick={() => setIsProfileOpen(true)} />
       </div>
     </header>
     {isProfileOpen && <ProfilePage
       role="rescuer"
+      lang={lang}
+      setLang={setLang}
       onProfileSaved={profileSaved}
       onClose={() => setIsProfileOpen(false)}
       onSignOut={signOut}
@@ -705,71 +763,73 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     />}
 
     <div class="rx-main" id="rescuer-home">
-      <OfflineBanner isOnline={isOnline} label="You are offline. Calls shown may be out of date." />
-      {activeTab === 'calls' && <NotificationPrompt role="rescuer" />}
+      <OfflineBanner isOnline={isOnline} label={t('offlineRescuer')} />
+      {activeTab === 'calls' && <NotificationPrompt role="rescuer" lang={lang} />}
 
-      {activeTab === 'calls' && <section class={`rx-hero${unclaimedCount === 0 && !reportsLoading ? ' is-clear' : ''}`} aria-live="polite">
-        <span class="rx-hero-greeting">{greeting}{(profileName || myName) ? `, ${profileName || myName}` : ', rescue team'}</span>
+      {/* Never "All clear" when the calls simply could not be loaded. */}
+      {activeTab === 'calls' && <section class={`rx-hero${unclaimedCount === 0 && !reportsLoading && !reportsLoadError ? ' is-clear' : ''}`} aria-live="polite">
+        <span class="rx-hero-greeting">{(profileName || myName) ? t('rxGreetingName', { greeting, name: profileName || myName }) : t('rxGreetingTeam', { greeting })}</span>
         <div class="rx-hero-count">
-          <strong>{reportsLoading ? '–' : <CountUp value={unclaimedCount} />}</strong>
-          <span>{reportsLoading ? 'Checking calls…' : unclaimedCount === 0 ? 'All clear. No calls waiting.' : unclaimedCount === 1 ? 'call needs a team' : 'calls need a team'}</span>
+          <strong>{reportsLoading || reportsLoadError ? '–' : <CountUp value={unclaimedCount} />}</strong>
+          <span>{reportsLoading ? t('rxCheckingCalls') : reportsLoadError ? t('callsLoadFailed') : unclaimedCount === 0 ? t('rxAllClearHero') : unclaimedCount === 1 ? t('rxCallNeedsTeam') : t('rxCallsNeedTeam')}</span>
         </div>
         <div class="rx-hero-meta">
-          <button type="button" onClick={() => setActiveTab('active')}><Icon name="navigate" size={14} /> {myReports.length} active for you</button>
-          <button type="button" onClick={() => setActiveTab('history')}><Icon name="check" size={14} /> {resolvedReports.filter((report) => report.assigned_to === myId).length} resolved by you</button>
-          <button type="button" onClick={() => setActiveTab('alerts')}><Icon name="bell" size={14} /> {urgentAlerts.length} urgent {urgentAlerts.length === 1 ? 'alert' : 'alerts'}</button>
+          <button type="button" onClick={() => setActiveTab('active')}><Icon name="navigate" size={14} /> {t('rxActiveForYou', { n: myReports.length })}</button>
+          <button type="button" onClick={() => setActiveTab('history')}><Icon name="check" size={14} /> {t('rxResolvedByYou', { n: resolvedReports.filter((report) => report.assigned_to === myId).length })}</button>
+          <button type="button" onClick={() => setActiveTab('alerts')}><Icon name="bell" size={14} /> {t(urgentAlerts.length === 1 ? 'rxUrgentAlert' : 'rxUrgentAlerts', { n: urgentAlerts.length })}</button>
         </div>
       </section>}
 
-      {activeTab === 'calls' && <AvailabilityPicker status={myStatus} saving={availabilitySaving} error={availabilityError} onChange={(value) => changeAvailability(value)} />}
+      {activeTab === 'calls' && <AvailabilityPicker status={myStatus} saving={availabilitySaving} error={availabilityError} onChange={(value) => changeAvailability(value)} lang={lang} />}
 
       {latestUrgentAlert && activeTab === 'calls' && <button type="button" class="rx-alert-strip" onClick={() => setActiveTab('alerts')}>
         <span class="rx-alert-strip-icon"><Icon name="alert" /></span>
-        <span class="rx-alert-strip-copy"><strong>{latestUrgentAlert.title}</strong><small>{latestUrgentAlert.location} · {timeAgo(latestUrgentAlert.createdAt)}</small></span>
+        <span class="rx-alert-strip-copy"><strong>{latestUrgentAlert.title}</strong><small>{latestUrgentAlert.location} · {timeAgo(latestUrgentAlert.createdAt, lang)}</small></span>
         <Icon name="arrow" size={18} />
       </button>}
 
       {activeTab === 'calls' && <section class="rx-panel" aria-labelledby="rx-calls-title">
         <div class="rx-section-head">
-          <div><h2 id="rx-calls-title">Incoming calls</h2>{liveLine}</div>
+          <div><h2 id="rx-calls-title">{t('rxIncomingCalls')}</h2>{liveLine}</div>
           {refreshButton}
         </div>
         <div class="rx-filters">
-          <div class="rx-chip-row" role="group" aria-label="Urgency">
-            {URGENCY_FILTERS.map(([value, label]) => <button type="button" key={value} class={`rx-filter-chip${value !== 'all' ? ` is-${value.toLowerCase()}` : ''}${filters.urgency === value ? ' is-active' : ''}`} aria-pressed={filters.urgency === value} onClick={() => setFilter('urgency', value)}>
-              {label} <b>{(value === 'all' ? openReports : openReports.filter((report) => report.priority === value)).filter((report) => filters.team === 'all' || (filters.team === 'waiting' ? !report.assigned_to : report.assigned_to)).length}</b>
+          <div class="rx-chip-row" role="group" aria-label={t('rxUrgency')}>
+            {URGENCY_FILTERS.map((value) => <button type="button" key={value} class={`rx-filter-chip${value !== 'all' ? ` is-${value.toLowerCase()}` : ''}${filters.urgency === value ? ' is-active' : ''}`} aria-pressed={filters.urgency === value} onClick={() => setFilter('urgency', value)}>
+              {value === 'all' ? t('filterAll') : priorityLabel(value, lang)} <b>{(value === 'all' ? openReports : openReports.filter((report) => report.priority === value)).filter((report) => filters.team === 'all' || (filters.team === 'waiting' ? !report.assigned_to : report.assigned_to)).length}</b>
             </button>)}
-            <button type="button" class={`rx-filter-chip is-household${filters.vulnerable ? ' is-active' : ''}`} aria-pressed={filters.vulnerable} onClick={() => setFilter('vulnerable', !filters.vulnerable)}><Icon name="heart" size={13} /> Priority households</button>
+            <button type="button" class={`rx-filter-chip is-household${filters.vulnerable ? ' is-active' : ''}`} aria-pressed={filters.vulnerable} onClick={() => setFilter('vulnerable', !filters.vulnerable)}><Icon name="heart" size={13} /> {t('rxPriorityHouseholds')}</button>
           </div>
           <div class="rx-filter-row">
-            <label class="rx-search"><Icon name="search" size={15} /><input type="search" value={filters.search} placeholder="Search place, type or details" aria-label="Search calls" onInput={(event) => setFilter('search', event.currentTarget.value)} /></label>
+            <label class="rx-search"><Icon name="search" size={15} /><input type="search" value={filters.search} placeholder={t('rxSearchCalls')} aria-label={t('rxSearchCallsLabel')} onInput={(event) => setFilter('search', event.currentTarget.value)} /></label>
             <button type="button" class={`rx-filter-toggle${moreFiltersSet ? ' is-set' : ''}`} aria-expanded={showMoreFilters} aria-controls="rx-more-filters" onClick={() => setShowMoreFilters((open) => !open)}>
-              <Icon name="list" size={15} /> Filters{moreFiltersSet ? <b>{moreFiltersSet}</b> : null}
+              <Icon name="list" size={15} /> {t('rxFilters')}{moreFiltersSet ? <b>{moreFiltersSet}</b> : null}
             </button>
           </div>
           <div id="rx-more-filters" class={`rx-filter-row rx-filter-more${showMoreFilters ? ' is-open' : ''}`}>
-            <select value={filters.team} aria-label="Status" onChange={(event) => setFilter('team', event.currentTarget.value)}>
-              <option value="waiting">Waiting for a team</option>
-              <option value="taken">Taken by other teams</option>
-              <option value="all">All open calls</option>
+            <select value={filters.team} aria-label={t('rxStatusLabel')} onChange={(event) => setFilter('team', event.currentTarget.value)}>
+              <option value="waiting">{t('rxWaitingTeam')}</option>
+              <option value="taken">{t('rxTakenOthers')}</option>
+              <option value="all">{t('rxAllOpen')}</option>
             </select>
-            <select value={filters.within} aria-label="Distance" disabled={!myPosition} title={myPosition ? undefined : 'Turn on location to filter by distance'} onChange={(event) => setFilter('within', event.currentTarget.value)}>
-              <option value="any">{myPosition ? 'Any distance' : 'Distance: needs location'}</option>
-              <option value="1">Within 1 km</option>
-              <option value="3">Within 3 km</option>
-              <option value="5">Within 5 km</option>
+            <select value={filters.within} aria-label={t('rxDistanceLabel')} disabled={!myPosition} title={myPosition ? undefined : t('rxDistanceNeedsLocation')} onChange={(event) => setFilter('within', event.currentTarget.value)}>
+              <option value="any">{myPosition ? t('rxAnyDistance') : t('rxDistanceOff')}</option>
+              <option value="1">{t('rxWithinKm', { n: 1 })}</option>
+              <option value="3">{t('rxWithinKm', { n: 3 })}</option>
+              <option value="5">{t('rxWithinKm', { n: 5 })}</option>
             </select>
-            <select value={filters.sort} aria-label="Sort" onChange={(event) => setFilter('sort', event.currentTarget.value)}>
-              <option value="urgency">Most urgent first</option>
-              <option value="nearest" disabled={!myPosition}>Nearest first</option>
+            <select value={filters.sort} aria-label={t('rxSortLabel')} onChange={(event) => setFilter('sort', event.currentTarget.value)}>
+              <option value="urgency">{t('rxMostUrgent')}</option>
+              <option value="nearest" disabled={!myPosition}>{t('rxNearest')}</option>
             </select>
           </div>
         </div>
+        <LoadError error={reportsLoadError} onRetry={retryReports} text={t} />
         {reportsError && <p class="admin-notice" role="alert">{reportsError}</p>}
-        {reportsLoading && <LoadingCards label="Loading verified reports…" />}
+        {reportsLoading && <LoadingCards label={t('rxLoadingCalls')} />}
         {!reportsLoading && <p class="rx-list-count" role="status">
-          {visibleCalls.length} of {openReports.length} open {openReports.length === 1 ? 'call' : 'calls'}
-          {filtersChanged && <button type="button" class="rx-link-button" onClick={() => setFilters(DEFAULT_CALL_FILTERS)}>Clear filters</button>}
+          {t(openReports.length === 1 ? 'rxCountOne' : 'rxCountMany', { shown: visibleCalls.length, total: openReports.length })}
+          {filtersChanged && <button type="button" class="rx-link-button" onClick={() => setFilters(DEFAULT_CALL_FILTERS)}>{t('rxClearFilters')}</button>}
         </p>}
         <div class="rx-call-list">
           {!reportsLoading && visibleCalls.map((report) => <CallCard
@@ -781,25 +841,25 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             staffName={staffName}
             onShowOnMap={showOnMap}
             actions={renderActions(report)}
+            lang={lang}
           />)}
-          {!reportsLoading && visibleCalls.length === 0 && <div class="rx-empty">
-            <span class="rx-empty-icon"><Icon name="shield" size={28} /></span>
-            <strong>{openReports.length ? 'No calls match these filters' : 'All clear'}</strong>
-            <p>{openReports.length ? 'Clear the filters to see every open call.' : 'There are no verified reports waiting for a response. New calls appear here automatically, with a sound.'}</p>
-          </div>}
+          {!reportsLoading && !reportsLoadError && visibleCalls.length === 0 && <EmptyState icon="shield" title={openReports.length ? t('rxNoMatch') : t('rxAllClear')}>
+            {openReports.length ? t('rxNoMatchText') : t('rxAllClearText')}
+          </EmptyState>}
         </div>
       </section>}
 
       {activeTab === 'active' && <section class="rx-panel" aria-labelledby="rx-active-title">
         <div class="rx-section-head">
-          <div><h2 id="rx-active-title">Active operations</h2>{liveLine}</div>
+          <div><h2 id="rx-active-title">{t('rxActiveTitle')}</h2>{liveLine}</div>
           {refreshButton}
         </div>
+        <LoadError error={reportsLoadError} onRetry={retryReports} text={t} />
         {reportsError && <p class="admin-notice" role="alert">{reportsError}</p>}
-        {reportsLoading && <LoadingCards label="Loading your operations…" />}
+        {reportsLoading && <LoadingCards label={t('rxLoadingActive')} />}
         <ActiveOps
           calls={myReports}
-          loading={reportsLoading}
+          loading={reportsLoading || !!reportsLoadError}
           myId={myId}
           myPosition={myPosition}
           integrity={integrity}
@@ -809,18 +869,20 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           onAddNote={saveFieldNote}
           onShowOnMap={showOnMap}
           onGoToCalls={() => setActiveTab('calls')}
+          lang={lang}
         />
       </section>}
 
       {activeTab === 'history' && <section class="rx-panel" aria-labelledby="rx-history-title">
         <div class="rx-section-head">
-          <div><h2 id="rx-history-title">Rescue history</h2><small>Finished operations, newest first</small></div>
+          <div><h2 id="rx-history-title">{t('rxHistoryTitle')}</h2><small>{t('rxHistorySub')}</small></div>
           {refreshButton}
         </div>
+        <LoadError error={reportsLoadError} onRetry={retryReports} text={t} />
         {reportsError && <p class="admin-notice" role="alert">{reportsError}</p>}
-        {reportsLoading
-          ? <LoadingCards label="Loading finished operations…" />
-          : <RescueHistory calls={resolvedReports} myId={myId} staffName={staffName} notesFor={(id) => notes[id]} onLoadNotes={(id) => { if (notes[id] === undefined) loadNotes([id]) }} />}
+        {reportsLoading || reportsLoadError
+          ? reportsLoading && <LoadingCards label={t('rxLoadingHistory')} />
+          : <RescueHistory calls={resolvedReports} myId={myId} staffName={staffName} notesFor={(id) => notes[id]} onLoadNotes={(id) => { if (notes[id] === undefined) loadNotes([id]) }} lang={lang} />}
       </section>}
 
       {activeTab === 'map' && <section class="rx-panel rx-map">
@@ -833,6 +895,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           onToggleFullscreen={() => setIsMapFullscreen((value) => !value)}
           selectedId={selectedCall?.id}
           onSelect={(report) => setSelectedCallId(report.id)}
+          t={t}
+          lang={lang}
         >
           {selectedCall && <CallSheet
             key={selectedCall.id}
@@ -844,80 +908,78 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             isTampered={integrity[selectedCall.id] === 'tampered'}
             actions={renderActions(selectedCall)}
             onClose={() => setSelectedCallId(null)}
+            lang={lang}
           />}
         </RescuerSituationMap>
       </section>}
 
       {activeTab === 'alerts' && <section class="rx-panel" aria-labelledby="rx-alerts-title">
         <div class="rx-section-head">
-          <div><h2 id="rx-alerts-title">Situation alerts</h2><small>{alerts.length} active updates</small></div>
-          <button type="button" class="rx-btn rx-btn--accent" onClick={() => { setAlertsError(''); setIsAlertFormOpen(true) }}><Icon name="plus" size={18} /> New alert</button>
+          <div><h2 id="rx-alerts-title">{t('rxAlertsTitle')}</h2><small>{t('rxActiveUpdates', { n: alerts.length })}</small></div>
+          <button type="button" class="rx-btn rx-btn--accent" onClick={() => { setAlertsError(''); setIsAlertFormOpen(true) }}><Icon name="plus" size={18} /> {t('rxNewAlert')}</button>
         </div>
-        <div class="rx-segment" role="tablist" aria-label="Alert filter">
-          <button type="button" role="tab" aria-selected={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>All <b>{alerts.length}</b></button>
-          <button type="button" role="tab" aria-selected={alertFilter === 'urgent'} class={alertFilter === 'urgent' ? 'is-active' : ''} onClick={() => setAlertFilter('urgent')}>Warnings <b>{alerts.filter((alert) => alert.severity !== 'Low Severity').length}</b></button>
+        <div class="rx-segment" role="tablist" aria-label={t('rxAlertFilter')}>
+          <button type="button" role="tab" aria-selected={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{alerts.length}</b></button>
+          <button type="button" role="tab" aria-selected={alertFilter === 'urgent'} class={alertFilter === 'urgent' ? 'is-active' : ''} onClick={() => setAlertFilter('urgent')}>{t('filterWarnings')} <b>{alerts.filter((alert) => alert.severity !== 'Low Severity').length}</b></button>
         </div>
+        <LoadError error={alertsLoadError} onRetry={retryAlerts} text={t} />
         {alertsError && !isAlertFormOpen && <p class="admin-notice" role="alert">{alertsError}</p>}
-        {alertsLoading && <LoadingCards label="Loading alerts…" />}
+        {alertsLoading && <LoadingCards label={t('loadingAlerts')} />}
         <div class="rx-alert-list">
           {!alertsLoading && visibleAlerts.map((alert) => <article class={`rx-alert rx-alert--${alert.accent}`} key={alert.id}>
             <span class="rx-alert-icon"><Icon name={alertIcon(alert)} size={20} /></span>
             <div>
-              <span class="alert-item-type">{alertTypeLabel(alert)}</span>
-              <div class="rx-alert-title"><h3>{alert.title}</h3><span>{alert.severity.replace(' Severity', '')}</span></div>
+              <span class="alert-item-type">{alertTypeLabel(alert, lang)}</span>
+              <div class="rx-alert-title"><h3>{alert.title}</h3><span>{t(SEVERITY_KEYS[alert.severity.replace(' Severity', '')] ?? alert.severity)}</span></div>
               <p>{alert.description}</p>
-              <small><Icon name="pin" size={13} /> {alert.location} · {timeAgo(alert.createdAt)}</small>
+              <small><Icon name="pin" size={13} /> {alert.location} · {timeAgo(alert.createdAt, lang)}</small>
             </div>
           </article>)}
-          {!alertsLoading && !alertsError && visibleAlerts.length === 0 && <div class="rx-empty">
-            <span class="rx-empty-icon"><Icon name="bell" size={28} /></span>
-            <strong>No alerts right now</strong>
-            <p>Published alerts for your area will show up here.</p>
-          </div>}
+          {!alertsLoading && !alertsLoadError && visibleAlerts.length === 0 && <EmptyState icon="bell" title={t('rxNoAlerts')}>{t('rxNoAlertsText')}</EmptyState>}
         </div>
       </section>}
     </div>
 
     {resolvingReport && <div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget && !updatingReportId) setResolvingReport(null) }}>
-      <section class="alert-modal rx-resolve-dialog" role="dialog" aria-modal="true" aria-labelledby="resolve-title">
-        <div class="alert-modal-heading"><div><span class="ops-eyebrow">{reportTypeLabel(resolvingReport)} · {resolvingReport.location}</span><h2 id="resolve-title">Resolve this call</h2></div><button type="button" class="alert-modal-close" aria-label="Close" onClick={() => setResolvingReport(null)}>×</button></div>
+      <section ref={resolveDialogRef} class="alert-modal rx-resolve-dialog" role="dialog" aria-modal="true" aria-labelledby="resolve-title">
+        <div class="alert-modal-heading"><div><span class="ops-eyebrow">{typeName(resolvingReport)} · {resolvingReport.location}</span><h2 id="resolve-title">{t('rxResolveTitle')}</h2></div><button type="button" class="alert-modal-close" aria-label={t('close')} onClick={() => setResolvingReport(null)}>×</button></div>
         <form class="alert-form" onSubmit={submitResolution}>
           <fieldset class="rx-outcomes">
-            <legend>What came of it?</legend>
+            <legend>{t('rxWhatCame')}</legend>
             <div>
               {RESCUE_OUTCOMES.map((outcome) => <label key={outcome} class={resolutionOutcome === outcome ? 'is-active' : ''}>
                 <input type="radio" name="outcome" value={outcome} checked={resolutionOutcome === outcome} onChange={() => { setResolutionOutcome(outcome); setResolveError('') }} />
                 <span class="rx-outcome-dot" aria-hidden="true" />
-                <span>{outcome}</span>
+                <span>{outcomeLabel(outcome, lang)}</span>
               </label>)}
             </div>
           </fieldset>
-          <label>Remarks (optional)<textarea rows="3" maxLength="500" value={resolutionNote} onInput={(event) => setResolutionNote(event.currentTarget.value)} placeholder="e.g. 2 residents evacuated to Catmon ES, road cleared" /></label>
+          <label>{t('rxRemarks')}<textarea rows="3" maxLength="500" value={resolutionNote} onInput={(event) => setResolutionNote(event.currentTarget.value)} placeholder={t('rxRemarksExample')} /></label>
           <div class="rx-quick-notes">
-            {['Residents evacuated', 'Road cleared', 'Patient brought to hospital', 'No action needed'].map((text) => <button type="button" key={text} onClick={() => setResolutionNote((current) => current ? `${current}. ${text}` : text)}>{text}</button>)}
+            {t('rxResolveQuick').map((text) => <button type="button" key={text} onClick={() => setResolutionNote((current) => current ? `${current}. ${text}` : text)}>{text}</button>)}
           </div>
           {(resolveError || reportsError) && <p class="form-error" role="alert">{resolveError || reportsError}</p>}
-          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" onClick={() => setResolvingReport(null)}>Cancel</button><button type="submit" class="add-alert-button" disabled={Boolean(updatingReportId)}>{updatingReportId && <span class="btn-spinner" aria-hidden="true" />}Mark resolved</button></div>
+          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" onClick={() => setResolvingReport(null)}>{t('cancel')}</button><button type="submit" class="add-alert-button" disabled={Boolean(updatingReportId)}>{updatingReportId && <span class="btn-spinner" aria-hidden="true" />}{t('rxMarkResolved')}</button></div>
         </form>
       </section>
     </div>}
 
     {isAlertFormOpen && <div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setIsAlertFormOpen(false) }}>
-      <section class="alert-modal" role="dialog" aria-modal="true" aria-labelledby="alert-form-title">
-        <div class="alert-modal-heading"><div><span class="ops-eyebrow">Situation update</span><h2 id="alert-form-title">New alert</h2></div><button type="button" class="alert-modal-close" aria-label="Close alert form" onClick={() => setIsAlertFormOpen(false)}>×</button></div>
+      <section ref={alertDialogRef} class="alert-modal" role="dialog" aria-modal="true" aria-labelledby="alert-form-title">
+        <div class="alert-modal-heading"><div><span class="ops-eyebrow">{t('rxSituationUpdate')}</span><h2 id="alert-form-title">{t('rxNewAlert')}</h2></div><button type="button" class="alert-modal-close" aria-label={t('rxCloseAlertForm')} onClick={() => setIsAlertFormOpen(false)}>×</button></div>
         <form class="alert-form" onSubmit={addAlert}>
-          <AlertTypeField type={newAlertType} onTypeChange={(value) => { setNewAlertType(value); setAlertsError('') }} other={newAlertTypeOther} onOtherChange={(value) => { setNewAlertTypeOther(value); setAlertsError('') }} />
-          <label>Alert title<input name="title" required minLength="2" maxLength="80" placeholder="e.g. Road access blocked" /></label>
-          <label>Severity<select name="severity" required value={newAlertSeverity} onChange={(event) => setNewAlertSeverity(event.currentTarget.value)}><option>Low</option><option>Moderate</option><option>High</option></select></label>
-          <label>Location<input name="location" required minLength="2" maxLength="160" placeholder="Barangay or affected area" /></label>
-          <label>Details<textarea name="description" required maxLength="1000" rows="4" placeholder="Describe the hazard and any response guidance" /></label>
+          <AlertTypeField type={newAlertType} onTypeChange={(value) => { setNewAlertType(value); setAlertsError('') }} other={newAlertTypeOther} onOtherChange={(value) => { setNewAlertTypeOther(value); setAlertsError('') }} lang={lang} />
+          <label>{t('rxAlertTitle')}<input name="title" required minLength="2" maxLength="80" placeholder={t('rxAlertTitleExample')} /></label>
+          <label>{t('rxSeverity')}<select name="severity" required value={newAlertSeverity} onChange={(event) => setNewAlertSeverity(event.currentTarget.value)}><option value="Low">{t('sevLow')}</option><option value="Moderate">{t('sevModerate')}</option><option value="High">{t('sevHigh')}</option></select></label>
+          <label>{t('rxLocation')}<input name="location" required minLength="2" maxLength="160" placeholder={t('rxLocationExample')} /></label>
+          <label>{t('rxDetails')}<textarea name="description" required maxLength="1000" rows="4" placeholder={t('rxDetailsExample')} /></label>
           {alertsError && <p class="form-error" role="alert">{alertsError}</p>}
-          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" onClick={() => setIsAlertFormOpen(false)}>Cancel</button><button type="submit" class="add-alert-button" disabled={isAlertSaving}>{isAlertSaving && <span class="btn-spinner" aria-hidden="true" />}{isAlertSaving ? 'Publishing…' : 'Publish alert'}</button></div>
+          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" onClick={() => setIsAlertFormOpen(false)}>{t('cancel')}</button><button type="submit" class="add-alert-button" disabled={isAlertSaving}>{isAlertSaving && <span class="btn-spinner" aria-hidden="true" />}{isAlertSaving ? t('rxPublishing') : t('rxPublish')}</button></div>
         </form>
       </section>
     </div>}
 
-    <nav class="rx-tabbar" aria-label="Rescuer sections" ref={rescuerNavRef}>
+    <nav class="rx-tabbar" aria-label={t('rxSections')} ref={rescuerNavRef}>
       <span class="tab-pill" aria-hidden="true" />
       {tabs.map((tab) => <button type="button" key={tab.id} class={activeTab === tab.id ? 'active' : ''} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => setActiveTab(tab.id)}>
         <span class="rx-tab-icon"><Icon name={tab.icon} size={22} /></span>
@@ -926,16 +988,17 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       </button>)}
     </nav>
     {navTarget && <NavigationView
-      destination={{ latitude: navReport.latitude, longitude: navReport.longitude, name: reportTypeLabel(navReport), location: navReport.location }}
+      destination={{ latitude: navReport.latitude, longitude: navReport.longitude, name: typeName(navReport), location: navReport.location }}
       points={points}
       reports={reports}
       initialPosition={myPosition}
       onStart={() => startedNavigation(navReport)}
-      arrivalAction={isMyCall(navReport) && navReport.response_stage !== 'On scene' ? { label: 'Mark on scene', run: () => markOnScene(navReport) } : null}
+      lang={lang}
+      arrivalAction={isMyCall(navReport) && navReport.response_stage !== 'On scene' ? { label: t('rxMarkOnScene'), run: () => markOnScene(navReport) } : null}
       onClose={() => setNavTarget(null)}
     />}
     {confirmDialog}
-    {isTourOpen && <Tour steps={TOURS.rescuer} prepare={tourPrepare} onClose={() => { markTourDone('rescuer'); setIsTourOpen(false) }} />}
-    <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    {isTourOpen && <Tour steps={TOURS.rescuer} lang={lang} prepare={tourPrepare} onClose={() => { markTourDone('rescuer'); setIsTourOpen(false) }} />}
+    <ToastStack toasts={toasts} onDismiss={dismissToast} lang={lang} />
   </main>
 }

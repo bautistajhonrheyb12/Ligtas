@@ -1,17 +1,19 @@
 import { useState } from 'preact/hooks'
-import { RESCUE_OUTCOMES } from '../../lib/rescue.js'
+import { RESCUE_OUTCOMES, outcomeLabel } from '../../lib/rescue.js'
 import { Icon, reportTypeLabel, reportTypeStyle } from '../../lib/ui.jsx'
+import { EmptyState } from '../../components/States.jsx'
+import { translate } from '../../lib/i18n.js'
 
-const PERIODS = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['all', 'All']]
+const PERIODS = ['1', '7', '30', 'all']
 const DAY_MS = 86400000
 // Shown in Philippine time on every phone.
-const when = (value) => new Date(value).toLocaleString([], { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const when = (value, lang) => new Date(value).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-function duration(from, to) {
+function duration(from, to, t) {
   const minutes = Math.max(0, Math.round((new Date(to) - new Date(from)) / 60000))
-  if (minutes < 60) return `${minutes} min`
+  if (minutes < 60) return t('rxDurMin', { m: minutes })
   const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours} hr ${minutes % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} hr`
+  return hours < 24 ? t('rxDurHr', { h: hours, m: minutes % 60 }) : t('rxDurDay', { d: Math.floor(hours / 24), h: hours % 24 })
 }
 
 // Since midnight in Santa Maria for "Today"; otherwise the last N days.
@@ -23,7 +25,8 @@ function periodStart(period) {
 }
 
 // Finished operations: when, where, how long, what came of it and the remarks.
-export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes }) {
+export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
   const [scope, setScope] = useState('mine')
   const [period, setPeriod] = useState('30')
   const [outcome, setOutcome] = useState('')
@@ -32,11 +35,13 @@ export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes })
 
   const start = periodStart(period)
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  // Searches the English and the shown wording, so either language finds a call.
+  const searchText = (call) => `${reportTypeLabel(call)} ${reportTypeLabel(call, lang)} ${call.location} ${call.resolution_note ?? ''} ${call.resolution_outcome ?? ''} ${call.resolution_outcome ? outcomeLabel(call.resolution_outcome, lang) : ''}`.toLowerCase()
   const visible = calls
     .filter((call) => scope === 'all' || call.assigned_to === myId)
     .filter((call) => start == null || new Date(call.resolved_at ?? call.created_at).getTime() >= start)
     .filter((call) => !outcome || (outcome === 'none' ? !call.resolution_outcome : call.resolution_outcome === outcome))
-    .filter((call) => words.every((word) => `${reportTypeLabel(call)} ${call.location} ${call.resolution_note ?? ''} ${call.resolution_outcome ?? ''}`.toLowerCase().includes(word)))
+    .filter((call) => words.every((word) => searchText(call).includes(word)))
     .sort((a, b) => new Date(b.resolved_at ?? b.created_at) - new Date(a.resolved_at ?? a.created_at))
 
   const toggle = (call) => {
@@ -47,22 +52,22 @@ export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes })
 
   return <>
     <div class="rx-filters">
-      <div class="rx-segment" role="tablist" aria-label="Whose operations">
-        {[['mine', 'Mine'], ['all', 'All teams']].map(([id, label]) => <button type="button" role="tab" key={id} aria-selected={scope === id} class={scope === id ? 'is-active' : ''} onClick={() => setScope(id)}>{label}</button>)}
+      <div class="rx-segment" role="tablist" aria-label={t('rxWhose')}>
+        {[['mine', t('rxMine')], ['all', t('rxAllTeams')]].map(([id, label]) => <button type="button" role="tab" key={id} aria-selected={scope === id} class={scope === id ? 'is-active' : ''} onClick={() => setScope(id)}>{label}</button>)}
       </div>
       <div class="rx-filter-row">
-        <label class="rx-search"><Icon name="search" size={15} /><input type="search" value={search} placeholder="Search place, type or remarks" aria-label="Search finished operations" onInput={(event) => setSearch(event.currentTarget.value)} /></label>
-        <select value={period} aria-label="Period" onChange={(event) => setPeriod(event.currentTarget.value)}>
-          {PERIODS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        <label class="rx-search"><Icon name="search" size={15} /><input type="search" value={search} placeholder={t('rxSearchHistory')} aria-label={t('rxSearchHistoryLabel')} onInput={(event) => setSearch(event.currentTarget.value)} /></label>
+        <select value={period} aria-label={t('rxPeriod')} onChange={(event) => setPeriod(event.currentTarget.value)}>
+          {PERIODS.map((value) => <option value={value} key={value}>{t('rxPeriods')[value]}</option>)}
         </select>
-        <select value={outcome} aria-label="Outcome" onChange={(event) => setOutcome(event.currentTarget.value)}>
-          <option value="">Any outcome</option>
-          {RESCUE_OUTCOMES.map((item) => <option value={item} key={item}>{item}</option>)}
-          <option value="none">No outcome recorded</option>
+        <select value={outcome} aria-label={t('rxOutcome')} onChange={(event) => setOutcome(event.currentTarget.value)}>
+          <option value="">{t('rxAnyOutcome')}</option>
+          {RESCUE_OUTCOMES.map((item) => <option value={item} key={item}>{outcomeLabel(item, lang)}</option>)}
+          <option value="none">{t('rxNoOutcomeRecorded')}</option>
         </select>
       </div>
     </div>
-    <p class="rx-list-count" role="status">{visible.length} {visible.length === 1 ? 'operation' : 'operations'}</p>
+    <p class="rx-list-count" role="status">{t(visible.length === 1 ? 'rxOperationOne' : 'rxOperationMany', { n: visible.length })}</p>
     <div class="rx-history-list">
       {visible.map((call) => {
         const type = reportTypeStyle(call.report_type)
@@ -72,34 +77,32 @@ export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes })
           <button type="button" class="rx-history-head" aria-expanded={isOpen} onClick={() => toggle(call)}>
             <span class="rx-type-icon"><Icon name={type.icon} size={18} /></span>
             <span class="rx-history-title">
-              <strong>{reportTypeLabel(call)}</strong>
+              <strong>{reportTypeLabel(call, lang)}</strong>
               <small>{call.location}</small>
             </span>
-            {call.resolution_outcome ? <b class="rx-outcome">{call.resolution_outcome}</b> : <b class="rx-outcome is-missing">No outcome</b>}
+            {call.resolution_outcome ? <b class="rx-outcome">{outcomeLabel(call.resolution_outcome, lang)}</b> : <b class="rx-outcome is-missing">{t('rxNoOutcome')}</b>}
             <Icon name="chevron" size={16} />
           </button>
           <dl class="rx-history-facts">
-            <div><dt>Requested</dt><dd>{when(call.created_at)}</dd></div>
-            {call.resolved_at && <div><dt>Resolved</dt><dd>{when(call.resolved_at)}</dd></div>}
-            {call.resolved_at && <div><dt>Took</dt><dd>{duration(call.created_at, call.resolved_at)}</dd></div>}
-            <div><dt>Team</dt><dd>{call.assigned_to === myId ? 'You' : staffName(call.assigned_to)}</dd></div>
+            <div><dt>{t('rxRequested')}</dt><dd>{when(call.created_at, lang)}</dd></div>
+            {call.resolved_at && <div><dt>{t('rxResolvedAt')}</dt><dd>{when(call.resolved_at, lang)}</dd></div>}
+            {call.resolved_at && <div><dt>{t('rxTook')}</dt><dd>{duration(call.created_at, call.resolved_at, t)}</dd></div>}
+            <div><dt>{t('rxTeam')}</dt><dd>{call.assigned_to === myId ? t('you') : staffName(call.assigned_to)}</dd></div>
           </dl>
-          {call.resolution_note && <p class="rx-history-remarks"><b>Remarks:</b> {call.resolution_note}</p>}
+          {call.resolution_note && <p class="rx-history-remarks"><b>{t('rxRemarksLabel')}</b> {call.resolution_note}</p>}
           {isOpen && <div class="rx-history-notes">
-            <h4><Icon name="file" size={14} /> Field notes</h4>
+            <h4><Icon name="file" size={14} /> {t('rxFieldNotes')}</h4>
             {notes === undefined
-              ? <p class="rx-notes-empty"><span class="btn-spinner" aria-hidden="true" /> Loading…</p>
+              ? <p class="rx-notes-empty"><span class="btn-spinner" aria-hidden="true" /> {t('rxLoading')}</p>
               : notes.length
-                ? <ol class="rx-notes-list">{notes.map((note) => <li key={note.id}><p>{note.detail}</p><small>{note.actor_id === myId ? 'You' : staffName(note.actor_id)} · {when(note.created_at)}</small></li>)}</ol>
-                : <p class="rx-notes-empty">No field notes were saved for this operation.</p>}
+                ? <ol class="rx-notes-list">{notes.map((note) => <li key={note.id}><p>{note.detail}</p><small>{note.actor_id === myId ? t('you') : staffName(note.actor_id)} · {when(note.created_at, lang)}</small></li>)}</ol>
+                : <p class="rx-notes-empty">{t('rxNoFieldNotes')}</p>}
           </div>}
         </article>
       })}
-      {visible.length === 0 && <div class="rx-empty">
-        <span class="rx-empty-icon"><Icon name="history" size={28} /></span>
-        <strong>{calls.length ? 'No operations match' : 'No finished operations yet'}</strong>
-        <p>{calls.length ? 'Try another period, outcome or search.' : 'Calls you resolve appear here with their times, outcome and remarks.'}</p>
-      </div>}
+      {visible.length === 0 && <EmptyState icon="history" title={calls.length ? t('rxNoOpsMatch') : t('rxNoOpsYet')}>
+        {calls.length ? t('rxNoOpsMatchText') : t('rxNoOpsYetText')}
+      </EmptyState>}
     </div>
   </>
 }

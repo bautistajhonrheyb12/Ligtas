@@ -4,8 +4,10 @@
 // On scene); people see them as the steps below.
 
 import { distanceKm } from './ui.jsx'
+import { translate } from './i18n.js'
 
 // Pending (verified, no team yet) → Accepted → En route → On scene → Resolved.
+// The label here is English; stepLabel() gives it in the person's language.
 export const RESPONSE_STEPS = [
   { id: 'pending', label: 'Pending' },
   { id: 'accepted', label: 'Accepted' },
@@ -22,7 +24,14 @@ export function responseStep(report) {
   return STAGE_STEP[report.response_stage] ?? 'accepted'
 }
 
-export const responseStepLabel = (report) => RESPONSE_STEPS.find((step) => step.id === responseStep(report)).label
+export const stepLabel = (id, lang = 'en') => translate(lang, 'steps')[id] ?? id
+export const responseStepLabel = (report, lang = 'en') => stepLabel(responseStep(report), lang)
+
+// The database keeps these values in English; people see them in their language.
+export const outcomeLabel = (outcome, lang = 'en') => translate(lang, 'outcomes')[outcome] ?? outcome
+export const availabilityLabel = (id, lang = 'en') => translate(lang, 'availability')[id] ?? id
+export const availabilityHint = (id, lang = 'en') => translate(lang, 'availabilityHints')[id] ?? ''
+export const priorityLabel = (priority, lang = 'en') => translate(lang, 'priorities')[priority] ?? priority
 
 // What came of a call (incident_reports.resolution_outcome).
 export const RESCUE_OUTCOMES = [
@@ -124,17 +133,23 @@ export function saveNotices(userId, notices) {
 // kinds: 'sos' (new SOS), 'call' (new call), 'assigned' (a call given to you),
 // 'update' (a change to one of your calls), 'alert' (a situation alert).
 // `notices` are changes seen live that the data no longer shows (a call taken
-// off you or given to another team), kept for a day.
-export function buildNotifications({ calls, alerts, events, notices = [], myId, staffName, typeLabel }) {
-  const items = [...notices]
+// off you or given to another team), kept for a day. A notice carries text
+// keys (titleKey, detailKey) and is worded when shown, in the current language;
+// older ones saved with finished text show that text.
+export function buildNotifications({ calls, alerts, events, notices = [], myId, staffName, typeLabel, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const items = notices.map((notice) => notice.titleKey
+    ? { ...notice, title: t(notice.titleKey, { type: typeLabel(notice.report ?? {}) }), detail: t(notice.detailKey, { place: notice.place }) }
+    : notice)
   const day = Date.now() - DAY_MS
+  const severity = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
   for (const call of calls) {
     if (call.status === 'Verified' && !call.assigned_to) {
       items.push({
         id: `call:${call.id}`,
         kind: call.report_type === 'SOS' ? 'sos' : 'call',
-        title: call.report_type === 'SOS' ? 'New SOS needs a team' : `New call: ${typeLabel(call)}`,
-        detail: `${call.location}${call.priority !== 'Normal' ? ` · ${call.priority}` : ''}`,
+        title: call.report_type === 'SOS' ? t('rxNotifSos') : t('rxNotifCall', { type: typeLabel(call) }),
+        detail: `${call.location}${call.priority !== 'Normal' ? ` · ${priorityLabel(call.priority, lang)}` : ''}`,
         at: call.created_at,
         callId: call.id,
       })
@@ -145,19 +160,20 @@ export function buildNotifications({ calls, alerts, events, notices = [], myId, 
     const call = calls.find((item) => item.id === event.report_id)
     if (!call) continue
     if (event.action === 'Assigned' && event.detail === myId) {
-      items.push({ id: `event:${event.id}`, kind: 'assigned', title: `Assigned to you: ${typeLabel(call)}`, detail: `${call.location} · by ${staffName(event.actor_id)}`, at: event.created_at, callId: call.id })
+      items.push({ id: `event:${event.id}`, kind: 'assigned', title: t('rxNotifAssigned', { type: typeLabel(call) }), detail: t('rxNotifBy', { place: call.location, name: staffName(event.actor_id) }), at: event.created_at, callId: call.id })
     } else if (event.action === 'Field note' && call.assigned_to === myId) {
-      items.push({ id: `event:${event.id}`, kind: 'update', title: `Note from ${staffName(event.actor_id)}`, detail: event.detail ?? '', at: event.created_at, callId: call.id })
+      items.push({ id: `event:${event.id}`, kind: 'update', title: t('rxNotifNote', { name: staffName(event.actor_id) }), detail: event.detail ?? '', at: event.created_at, callId: call.id })
     } else if (event.action === 'Priority changed' && call.assigned_to === myId) {
-      items.push({ id: `event:${event.id}`, kind: 'update', title: `Priority changed: ${typeLabel(call)}`, detail: `${event.detail ?? ''} · ${call.location}`, at: event.created_at, callId: call.id })
+      items.push({ id: `event:${event.id}`, kind: 'update', title: t('rxNotifPriority', { type: typeLabel(call) }), detail: `${event.detail ?? ''} · ${call.location}`, at: event.created_at, callId: call.id })
     }
   }
   for (const alert of alerts) {
+    const level = alert.severity.replace(' Severity', '')
     items.push({
       id: `alert:${alert.id}`,
       kind: 'alert',
       title: alert.title,
-      detail: `${alert.severity.replace(' Severity', '')} · ${alert.location}`,
+      detail: `${severity[level] ? t(severity[level]) : level} · ${alert.location}`,
       at: alert.createdAt,
       urgent: alert.accent === 'red',
     })

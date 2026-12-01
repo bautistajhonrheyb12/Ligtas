@@ -6,7 +6,7 @@ import { rescueHotline } from './hotlines.js'
 //   prepare   what the screen does first (open a tab, expand a panel...);
 //             each dashboard supplies these by name
 //   optional  skip the step when the target is not on screen
-// Citizen text is in English and Filipino; staff screens are in English.
+// Every tour is in English and Filipino.
 // Keep the button names here the same as on the screens.
 
 const hotline = `${rescueHotline.name} at ${rescueHotline.display}`
@@ -43,7 +43,8 @@ export const TOURS = {
       },
     },
     {
-      target: '.sos-trigger',
+      // The bar above the tabs on phones, the top of the panel on larger screens.
+      target: '.sos-quick, .sos-trigger',
       prepare: 'home',
       icon: 'sos',
       title: { en: 'SOS: when your life is in danger', tl: 'SOS: kapag nasa panganib ang buhay mo' },
@@ -53,7 +54,7 @@ export const TOURS = {
       },
     },
     {
-      target: '.report-trigger',
+      target: '.report-quick, .report-trigger',
       prepare: 'home',
       icon: 'flag',
       title: { en: 'Report an incident', tl: 'Mag-ulat ng insidente' },
@@ -108,8 +109,8 @@ export const TOURS = {
       icon: 'user',
       title: { en: 'Your profile', tl: 'Ang profile mo' },
       body: {
-        en: 'Your details, password, notifications, language and help. Sign out from here too.',
-        tl: 'Ang detalye mo, password, notifications, wika at tulong. Dito ka rin magsa-sign out.',
+        en: 'Your details, password, notifications, language, light or dark look, and help. Sign out from here too.',
+        tl: 'Ang detalye mo, password, notifications, wika, maliwanag o madilim na itsura, at tulong. Dito ka rin magsa-sign out.',
       },
     },
     {
@@ -134,147 +135,213 @@ export const TOURS = {
   rescuer: [
     {
       icon: 'shield',
-      title: 'Welcome, rescue team',
-      body: 'A quick tour of your screen. You can watch it again from your profile, the round button at the top right.',
+      title: { en: 'Welcome, rescue team', tl: 'Maligayang pagdating, rescue team' },
+      body: {
+        en: 'A quick tour of your screen. You can watch it again from your profile, the round button at the top right.',
+        tl: 'Isang mabilis na paglilibot sa screen mo. Mapapanood mo ulit ito mula sa profile mo, ang bilog na button sa kanang itaas.',
+      },
     },
     {
       target: '.rx-duty',
       icon: 'locate',
-      title: 'Share location while on duty',
-      body: 'Operations sees your team on the map and can send you the nearest calls. Turn it off when you go off duty.',
+      title: { en: 'Share location while on duty', tl: 'Ibahagi ang lokasyon habang naka-duty' },
+      body: {
+        en: 'Operations sees your team on the map and can send you the nearest calls. Turn it off when you go off duty.',
+        tl: 'Nakikita ng operations ang team mo sa mapa at mapapadalhan ka nila ng pinakamalapit na tawag. I-off ito kapag off duty ka na.',
+      },
     },
     {
       target: '.rx-hero',
       prepare: 'calls',
       icon: 'calls',
-      title: 'Calls waiting',
-      body: 'How many verified calls still need a team. New SOS calls arrive here instantly, with a sound.',
+      title: { en: 'Calls waiting', tl: 'Mga naghihintay na tawag' },
+      body: {
+        en: 'How many verified calls still need a team. New SOS calls arrive here instantly, with a sound.',
+        tl: 'Ilang kumpirmadong tawag pa ang naghihintay ng team. Agad na dumarating dito ang mga bagong SOS, may kasamang tunog.',
+      },
     },
     {
       target: '.rx-availability',
       prepare: 'calls',
       icon: 'user',
-      title: 'Your availability',
-      body: 'Available, Responding or Unavailable. Operations sees it on the admin dashboard when choosing a team. Accepting a call sets you to Responding, and finishing your last call sets you back to Available.',
+      title: { en: 'Your availability', tl: 'Ang availability mo' },
+      body: {
+        en: 'Available, Responding or Unavailable. Operations sees it on the admin dashboard when choosing a team. Accepting a call sets you to Responding, and finishing your last call sets you back to Available.',
+        tl: 'Handa, Rumeresponde o Hindi available. Nakikita ito ng operations sa admin dashboard kapag pumipili ng team. Kapag tumanggap ka ng tawag, magiging Rumeresponde ka, at pagkatapos ng huli mong tawag, babalik ka sa Handa.',
+      },
     },
     {
       target: '.rx-filters',
       prepare: 'calls',
       icon: 'list',
-      title: 'Find the right call',
-      body: 'Filter by urgency, priority households, who has the call and distance from you, or search by place. Most urgent calls come first.',
+      title: { en: 'Find the right call', tl: 'Hanapin ang tamang tawag' },
+      body: {
+        en: 'Filter by urgency, priority households, who has the call and distance from you, or search by place. Most urgent calls come first.',
+        tl: 'I-filter ayon sa pagka-apurahan, priority na sambahayan, kung sino ang may hawak ng tawag at layo mula sa iyo, o hanapin ayon sa lugar. Nauuna ang pinakaapurahang tawag.',
+      },
     },
     {
       target: '.rx-call',
       prepare: 'calls',
       optional: true,
       icon: 'pin',
-      title: 'A call',
-      body: 'Type, place, how long ago and how far. Live means the person is sharing their location right now. Show on map opens it on the map.',
+      title: { en: 'A call', tl: 'Isang tawag' },
+      body: {
+        en: 'Type, place, how long ago and how far. Live means the person is sharing their location right now. Show on map opens it on the map.',
+        tl: 'Uri, lugar, gaano na katagal at gaano kalayo. Ang Live ay nangangahulugang ibinabahagi ng tao ang lokasyon niya ngayon. Pindutin ang Ipakita sa mapa para makita ito sa mapa.',
+      },
     },
     {
       target: '.rx-call .rx-call-actions',
       prepare: 'calls',
       optional: true,
       icon: 'check',
-      title: 'Responding to a call',
-      body: "Accept this call gives it to your team (only one team can accept a call). Navigate gives turn-by-turn directions that avoid hazards. The call then moves to Active.",
+      title: { en: 'Responding to a call', tl: 'Pagtugon sa tawag' },
+      body: {
+        en: 'Accept this call gives it to your team (only one team can accept a call). Navigate gives turn-by-turn directions that avoid hazards. The call then moves to Active.',
+        tl: 'Pindutin ang Tanggapin ang tawag para mapunta ito sa team mo (isang team lang ang puwedeng tumanggap). Ang Pumunta ay nagbibigay ng direksyon na umiiwas sa panganib. Pagkatapos, lilipat ang tawag sa Aktibo.',
+      },
     },
     {
       target: '.rx-tabbar button:nth-of-type(2)',
       icon: 'navigate',
-      title: 'Active',
-      body: "Your ongoing operations: the progress from Accepted to On scene, the details that matter on the way, and field notes operations sees at once. Tap I'm on the way, I'm on scene, then Mark resolved and choose the outcome. Can't respond? Return the call.",
+      title: { en: 'Active', tl: 'Aktibo' },
+      body: {
+        en: "Your ongoing operations: the progress from Accepted to On scene, the details that matter on the way, and field notes operations sees at once. Tap I'm on the way, I'm on scene, then Mark resolved and choose the outcome. Can't respond? Return the call.",
+        tl: 'Ang mga kasalukuyang operasyon mo: ang progreso mula Tinanggap hanggang Nasa lugar, ang mahahalagang detalye habang papunta, at mga field note na agad nakikita ng operations. Pindutin ang Papunta na ako, Nasa lugar na ako, saka I-mark na naresolba at piliin ang kinalabasan. Hindi makaresponde? Ibalik ang tawag.',
+      },
     },
     {
       target: '.rx-tabbar button:nth-of-type(3)',
       icon: 'map',
-      title: 'Map',
-      body: 'Every open call as a pin, priority households ringed in purple. Tap one for the address, travel time by a road that avoids hazards, the nearest evacuation centers with space, and to navigate there.',
+      title: { en: 'Map', tl: 'Mapa' },
+      body: {
+        en: 'Every open call as a pin, priority households ringed in purple. Tap one for the address, travel time by a road that avoids hazards, the nearest evacuation centers with space, and to navigate there.',
+        tl: 'Bawat bukas na tawag bilang pin, at may lilang bilog ang mga priority na sambahayan. Pindutin ang isa para sa address, oras ng biyahe sa daang umiiwas sa panganib, pinakamalapit na evacuation center na may puwesto, at para pumunta roon.',
+      },
     },
     {
       target: '.rx-tabbar button:nth-of-type(4)',
       icon: 'history',
-      title: 'History',
-      body: 'Finished operations with their times, outcome, remarks and field notes. Search and filter by period or outcome.',
+      title: { en: 'History', tl: 'Kasaysayan' },
+      body: {
+        en: 'Finished operations with their times, outcome, remarks and field notes. Search and filter by period or outcome.',
+        tl: 'Mga natapos na operasyon, kasama ang oras, kinalabasan, puna at mga field note. Maghanap at mag-filter ayon sa panahon o kinalabasan.',
+      },
     },
     {
       target: '.rx-tabbar button:nth-of-type(5)',
       icon: 'bell',
-      title: 'Alerts',
-      body: 'Warnings from operations. You can also publish an alert about the area you are in.',
+      title: { en: 'Alerts', tl: 'Alerto' },
+      body: {
+        en: 'Warnings from operations. You can also publish an alert about the area you are in.',
+        tl: 'Mga babala mula sa operations. Puwede ka ring maglathala ng alerto tungkol sa lugar kung nasaan ka.',
+      },
     },
     {
       target: '.rx-bell',
       icon: 'bellRing',
-      title: 'Notifications',
-      body: 'New SOS calls, calls given to you, notes and changes on your calls, and alerts. Unread ones are marked until you open them.',
+      title: { en: 'Notifications', tl: 'Mga notification' },
+      body: {
+        en: 'New SOS calls, calls given to you, notes and changes on your calls, and alerts. Unread ones are marked until you open them.',
+        tl: 'Mga bagong SOS, tawag na ibinigay sa iyo, mga note at pagbabago sa mga tawag mo, at mga alerto. May marka ang mga hindi pa nababasa hanggang buksan mo.',
+      },
     },
     {
       target: '.rx-header .profile-button',
       icon: 'user',
-      title: 'Your profile',
-      body: 'Turn on notifications here, so new SOS calls and calls assigned to you reach your phone even when LIGTAS is closed. Your password, this tour and Sign out are here too.',
+      title: { en: 'Your profile', tl: 'Ang profile mo' },
+      body: {
+        en: 'Turn on notifications here, so new SOS calls and calls assigned to you reach your phone even when LIGTAS is closed. Your password, the language (English or Filipino), the light or dark look, this tour and Sign out are here too.',
+        tl: 'I-on dito ang mga notification, para umabot sa telepono mo ang mga bagong SOS at tawag na naka-assign sa iyo kahit nakasara ang LIGTAS. Nandito rin ang password mo, ang Wika (English o Filipino), ang Itsura (maliwanag o madilim), ang paglilibot na ito at Mag-sign out.',
+      },
     },
     {
       icon: 'check',
-      title: "You're ready",
-      body: 'Watch this again anytime from your profile → How to use LIGTAS.',
+      title: { en: "You're ready", tl: 'Handa ka na' },
+      body: {
+        en: 'Watch this again anytime from your profile → How to use LIGTAS.',
+        tl: 'Panoorin ulit ito kahit kailan mula sa profile mo → Paano gamitin ang LIGTAS.',
+      },
     },
   ],
 
   admin: [
     {
       icon: 'shield',
-      title: 'Welcome to LIGTAS operations',
-      body: 'A quick tour of the admin screen. You can watch it again from your profile, at the top right.',
+      title: { en: 'Welcome to LIGTAS operations', tl: 'Maligayang pagdating sa operasyon ng LIGTAS' },
+      body: {
+        en: 'A quick tour of the admin screen. You can watch it again from your profile, at the top right.',
+        tl: 'Isang mabilis na paglilibot sa admin screen. Mapapanood mo ulit ito mula sa profile mo, sa kanang itaas.',
+      },
     },
     {
       target: '#admin-navigation',
       prepare: 'menu',
       icon: 'grid',
-      title: 'Pages',
-      body: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority rescue proofs, Analytics and Security warnings. Red numbers show what needs attention.',
+      title: { en: 'Pages', tl: 'Mga pahina' },
+      body: {
+        en: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority rescue proofs, Analytics and Security warnings. Red numbers show what needs attention.',
+        tl: 'Dashboard, Mga ulat na susuriin, Alerto, mga marka sa Mapa, Mga center (evacuation center), Mga team (rescue team), mga patunay para sa Priority rescue, Analytics at mga babala sa Seguridad. Ipinapakita ng pulang numero ang kailangang asikasuhin.',
+      },
     },
     {
       target: '.admin-send-alert',
       prepare: 'dashboard',
       icon: 'plus',
-      title: 'Send an alert',
-      body: 'Warn citizens, rescuers or both, for the whole town or chosen barangays. Phones with notifications on get it even when LIGTAS is closed.',
+      title: { en: 'Send an alert', tl: 'Magpadala ng alerto' },
+      body: {
+        en: 'Warn citizens, rescuers or both, for the whole town or chosen barangays. Phones with notifications on get it even when LIGTAS is closed.',
+        tl: 'Balaan ang mga residente, rescuer o pareho, para sa buong bayan o sa piling barangay. Matatanggap ito ng mga teleponong naka-on ang notification kahit nakasara ang LIGTAS.',
+      },
     },
     {
       target: '.admin-stats',
       prepare: 'dashboard',
       icon: 'chart',
-      title: 'At a glance',
-      body: 'Open evacuation centers, active reports, teams in the field, and who marked themselves safe.',
+      title: { en: 'At a glance', tl: 'Sa isang tingin' },
+      body: {
+        en: 'Open evacuation centers, active reports, teams in the field, and who marked themselves safe.',
+        tl: 'Mga bukas na evacuation center, aktibong ulat, mga team sa field, at kung sino ang nag-mark na ligtas sila.',
+      },
     },
     {
       target: '.admin-review-panel',
       prepare: 'dashboard',
       optional: true,
       icon: 'check',
-      title: 'Needs review',
-      body: 'New reports wait here. The check mark verifies a report and sends it to rescuers; the cross rejects it with a reason. Both ask before doing anything. SOS calls skip review.',
+      title: { en: 'Needs review', tl: 'Kailangang suriin' },
+      body: {
+        en: 'New reports wait here. The check mark verifies a report and sends it to rescuers; the cross rejects it with a reason. Both ask before doing anything. SOS calls skip review.',
+        tl: 'Dito naghihintay ang mga bagong ulat. Kinukumpirma ng tsek ang ulat at ipinapadala ito sa mga rescuer; tinatanggihan ito ng ekis nang may dahilan. Parehong nagtatanong muna bago gumawa ng anuman. Hindi na dumadaan sa pagsusuri ang mga SOS.',
+      },
     },
     {
       target: '.admin-overview-map',
       prepare: 'dashboard',
       icon: 'map',
-      title: 'Operations map',
-      body: 'Reports, SOS calls, rescue teams, danger zones and evacuation centers on one map.',
+      title: { en: 'Operations map', tl: 'Mapa ng operasyon' },
+      body: {
+        en: 'Reports, SOS calls, rescue teams, danger zones and evacuation centers on one map.',
+        tl: 'Mga ulat, SOS, rescue team, delikadong lugar at evacuation center sa iisang mapa.',
+      },
     },
     {
       target: '.ops-header .profile-button',
       icon: 'user',
-      title: 'Your profile',
-      body: 'Turn on notifications here to get SOS calls and new reports on this device even when LIGTAS is closed. Your password, this tour and Sign out are here too.',
+      title: { en: 'Your profile', tl: 'Ang profile mo' },
+      body: {
+        en: 'Turn on notifications here to get SOS calls and new reports on this device even when LIGTAS is closed. Your password, the language (English or Filipino), the light or dark look, this tour and Sign out are here too.',
+        tl: 'I-on dito ang mga notification para matanggap sa device na ito ang mga SOS at bagong ulat kahit nakasara ang LIGTAS. Nandito rin ang password mo, ang Wika (English o Filipino), ang Itsura (maliwanag o madilim), ang paglilibot na ito at Mag-sign out.',
+      },
     },
     {
       icon: 'check',
-      title: "You're ready",
-      body: 'Watch this again anytime from your profile → How to use LIGTAS.',
+      title: { en: "You're ready", tl: 'Handa ka na' },
+      body: {
+        en: 'Watch this again anytime from your profile → How to use LIGTAS.',
+        tl: 'Panoorin ulit ito kahit kailan mula sa profile mo → Paano gamitin ang LIGTAS.',
+      },
     },
   ],
 }

@@ -1,17 +1,33 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { getReportPhotoUrl } from '../../lib/supabase.js'
-import { Icon, LoadingCards, REPORT_CATEGORIES, REPORT_TYPE_LABELS, downloadCsv, reportTypeLabel, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
+import { Icon, LoadingCards, REPORT_CATEGORIES, downloadCsv, reportTypeLabel, reportTypeStyle, timeAgo, useFreshIds } from '../../lib/ui.jsx'
 import { STAFF_LABELS, countCategories } from '../../lib/priority.js'
 import { PriorityTags } from '../../components/PriorityTags.jsx'
 import { useConfirm } from '../../components/ConfirmDialog.jsx'
 import { assignQuestion, rejectQuestion, statusQuestion } from './reportDecisions.js'
-import { availabilityOf, responseStepLabel } from '../../lib/rescue.js'
+import { EmptyState, LoadError } from '../../components/States.jsx'
+import { translate } from '../../lib/i18n.js'
+import { availabilityLabel, availabilityOf, outcomeLabel, priorityLabel, responseStepLabel } from '../../lib/rescue.js'
 
 const FILTERS = ['All', 'Pending', 'Verified', 'Resolved', 'Rejected', 'Cancelled', 'SOS']
-const FILTER_LABELS = { Cancelled: 'Withdrawn' }
 const PAGE_SIZE = 30
+// Each status has its own icon as well as its colour and word.
+export const STATUS_ICONS = { Pending: 'clock', Verified: 'check', Resolved: 'flag', Rejected: 'x', Cancelled: 'back' }
+const URGENCY = { Critical: 0, Urgent: 1, Normal: 2 }
+const time = (report) => new Date(report.created_at).getTime()
+const SORTS = {
+  newest: (a, b) => time(b) - time(a),
+  oldest: (a, b) => time(a) - time(b),
+  urgent: (a, b) => (URGENCY[a.priority] ?? 3) - (URGENCY[b.priority] ?? 3) || time(b) - time(a),
+}
+// Open SOS calls and critical reports stay at the top whatever the order:
+// SOS first, then those still without a team.
+export const isPinnedReport = (report) => (report.status === 'Pending' || report.status === 'Verified') && (report.report_type === 'SOS' || report.priority === 'Critical')
+const pinnedFirst = (a, b) => (a.report_type === 'SOS' ? 0 : 1) - (b.report_type === 'SOS' ? 0 : 1) || (a.assigned_to ? 1 : 0) - (b.assigned_to ? 1 : 0)
+// What counts as a change worth a highlight (not an SOS's moving position).
+export const reportSignature = (report) => [report.status, report.priority, report.assigned_to, report.response_stage, report.resolution_outcome, report.resolution_note].join('|')
 
-function ReportPhotoLink({ path }) {
+function ReportPhotoLink({ path, lang }) {
   const [state, setState] = useState('idle')
   const open = async () => {
     setState('loading')
@@ -23,31 +39,39 @@ function ReportPhotoLink({ path }) {
     }
   }
   return <button type="button" class="admin-chip-button" onClick={open} disabled={state === 'loading'}>
-    <Icon name="camera" size={14} /> {state === 'failed' ? 'Photo unavailable' : 'Photo'}
+    <Icon name="camera" size={14} /> {translate(lang, state === 'failed' ? 'adPhotoUnavailable' : 'adPhoto')}
   </button>
 }
 
-export function ReportsPanel({ reports, integrity = {}, loading, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All' }) {
+// Where the top of the page content starts: below the header while it shows.
+const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getBoundingClientRect().bottom ?? 0)
+
+export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const filterLabels = t('adReportFilters')
+  const sortLabels = t('adReportSorts')
   const [confirm, confirmDialog] = useConfirm()
   const [filter, setFilter] = useState(initialFilter)
   const [search, setSearch] = useState('')
+  const [sort, setSort] = useState('newest')
   // A report category, or '' for every category.
   const [category, setCategory] = useState('')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const rescuers = staff.filter((person) => person.role === 'rescuer')
-  const staffName = (id) => staff.find((person) => person.id === id)?.display_name || 'Unnamed rescuer'
+  const staffName = (id) => staff.find((person) => person.id === id)?.display_name || t('adUnnamedRescuer')
+  const fresh = useFreshIds(reports, reportSignature, { ready: !loading })
 
   // Decisions that are hard to undo are confirmed first. A dropdown snaps
   // back to its current value until the change is confirmed and saved.
   const reject = async (report) => {
-    const reason = await confirm(rejectQuestion(report))
+    const reason = await confirm(rejectQuestion(report, lang))
     if (reason) onUpdate(report.id, { status: 'Rejected', resolution_note: reason })
   }
   const changeStatus = async (report, select) => {
     const status = select.value
     select.value = report.status
     if (status === report.status) return
-    const { ask, changes } = statusQuestion(report, status)
+    const { ask, changes } = statusQuestion(report, status, lang)
     const answer = await confirm(ask)
     if (answer) onUpdate(report.id, changes(answer))
   }
@@ -55,7 +79,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, staff, statuses
     const teamId = select.value || null
     select.value = report.assigned_to ?? ''
     if (teamId === (report.assigned_to ?? null)) return
-    const ask = assignQuestion(report, teamId, staffName)
+    const ask = assignQuestion(report, teamId, staffName, lang)
     if (ask && !(await confirm(ask))) return
     onUpdate(report.id, { assigned_to: teamId, response_stage: teamId ? 'Assigned' : null })
   }
@@ -64,20 +88,90 @@ export function ReportsPanel({ reports, integrity = {}, loading, staff, statuses
     const matchesFilter = filter === 'All' || (filter === 'SOS' ? report.report_type === 'SOS' : report.status === filter)
     const matchesCategory = !category || report.report_type === category
     const query = search.trim().toLowerCase()
-    const matchesSearch = !query || `${reportTypeLabel(report)} ${report.report_type} ${report.location} ${report.notes} ${report.contact_name ?? ''} ${report.contact_phone ?? ''}`.toLowerCase().includes(query)
+    const matchesSearch = !query || `${reportTypeLabel(report)} ${reportTypeLabel(report, lang)} ${report.report_type} ${report.location} ${report.notes} ${report.contact_name ?? ''} ${report.contact_phone ?? ''}`.toLowerCase().includes(query)
     return matchesFilter && matchesCategory && matchesSearch
   })
+  const pinned = filtered.filter(isPinnedReport).sort((a, b) => pinnedFirst(a, b) || SORTS[sort](a, b))
+  const others = filtered.filter((report) => !isPinnedReport(report)).sort(SORTS[sort])
+  const ordered = [...pinned, ...others]
+  const shown = ordered.slice(0, visibleCount)
+
+  // New reports that arrive while the start of the list is scrolled out of
+  // view are not pushed in front of the person's eyes: the list stays where it
+  // is (the browser keeps the visible rows in place) and a button says how
+  // many came in above.
+  const listRef = useRef(null)
+  const knownIdsRef = useRef(null)
+  const [newAbove, setNewAbove] = useState(0)
+  useEffect(() => {
+    if (loading) return
+    const known = knownIdsRef.current
+    knownIdsRef.current = new Set(reports.map((report) => report.id))
+    if (!known || !listRef.current) return
+    const added = filtered.filter((report) => !known.has(report.id)).length
+    if (added && listRef.current.getBoundingClientRect().top < contentTop()) setNewAbove((count) => count + added)
+  }, [reports, loading])
+  useEffect(() => {
+    if (!newAbove) return undefined
+    const onScroll = () => { if (listRef.current && listRef.current.getBoundingClientRect().top >= contentTop()) setNewAbove(0) }
+    document.addEventListener('scroll', onScroll, { passive: true, capture: true })
+    return () => document.removeEventListener('scroll', onScroll, { capture: true })
+  }, [newAbove])
+  // The rows on screen stay where they are when live updates add or remove
+  // reports above them (some browsers do this on their own; then there is
+  // nothing left to correct). Only while the start of the list is out of view.
+  // A row's place on screen leaves out the slide of its entrance animation, so
+  // only real layout changes are corrected (and any the browser already made
+  // itself show up as no change).
+  const anchorRef = useRef(null)
+  const restingTop = (row) => row.getBoundingClientRect().top - (parseFloat(getComputedStyle(row).translate.split(' ')[1]) || 0)
+  const captureAnchor = () => {
+    const list = listRef.current
+    const top = contentTop()
+    const row = list ? [...list.children].find((child) => child.getBoundingClientRect().bottom > top) : null
+    anchorRef.current = row ? { row, top: restingTop(row) } : null
+  }
+  useEffect(() => {
+    let frame = 0
+    const onScroll = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(captureAnchor) }
+    document.addEventListener('scroll', onScroll, { passive: true, capture: true })
+    captureAnchor()
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('scroll', onScroll, { capture: true })
+    }
+  }, [loading])
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current
+    const list = listRef.current
+    if (anchor && list && anchor.row.isConnected && list.getBoundingClientRect().top < contentTop()) {
+      const moved = restingTop(anchor.row) - anchor.top
+      if (Math.abs(moved) >= 1) window.scrollBy(0, moved)
+    }
+    captureAnchor()
+  }, [reports])
+  // Measured again after every other redraw too (a notice above the list, a
+  // search), so the next live update is compared with what is on screen now.
+  useLayoutEffect(() => { captureAnchor() })
+  const showNewAbove = () => {
+    setNewAbove(0)
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.scrollTo({ top: window.scrollY + listRef.current.getBoundingClientRect().top - contentTop() - 12, behavior: smooth ? 'smooth' : 'auto' })
+  }
 
   // Today's categories, then any older ones that past reports still use.
   const categoryOptions = [...REPORT_CATEGORIES, ...new Set(reports.map((report) => report.report_type).filter((type) => type !== 'SOS' && !REPORT_CATEGORIES.includes(type)))]
 
+  // The spreadsheet stays in English whoever exports it, so files from
+  // different people line up column for column.
   const exportCsv = () => {
     const rows = [[
       'Submitted', 'Type', 'Priority', 'Status', 'Location', 'Latitude', 'Longitude', 'People affected',
       'Vulnerable people', 'Verified priority', 'Unverified priority', 'Notes', 'Reporter', 'Reporter phone', 'Assigned team', 'Response stage', 'Resolved at', 'Outcome', 'Resolution note',
     ]]
     const categories = (list) => countCategories(list).map(([category, count]) => `${STAFF_LABELS[category]}${count > 1 ? ` x${count}` : ''}`).join('; ')
-    filtered.forEach((report) => rows.push([
+    const csvName = (id) => staff.find((person) => person.id === id)?.display_name || 'Unnamed rescuer'
+    ordered.forEach((report) => rows.push([
       new Date(report.created_at).toLocaleString(),
       reportTypeLabel(report),
       report.priority,
@@ -92,7 +186,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, staff, statuses
       report.notes,
       report.contact_name ?? '',
       report.contact_phone ?? '',
-      report.assigned_to ? staffName(report.assigned_to) : '',
+      report.assigned_to ? csvName(report.assigned_to) : '',
       report.response_stage ?? '',
       report.resolved_at ? new Date(report.resolved_at).toLocaleString() : '',
       report.resolution_outcome ?? '',
@@ -101,98 +195,117 @@ export function ReportsPanel({ reports, integrity = {}, loading, staff, statuses
     downloadCsv(`ligtas-reports-${new Date().toISOString().slice(0, 10)}.csv`, rows)
   }
 
+  const reportCard = (report) => {
+    const type = reportTypeStyle(report.report_type)
+    const typeName = reportTypeLabel(report, lang)
+    const isBusy = updatingReportId === report.id
+    return <article class={`admin-report-card admin-report-card--rich rx-tone--${type.tone}${fresh.has(report.id) ? ' is-fresh' : ''}`} key={report.id}>
+      <div class="admin-report-main">
+        <div class="admin-report-head">
+          <span class="admin-review-icon"><Icon name={type.icon} size={18} /></span>
+          <div>
+            <h2>{typeName}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{priorityLabel(report.priority, lang)}</span>}</h2>
+            <small>{timeAgo(report.created_at, lang)} · {new Date(report.created_at).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>
+          </div>
+        </div>
+        <p class="admin-report-location"><Icon name="pin" size={14} /> {report.location}
+          {report.latitude != null && <a href={`https://www.google.com/maps?q=${report.latitude},${report.longitude}`} target="_blank" rel="noreferrer">{t('adOpenMap')}</a>}
+        </p>
+        {integrity[report.id] === 'tampered' && <p class="integrity-warning" role="alert">
+          <Icon name="alert" size={14} /><span><b>{t('adTamperedTitle')}</b> {t('adTamperedText')}</span>
+        </p>}
+        {report.location_flag && <p class="location-warning" role="note">
+          <Icon name="alert" size={14} /><span><b>{t('adLocationCheck')}</b> {report.location_flag}</span>
+        </p>}
+        <p>{report.notes}</p>
+        {(report.contact_name || report.contact_phone) && <p class="admin-report-contact">
+          <Icon name="user" size={13} /> {report.contact_name || t('reporter')}
+          {report.contact_phone && <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={13} /> {report.contact_phone}</a>}
+        </p>}
+        <div class="admin-report-tags">
+          {report.people_affected > 0 && <span><Icon name="users" size={13} /> {t('adAffected', { n: report.people_affected })}</span>}
+          <PriorityTags needs={report.priority_needs} pending={report.priority_pending} lang={lang} />
+          {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={13} /> {t('adVulnerable')}</span>}
+          {report.photo_path && <ReportPhotoLink path={report.photo_path} lang={lang} />}
+          {integrity[report.id] === 'valid' && <span class="is-signed" title={t('adSignedTitle')}><Icon name="shield" size={13} /> {t('adSigned')}</span>}
+          {integrity[report.id] === 'unsigned' && <span class="is-unsigned" title={t('adUnsignedTitle')}>{t('adNotSigned')}</span>}
+        </div>
+        {(report.resolution_note || report.resolution_outcome) && <p class="admin-report-resolution"><b>{report.status === 'Rejected' ? t('adRejectedLabel') : t('adResolutionLabel')}</b> {report.resolution_outcome && <span class="admin-outcome">{outcomeLabel(report.resolution_outcome, lang)}</span>} {report.resolution_note}</p>}
+      </div>
+      <div class="admin-report-meta">
+        <span class={`admin-report-status admin-report-status--${report.status.toLowerCase()}`}><span>{STATUS_ICONS[report.status] && <Icon name={STATUS_ICONS[report.status]} size={12} />}{filterLabels[report.status] ?? report.status}</span></span>
+        {report.status === 'Pending' && <div class="admin-report-actions">
+          <button type="button" class="approve-button" disabled={isBusy} onClick={() => onUpdate(report.id, { status: 'Verified' })}><Icon name="check" size={14} /> {t('adApprove')}</button>
+          <button type="button" class="reject-button" disabled={isBusy} onClick={() => reject(report)}><Icon name="x" size={14} /> {t('adReject')}</button>
+        </div>}
+        {(report.status === 'Pending' || report.status === 'Verified') && report.report_type !== 'SOS' && <label class="admin-status-override admin-priority-select">
+          <span>{t('adPriority')}</span>
+          <select aria-label={t('adChangePriority', { type: typeName })} value={report.priority} disabled={isBusy} onChange={(event) => onUpdate(report.id, { priority: event.currentTarget.value })}>
+            {['Normal', 'Urgent', 'Critical'].map((level) => <option value={level} key={level}>{priorityLabel(level, lang)}</option>)}
+          </select>
+        </label>}
+        {report.status === 'Verified' && <label class="admin-assign">
+          <span>{t('adAssignedTeam')}</span>
+          <select disabled={isBusy} value={report.assigned_to ?? ''} onChange={(event) => changeTeam(report, event.currentTarget)}>
+            <option value="">{t('adUnassigned')}</option>
+            {rescuers.map((person) => {
+              const availability = availabilityOf(statuses, person.id)?.availability
+              const busy = reports.filter((item) => item.assigned_to === person.id && item.status === 'Verified').length
+              return <option value={person.id} key={person.id}>{person.display_name || t('adUnnamedRescuer')}{availability ? ` · ${availabilityLabel(availability, lang)}` : ''}{busy ? ` · ${t('adBusyActive', { n: busy })}` : ''}</option>
+            })}
+          </select>
+          {report.assigned_to && <small>{responseStepLabel(report, lang)}{report.assigned_at ? ` · ${timeAgo(report.assigned_at, lang)}` : ''}</small>}
+        </label>}
+        {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">{t('adByName', { name: staffName(report.assigned_to) })}{report.resolved_at ? ` · ${timeAgo(report.resolved_at, lang)}` : ''}</small>}
+        {report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
+          <span>{t('adChangeStatus')}</span>
+          <select aria-label={t('adChangeStatusLabel', { type: typeName })} value={report.status} disabled={isBusy} onChange={(event) => changeStatus(report, event.currentTarget)}>
+            {['Pending', 'Verified', 'Resolved', 'Rejected'].map((status) => <option value={status} key={status}>{filterLabels[status]}</option>)}
+          </select>
+        </label>}
+      </div>
+    </article>
+  }
+
+  // The pinned group and the rest, each with a small heading when both show.
+  const shownPinned = shown.filter(isPinnedReport)
+  const shownOthers = shown.filter((report) => !isPinnedReport(report))
+  const grouped = shownPinned.length > 0 && others.length > 0
+
   return <section class="admin-reports-panel">
     <div class="admin-report-tools">
       <div class="admin-report-toolbar">
-        <label class="admin-report-search"><span>⌕</span><input aria-label="Search incident reports" placeholder="Search type, location, notes or reporter…" value={search} onInput={(event) => { setSearch(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }} /></label>
-        <select class="admin-report-category" aria-label="Report category" value={category} onChange={(event) => { setCategory(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }}>
-          <option value="">All categories</option>
-          {categoryOptions.map((type) => <option value={type} key={type}>{REPORT_TYPE_LABELS[type] ?? type} ({reports.filter((report) => report.report_type === type).length})</option>)}
+        <label class="admin-report-search"><span>⌕</span><input aria-label={t('adSearchReportsLabel')} placeholder={t('adSearchReports')} value={search} onInput={(event) => { setSearch(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }} /></label>
+        <select class="admin-report-category" aria-label={t('adReportCategory')} value={category} onChange={(event) => { setCategory(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }}>
+          <option value="">{t('adAllCategories')}</option>
+          {categoryOptions.map((type) => <option value={type} key={type}>{reportTypeLabel(type, lang)} ({reports.filter((report) => report.report_type === type).length})</option>)}
         </select>
-        <button type="button" class="admin-export-button" onClick={exportCsv} disabled={!filtered.length}><Icon name="download" size={16} /> Export CSV</button>
+        <select class="admin-report-category" aria-label={t('adSortLabel')} value={sort} onChange={(event) => { setSort(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }}>
+          {Object.keys(SORTS).map((key) => <option value={key} key={key}>{sortLabels[key]}</option>)}
+        </select>
+        <button type="button" class="admin-export-button" onClick={exportCsv} disabled={!filtered.length}><Icon name="download" size={16} /> {t('adExportCsv')}</button>
       </div>
       <div class="admin-report-filters">
         {FILTERS.map((item) => {
           const count = item === 'All' ? reports.length : item === 'SOS' ? reports.filter((report) => report.report_type === 'SOS').length : reports.filter((report) => report.status === item).length
-          return <button type="button" class={filter === item ? 'active' : ''} onClick={() => { setFilter(item); setVisibleCount(PAGE_SIZE) }} key={item}>{FILTER_LABELS[item] ?? item} <b>{count}</b></button>
+          return <button type="button" class={filter === item ? 'active' : ''} onClick={() => { setFilter(item); setVisibleCount(PAGE_SIZE) }} key={item}>{filterLabels[item]} <b>{count}</b></button>
         })}
       </div>
     </div>
-    {loading ? <LoadingCards label="Loading incident reports…" /> : <div class="admin-report-list">
-      {filtered.slice(0, visibleCount).map((report) => {
-        const type = reportTypeStyle(report.report_type)
-        const isBusy = updatingReportId === report.id
-        return <article class={`admin-report-card admin-report-card--rich rx-tone--${type.tone}`} key={report.id}>
-          <div class="admin-report-main">
-            <div class="admin-report-head">
-              <span class="admin-review-icon"><Icon name={type.icon} size={18} /></span>
-              <div>
-                <h2>{reportTypeLabel(report)}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{report.priority}</span>}</h2>
-                <small>{timeAgo(report.created_at)} · {new Date(report.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>
-              </div>
-            </div>
-            <p class="admin-report-location"><Icon name="pin" size={14} /> {report.location}
-              {report.latitude != null && <a href={`https://www.google.com/maps?q=${report.latitude},${report.longitude}`} target="_blank" rel="noreferrer">Open map</a>}
-            </p>
-            {integrity[report.id] === 'tampered' && <p class="integrity-warning" role="alert">
-              <Icon name="alert" size={14} /><span><b>Changed outside the app.</b> This report's location, notes or contact no longer match its signature. Check with the reporter before acting on it.</span>
-            </p>}
-            {report.location_flag && <p class="location-warning" role="note">
-              <Icon name="alert" size={14} /><span><b>Location check:</b> {report.location_flag}</span>
-            </p>}
-            <p>{report.notes}</p>
-            {(report.contact_name || report.contact_phone) && <p class="admin-report-contact">
-              <Icon name="user" size={13} /> {report.contact_name || 'Reporter'}
-              {report.contact_phone && <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={13} /> {report.contact_phone}</a>}
-            </p>}
-            <div class="admin-report-tags">
-              {report.people_affected > 0 && <span><Icon name="users" size={13} /> {report.people_affected} affected</span>}
-              <PriorityTags needs={report.priority_needs} pending={report.priority_pending} />
-              {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={13} /> Vulnerable people</span>}
-              {report.photo_path && <ReportPhotoLink path={report.photo_path} />}
-              {integrity[report.id] === 'valid' && <span class="is-signed" title="The signature matches: not changed since it was sent"><Icon name="shield" size={13} /> Signed</span>}
-              {integrity[report.id] === 'unsigned' && <span class="is-unsigned" title="Sent before signing was set up, or the signature could not be saved">Not signed</span>}
-            </div>
-            {(report.resolution_note || report.resolution_outcome) && <p class="admin-report-resolution"><b>{report.status === 'Rejected' ? 'Rejected:' : 'Resolution:'}</b> {report.resolution_outcome && <span class="admin-outcome">{report.resolution_outcome}</span>} {report.resolution_note}</p>}
-          </div>
-          <div class="admin-report-meta">
-            <span class={`admin-report-status admin-report-status--${report.status.toLowerCase()}`}><span>{FILTER_LABELS[report.status] ?? report.status}</span></span>
-            {report.status === 'Pending' && <div class="admin-report-actions">
-              <button type="button" class="approve-button" disabled={isBusy} onClick={() => onUpdate(report.id, { status: 'Verified' })}><Icon name="check" size={14} /> Approve</button>
-              <button type="button" class="reject-button" disabled={isBusy} onClick={() => reject(report)}><Icon name="x" size={14} /> Reject</button>
-            </div>}
-            {(report.status === 'Pending' || report.status === 'Verified') && report.report_type !== 'SOS' && <label class="admin-status-override admin-priority-select">
-              <span>Priority</span>
-              <select aria-label={`Change ${reportTypeLabel(report)} priority`} value={report.priority} disabled={isBusy} onChange={(event) => onUpdate(report.id, { priority: event.currentTarget.value })}>
-                <option>Normal</option><option>Urgent</option><option>Critical</option>
-              </select>
-            </label>}
-            {report.status === 'Verified' && <label class="admin-assign">
-              <span>Assigned team</span>
-              <select disabled={isBusy} value={report.assigned_to ?? ''} onChange={(event) => changeTeam(report, event.currentTarget)}>
-                <option value="">Unassigned</option>
-                {rescuers.map((person) => {
-                  const availability = availabilityOf(statuses, person.id)?.availability
-                  const busy = reports.filter((item) => item.assigned_to === person.id && item.status === 'Verified').length
-                  return <option value={person.id} key={person.id}>{person.display_name || 'Unnamed rescuer'}{availability ? ` · ${availability}` : ''}{busy ? ` · ${busy} active` : ''}</option>
-                })}
-              </select>
-              {report.assigned_to && <small>{responseStepLabel(report)}{report.assigned_at ? ` · ${timeAgo(report.assigned_at)}` : ''}</small>}
-            </label>}
-            {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">by {staffName(report.assigned_to)}{report.resolved_at ? ` · ${timeAgo(report.resolved_at)}` : ''}</small>}
-            {report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
-              <span>Change status</span>
-              <select aria-label={`Change ${reportTypeLabel(report)} status`} value={report.status} disabled={isBusy} onChange={(event) => changeStatus(report, event.currentTarget)}>
-                <option>Pending</option><option>Verified</option><option>Resolved</option><option>Rejected</option>
-              </select>
-            </label>}
-          </div>
-        </article>
-      })}
+    <LoadError error={loadError} onRetry={onRetry} text={t} />
+    {/* Outside the list and of no height, so showing it moves nothing. */}
+    {!loading && newAbove > 0 && <div class="admin-new-above">
+      <button type="button" onClick={showNewAbove}><Icon name="arrow" size={14} /> {t(newAbove === 1 ? 'adNewAboveOne' : 'adNewAboveMany', { n: newAbove })}</button>
+    </div>}
+    {loading ? <LoadingCards label={t('adLoadingReports')} /> : <div class="admin-report-list" ref={listRef}>
+      {grouped && <p class="admin-list-divider is-pinned"><Icon name="sos" size={14} /> {t('adPinnedGroup')} <b>{pinned.length}</b></p>}
+      {shownPinned.map(reportCard)}
+      {grouped && shownOthers.length > 0 && <p class="admin-list-divider">{t('adOtherGroup')} <b>{others.length}</b></p>}
+      {shownOthers.map(reportCard)}
       {filtered.length > visibleCount && <button type="button" class="admin-show-more" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}>
-        Show {Math.min(PAGE_SIZE, filtered.length - visibleCount)} more <small>({filtered.length - visibleCount} not shown)</small>
+        {t('adShowMore', { n: Math.min(PAGE_SIZE, filtered.length - visibleCount) })} <small>{t('adNotShown', { n: filtered.length - visibleCount })}</small>
       </button>}
-      {filtered.length === 0 && <p class="admin-empty-state">No reports match this search.</p>}
+      {!loadError && filtered.length === 0 && <EmptyState icon="search">{t('adNoReportsMatch')}</EmptyState>}
     </div>}
     {confirmDialog}
   </section>

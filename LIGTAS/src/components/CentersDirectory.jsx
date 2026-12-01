@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Icon, distanceKm, formatDistance } from '../lib/ui.jsx'
+import { Icon, distanceKm, formatDistance, useDialogFocus } from '../lib/ui.jsx'
 import { Portal } from './Portal.jsx'
+import { EmptyState } from './States.jsx'
 import {
   BARANGAYS,
   addressParts,
@@ -126,8 +127,10 @@ export function CentersDirectory({ centers, userPosition, homeBarangay, focusId 
       return (a.barangay ?? '').localeCompare(b.barangay ?? '') || a.name.localeCompare(b.name)
     })
 
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
   return <Portal><div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section class="alert-modal centers-directory" role="dialog" aria-modal="true" aria-labelledby="centers-directory-title">
+    <section ref={dialogRef} class="alert-modal centers-directory" role="dialog" aria-modal="true" aria-labelledby="centers-directory-title">
       <div class="alert-modal-heading">
         <div>
           <h2 id="centers-directory-title">{t('allCentersTitle')}</h2>
@@ -155,7 +158,7 @@ export function CentersDirectory({ centers, userPosition, homeBarangay, focusId 
         </label>
       </div>
       <div class="centers-directory-list" ref={listRef}>
-        {visible.length === 0 && <p class="admin-empty-state">{t('noCentersMatch')}</p>}
+        {visible.length === 0 && <EmptyState icon="search">{t('noCentersMatch')}</EmptyState>}
         {visible.map((center) => {
           const centerKind = classificationOf(center)
           const phone = contactNumbers(center)[0]

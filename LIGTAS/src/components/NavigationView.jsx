@@ -15,7 +15,7 @@ import {
   routeProgress,
 } from '../lib/navigation.js'
 import { ROUTING_ATTRIBUTION, requestRoutes } from '../lib/routing.js'
-import { Icon, directionsUrl, useWakeLock } from '../lib/ui.jsx'
+import { Icon, directionsUrl, useWakeLock, useDialogFocus } from '../lib/ui.jsx'
 
 const TEXT = {
   en: {
@@ -648,7 +648,9 @@ export function NavigationView({ destination, points = [], reports = [], initial
   const progress = hud?.progress
   const googleLink = <a class="nav-link-button" href={directionsUrl(destination)} target="_blank" rel="noreferrer"><Icon name="navigate" size={15} /> {t.openGoogle}</a>
 
-  return <div class="nav-view" role="dialog" aria-modal="true" aria-label={`Navigation to ${destination.name}`}>
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
+  return <div ref={dialogRef} class="nav-view" role="dialog" aria-modal="true" aria-label={`Navigation to ${destination.name}`}>
     <div class="nav-stage" ref={stageRef}>
       <div class="nav-rotator" ref={rotatorRef} style={{ transform: `rotate(${-appliedRotation}deg)` }}>
         <div class="nav-map" ref={mapElRef} />

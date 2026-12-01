@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Icon } from '../lib/ui.jsx'
+import { Icon, useDialogFocus } from '../lib/ui.jsx'
 import { Portal } from './Portal.jsx'
 import { promptInstall, useInstallMode } from '../lib/install.js'
 import { disablePush, enablePush, sendTestPush, usePush } from '../lib/push.js'
@@ -97,8 +97,10 @@ export function InstallSteps({ mode, lang, onClose }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const steps = mode === 'ios' ? t.iosSteps : t.androidSteps
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
   return <Portal><div class="alert-modal-backdrop phone-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section class="alert-modal install-steps" role="dialog" aria-modal="true" aria-labelledby="install-steps-title">
+    <section ref={dialogRef} class="alert-modal install-steps" role="dialog" aria-modal="true" aria-labelledby="install-steps-title">
       <div class="alert-modal-heading">
         <h2 id="install-steps-title">{t.stepsTitle}</h2>
         <button type="button" class="alert-modal-close" onClick={onClose} aria-label={t.close}>×</button>

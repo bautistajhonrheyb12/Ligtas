@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'preact/hooks'
+// The admin screens' own text, loaded with them (lib/i18n-admin.js).
+import '../lib/i18n-admin.js'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import {
   clearSecurityFlags,
   deactivateRescuer,
@@ -20,6 +22,7 @@ import {
   getSecurityFlags,
   getStaffProfiles,
   reviewPriorityMember,
+  onRealtimeRecovered,
   subscribeToTable,
   updateIncidentReport,
 } from '../lib/supabase.js'
@@ -28,6 +31,7 @@ import {
   Icon,
   LoadingCards,
   Logo,
+  OfflineBanner,
   ToastStack,
   isCurrentAlert,
   playAlertChime,
@@ -36,9 +40,14 @@ import {
   timeAgo,
   toAlertView,
   useAlertClock,
+  useOnlineStatus,
   useRefreshOnReturn,
+  useCoalesced,
+  useFreshIds,
   useToasts,
 } from '../lib/ui.jsx'
+import { ConnectionStatus, EmptyState, LoadError } from '../components/States.jsx'
+import { translate, useLanguage } from '../lib/i18n.js'
 import { markTampered, useReportIntegrity } from '../lib/integrity.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import { AdminOperationsMap } from './admin/AdminMap.jsx'
@@ -50,50 +59,36 @@ import { PriorityPanel } from './admin/PriorityPanel.jsx'
 import { useConfirm } from '../components/ConfirmDialog.jsx'
 import { rejectQuestion } from './admin/reportDecisions.js'
 import { placeReport } from '../lib/callLocation.js'
-import { ReportsPanel } from './admin/ReportsPanel.jsx'
+import { ReportsPanel, reportSignature } from './admin/ReportsPanel.jsx'
 import { SecurityPanel } from './admin/SecurityPanel.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { syncPush } from '../lib/push.js'
+import { priorityLabel } from '../lib/rescue.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
 
+// Stored point types; their wording is in adPointTypes.
 const POINT_TYPES = ['Evac. center', 'Danger zone', 'Closed road', 'Other info']
 // Team locations older than this are treated as not in the field.
 const TEAM_LIVE_MS = 30 * 60000
 // Check-ins older than this no longer describe the current situation.
 const CHECKIN_WINDOW_MS = 3 * 86400000
-const PAGE_TITLES = {
-  dashboard: 'Admin dashboard',
-  alerts: 'Alert center',
-  map: 'Operations map',
-  reports: 'Incident reports',
-  centers: 'Evacuation centers',
-  teams: 'Response teams',
-  analytics: 'Analytics',
-  priority: 'Priority rescue',
-  security: 'Security',
-}
-const PAGE_DESCRIPTIONS = {
-  dashboard: 'What needs attention now across Santa Maria, Bulacan.',
-  alerts: 'Publish warnings to citizens and rescuers, and end them when the danger is over.',
-  map: 'Hazards, closed roads, evacuation centers, open reports and teams in the field.',
-  reports: 'Review, verify and assign reports from citizens. SOS calls go straight to rescuers.',
-  centers: 'Keep shelter capacity up to date so citizens are sent where there is space.',
-  teams: 'Rescue teams, their current calls and the activity log.',
-  analytics: 'How quickly reports are handled, and where they come from.',
-  priority: 'Check proofs for persons with disability, pregnant women, senior citizens and children.',
-  security: 'Accounts whose reports failed the location checks.',
-}
 
 export function AdminDashboard({ onSignOut, canStartTour = true }) {
+  // English or Filipino, switched in the profile and saved on this device.
+  const { lang, setLang, t } = useLanguage()
+  // Live-update handlers are set up once, so they read the current language here.
+  const langRef = useRef(lang)
+  langRef.current = lang
+  const tr = (key, vars) => translate(langRef.current, key, vars)
   const [toasts, pushToast, dismissToast] = useToasts()
   const [activeTab, setActiveTab] = useState('dashboard')
   const [isAdminNavOpen, setIsAdminNavOpen] = useState(() => window.matchMedia('(min-width: 901px)').matches)
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
   // Keeps this device's notifications (if turned on) linked to this sign-in.
-  useEffect(() => { syncPush('en') }, [])
-  // The profile (name, password, notifications, help, sign out).
+  useEffect(() => { syncPush(lang) }, [lang])
+  // The profile (name, password, notifications, language, help, sign out).
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   // The guided tour: shown once, after the terms are accepted, and again
   // from the profile's How to use LIGTAS.
@@ -104,6 +99,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
   const [reports, setReports] = useState([])
   const [reportsLoading, setReportsLoading] = useState(true)
+  // A list that could not be loaded: shown with Try again instead of as empty.
+  const [reportsLoadError, setReportsLoadError] = useState(null)
   const [reportFilter, setReportFilter] = useState('All')
   const [updatingReportId, setUpdatingReportId] = useState(null)
   const [allAlerts, setAlerts] = useState([])
@@ -117,6 +114,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [newPointIds, setNewPointIds] = useState(null)
   const [centers, setCenters] = useState([])
   const [centersLoading, setCentersLoading] = useState(true)
+  const [centersLoadError, setCentersLoadError] = useState(null)
+  const isOnline = useOnlineStatus()
   const [staff, setStaff] = useState([])
   const [locations, setLocations] = useState([])
   const [events, setEvents] = useState([])
@@ -138,22 +137,22 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [confirm, confirmDialog] = useConfirm()
 
   const quickReject = async (report) => {
-    const reason = await confirm(rejectQuestion(report))
+    const reason = await confirm(rejectQuestion(report, lang))
     if (reason) updateReport(report.id, { status: 'Rejected', resolution_note: reason })
   }
 
   const loadReports = () => getIncidentReports()
-    .then(setReports)
-    .catch((error) => showNotice(error.message, true))
+    .then((data) => { setReports(data); setReportsLoadError(null) })
+    .catch((error) => setReportsLoadError(error))
     .finally(() => setReportsLoading(false))
   const loadAlerts = () => getAlerts()
     .then((data) => { setAlerts(data.map(toAlertView)); setAlertsError('') })
-    .catch((error) => setAlertsError(error.message))
+    .catch((error) => setAlertsError(error))
     .finally(() => setAlertsLoading(false))
   const loadPoints = () => getMapPoints().then(setPoints).catch((error) => showNotice(error.message, true))
   const loadCenters = () => getEvacuationCenters()
-    .then(setCenters)
-    .catch((error) => showNotice(error.message, true))
+    .then((data) => { setCenters(data); setCentersLoadError(null) })
+    .catch((error) => setCentersLoadError(error))
     .finally(() => setCentersLoading(false))
   const loadStaff = () => getStaffProfiles().then(setStaff).catch(() => {})
   const loadLocations = () => getRescuerLocations().then(setLocations).catch(() => {})
@@ -167,63 +166,82 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const loadCheckins = () => getCheckins().then(setCheckins).catch(() => {})
   const loadSecurity = () => getSecurityFlags()
     .then((data) => { setSecurity(data); setSecurityError('') })
-    .catch((error) => setSecurityError(error.message))
+    .catch((error) => setSecurityError(error))
     .finally(() => setSecurityLoading(false))
   const loadPriority = () => getPriorityReviewQueue()
     .then((members) => setPriority({ members, loading: false, error: '' }))
-    .catch((error) => setPriority((current) => ({ ...current, loading: false, error: error.message })))
-  // Catches up on anything missed while the device had LIGTAS in the background.
+    .catch((error) => setPriority((current) => ({ ...current, loading: false, error })))
+  // Live changes come in bursts; each list is read again at most about once
+  // a second (a new SOS at once). Rescuer locations change every few seconds.
+  const reloadReports = useCoalesced(loadReports)
+  const reloadAlerts = useCoalesced(loadAlerts)
+  const reloadPoints = useCoalesced(loadPoints)
+  const reloadCenters = useCoalesced(loadCenters)
+  const reloadLocations = useCoalesced(loadLocations, 1500)
+  const reloadStatuses = useCoalesced(loadRescuerStatuses)
+  const reloadEvents = useCoalesced(loadEvents)
+  const reloadCheckins = useCoalesced(loadCheckins, 1000)
+  const reloadSecurity = useCoalesced(loadSecurity)
+  const reloadPriority = useCoalesced(loadPriority)
+  const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); loadReports() }
+  const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
+  const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); loadAlerts() }
+  const retrySecurity = () => { setSecurityError(''); setSecurityLoading(true); loadSecurity() }
+  const retryPriority = () => { setPriority((current) => ({ ...current, loading: true, error: '' })); loadPriority() }
+  // Catches up on anything missed while the device had LIGTAS in the
+  // background, was offline, or lost its live updates for a while.
   useRefreshOnReturn(() => {
-    loadReports()
-    loadAlerts()
-    loadPoints()
-    loadCenters()
-    loadLocations()
-    loadRescuerStatuses()
-    loadEvents()
-    loadCheckins()
-    loadSecurity()
-    loadPriority()
-  })
+    reloadReports()
+    reloadAlerts()
+    reloadPoints()
+    reloadCenters()
+    reloadLocations()
+    reloadStatuses()
+    reloadEvents()
+    reloadCheckins()
+    reloadSecurity()
+    reloadPriority()
+  }, onRealtimeRecovered)
 
   useEffect(() => {
     getMyProfile().then((profile) => {
       setMyName(profile.display_name ?? '')
       setAvatarPath(profile.avatar_path ?? null)
     }).catch(() => {})
-    loadReports()
-    loadAlerts()
-    loadPoints()
-    loadCenters()
+    reloadReports()
+    reloadAlerts()
+    reloadPoints()
+    reloadCenters()
     loadStaff()
-    loadLocations()
-    loadRescuerStatuses()
-    loadEvents()
-    loadCheckins()
-    loadSecurity()
-    loadPriority()
+    reloadLocations()
+    reloadStatuses()
+    reloadEvents()
+    reloadCheckins()
+    reloadSecurity()
+    reloadPriority()
     getRequestCountry().then(setNetworkCountry).catch(() => {})
 
     const unsubscribers = [
       subscribeToTable('incident_reports', (change) => {
         if (change.eventType === 'INSERT') {
           const isSos = change.new.report_type === 'SOS'
-          pushToast(isSos ? `SOS received: ${change.new.location}` : `New ${reportTypeLabel(change.new).toLowerCase()} report needs review`, isSos ? 'urgent' : 'info')
+          pushToast(isSos ? tr('adToastSos', { place: change.new.location }) : tr('adToastNewReport', { type: reportTypeLabel(change.new, langRef.current).toLowerCase() }), isSos ? 'urgent' : 'info')
           playAlertChime(isSos)
         }
-        loadReports()
+        if (change.eventType === 'INSERT' && change.new.report_type === 'SOS') reloadReports.now()
+        else reloadReports()
       }),
-      subscribeToTable('report_events', loadEvents),
-      subscribeToTable('safety_checkins', loadCheckins),
-      subscribeToTable('alerts', loadAlerts),
-      subscribeToTable('map_points', loadPoints),
-      subscribeToTable('evacuation_centers', loadCenters),
-      subscribeToTable('rescuer_locations', loadLocations),
-      subscribeToTable('rescuer_status', loadRescuerStatuses),
-      subscribeToTable('security_flags', loadSecurity),
+      subscribeToTable('report_events', () => reloadEvents()),
+      subscribeToTable('safety_checkins', () => reloadCheckins()),
+      subscribeToTable('alerts', () => reloadAlerts()),
+      subscribeToTable('map_points', () => reloadPoints()),
+      subscribeToTable('evacuation_centers', () => reloadCenters()),
+      subscribeToTable('rescuer_locations', () => reloadLocations()),
+      subscribeToTable('rescuer_status', () => reloadStatuses()),
+      subscribeToTable('security_flags', () => reloadSecurity()),
       subscribeToTable('priority_members', (change) => {
-        if (change.eventType === 'INSERT') pushToast('New priority rescue proof to check', 'info')
-        loadPriority()
+        if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
+        reloadPriority()
       }),
     ]
     const closeOnEscape = (event) => { if (event.key === 'Escape') setIsAdminNavOpen(false) }
@@ -240,7 +258,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     try {
       const updated = await updateIncidentReport(id, changes)
       setReports((current) => current.map((report) => report.id === id ? { ...report, ...updated } : report))
-      showNotice(changes.assigned_to !== undefined ? 'Team assignment updated.' : changes.priority ? `Priority set to ${changes.priority}.` : 'Report status updated.')
+      showNotice(changes.assigned_to !== undefined ? t('adNoticeTeam') : changes.priority ? t('adNoticePriority', { priority: priorityLabel(changes.priority, lang) }) : t('adNoticeStatus'))
     } catch (error) {
       showNotice(error.message, true)
     } finally {
@@ -250,7 +268,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
   const handleMapClick = (lat, lng) => {
     if (!isInsideSantaMaria(lat, lng)) {
-      showNotice('That spot is outside Santa Maria. Tap a place inside the town.', true)
+      showNotice(t('adOutsideTown'), true)
       return
     }
     const position = { latitude: lat, longitude: lng }
@@ -259,18 +277,22 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     setAddingPoint('')
   }
 
+  const pointTypeName = (type) => t('adPointTypes')[type] ?? type
+
   const removePoint = async (point) => {
+    const avoided = point.point_type === 'Danger zone' || point.point_type === 'Closed road'
     const sure = await confirm({
-      title: `Remove "${point.name}" from the map?`,
-      message: `This ${point.point_type.toLowerCase()} disappears from every citizen and rescuer map${point.point_type === 'Danger zone' || point.point_type === 'Closed road' ? ', and directions stop avoiding it' : ''}.`,
-      confirmLabel: 'Remove point',
+      title: t('adRemovePointTitle', { name: point.name }),
+      message: t(avoided ? 'adRemovePointTextAvoid' : 'adRemovePointText', { type: pointTypeName(point.point_type).toLowerCase() }),
+      confirmLabel: t('adRemovePoint'),
+      cancelLabel: t('cancel'),
       icon: 'trash',
     })
     if (!sure) return
     try {
       await deleteMapPoint(point.id)
       setPoints((current) => current.filter((item) => item.id !== point.id))
-      showNotice(`${point.name} was removed from the map.`)
+      showNotice(t('adPointRemoved', { name: point.name }))
     } catch (error) {
       showNotice(error.message, true)
     }
@@ -280,7 +302,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     try {
       await endAlert(alert.id)
       setAlerts((current) => current.filter((item) => item.id !== alert.id))
-      showNotice(`"${alert.title}" has ended and is no longer shown to anyone.`)
+      showNotice(t('adAlertEnded', { title: alert.title }))
     } catch (error) {
       showNotice(error.message, true)
     }
@@ -290,7 +312,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     try {
       await deleteAlert(alert.id)
       setAlerts((current) => current.filter((item) => item.id !== alert.id))
-      showNotice(`"${alert.title}" was deleted.`)
+      showNotice(t('adAlertDeleted', { title: alert.title }))
     } catch (error) {
       showNotice(error.message, true)
     }
@@ -299,7 +321,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const handleClearFlags = async (userId) => {
     try {
       await clearSecurityFlags(userId)
-      showNotice('Flags cleared for this account.')
+      showNotice(t('adFlagsCleared'))
       loadSecurity()
     } catch (error) {
       showNotice(error.message, true)
@@ -307,11 +329,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   }
 
   const handleEndSessions = async (person) => {
+    const name = person.display_name || t('adTheRescuer')
     try {
       const ended = await endUserSessions(person.id)
-      showNotice(ended
-        ? `${person.display_name || 'The rescuer'} was signed out on every device. They need to sign in again.`
-        : `${person.display_name || 'The rescuer'} had no active sessions.`)
+      showNotice(ended ? t('adSessionsEnded', { name }) : t('adNoSessions', { name }))
     } catch (error) {
       showNotice(error.message, true)
     }
@@ -320,7 +341,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const handleDeactivate = async (person) => {
     try {
       await deactivateRescuer(person.id)
-      showNotice(`${person.display_name || 'The rescuer'} can no longer sign in as a rescuer. Their open calls are back in the queue.`)
+      showNotice(t('adDeactivated', { name: person.display_name || t('adTheRescuer') }))
       loadStaff()
       loadReports()
       loadLocations()
@@ -336,8 +357,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       const updated = await reviewPriorityMember(member.id, status, note)
       setPriority((current) => ({ ...current, members: current.members.map((item) => item.id === member.id ? { ...item, ...updated } : item) }))
       showNotice(status === 'verified'
-        ? `${member.full_name} is verified. Their household's open calls now show it.`
-        : `${member.full_name} was ${member.status === 'verified' ? 'revoked' : 'rejected'}. The household sees the reason and can send a new proof.`)
+        ? t('adPriorityVerified', { name: member.full_name })
+        : t(member.status === 'verified' ? 'adPriorityRevoked' : 'adPriorityRejected', { name: member.full_name }))
     } catch (error) {
       showNotice(error.message, true)
     } finally {
@@ -362,7 +383,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     dashboard: () => selectAdminTab('dashboard'),
   }
 
+  // Waiting for review, most urgent first (then newest), as on the Reports page.
+  const URGENCY = { Critical: 0, Urgent: 1, Normal: 2 }
   const pendingReports = reports.filter((report) => report.status === 'Pending')
+    .sort((a, b) => (URGENCY[a.priority] ?? 3) - (URGENCY[b.priority] ?? 3) || new Date(b.created_at) - new Date(a.created_at))
+  const freshReports = useFreshIds(reports, reportSignature, { ready: !reportsLoading })
   const sosReports = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified' && !report.assigned_to)
   const activeReports = reports.filter((report) => report.status === 'Verified' || report.status === 'Pending')
   // Open SOS calls are shown where the person is now (live location).
@@ -370,7 +395,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const teams = locations.filter((location) => Date.now() - new Date(location.updated_at).getTime() < TEAM_LIVE_MS).map((location) => ({
     ...location,
     id: location.rescuer_id,
-    name: staff.find((person) => person.id === location.rescuer_id)?.display_name || 'Rescue team',
+    name: staff.find((person) => person.id === location.rescuer_id)?.display_name || t('adRescueTeam'),
   }))
   const openCenters = centers.filter((center) => center.is_open)
   const recentCheckins = checkins.filter((checkin) => Date.now() - new Date(checkin.updated_at).getTime() < CHECKIN_WINDOW_MS)
@@ -378,16 +403,17 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
   const flaggedAccounts = new Set(security.flags.filter((flag) => !flag.cleared_at).map((flag) => flag.user_id)).size
 
+  const navLabels = t('adNav')
   const adminNavItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: 'grid' },
-    { id: 'reports', label: 'Reports', icon: 'calls', count: pendingReports.length },
-    { id: 'alerts', label: 'Alerts', icon: 'bell', count: alerts.filter((alert) => alert.accent === 'red').length },
-    { id: 'map', label: 'Map', icon: 'map' },
-    { id: 'centers', label: 'Centers', icon: 'home' },
-    { id: 'teams', label: 'Teams', icon: 'users' },
-    { id: 'priority', label: 'Priority', icon: 'accessible', count: priority.members.filter((member) => member.status === 'pending').length },
-    { id: 'analytics', label: 'Analytics', icon: 'chart' },
-    { id: 'security', label: 'Security', icon: 'shield', count: flaggedAccounts },
+    { id: 'dashboard', icon: 'grid' },
+    { id: 'reports', icon: 'calls', count: pendingReports.length },
+    { id: 'alerts', icon: 'bell', count: alerts.filter((alert) => alert.accent === 'red').length },
+    { id: 'map', icon: 'map' },
+    { id: 'centers', icon: 'home' },
+    { id: 'teams', icon: 'users' },
+    { id: 'priority', icon: 'accessible', count: priority.members.filter((member) => member.status === 'pending').length },
+    { id: 'analytics', icon: 'chart' },
+    { id: 'security', icon: 'shield', count: flaggedAccounts },
   ]
 
   const noticeBanner = notice && <p class={`admin-notice${noticeIsError ? ' is-error' : ''}`} role={noticeIsError ? 'alert' : 'status'}>{notice}</p>
@@ -398,7 +424,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         type="button"
         class="admin-nav-toggle"
         onClick={() => setIsAdminNavOpen((open) => !open)}
-        aria-label={isAdminNavOpen ? 'Hide admin navigation' : 'Show admin navigation'}
+        aria-label={isAdminNavOpen ? t('adNavHide') : t('adNavShow')}
         aria-expanded={isAdminNavOpen}
         aria-controls="admin-navigation"
       >
@@ -406,13 +432,15 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         <span />
         <span />
       </button>
-      <a class="ops-brand" href="#admin-home" aria-label="LIGTAS admin dashboard"><Logo small /><span>LIGTAS <i>/</i> ADMIN</span></a>
+      <a class="ops-brand" href="#admin-home" aria-label={t('adHomeLabel')}><Logo small /><span>LIGTAS <i>/</i> ADMIN</span></a>
       <div class="ops-user">
-        <ProfileButton role="admin" name={myName} photoPath={avatarPath} showName onClick={() => setIsProfileOpen(true)} />
+        <ProfileButton role="admin" lang={lang} name={myName} photoPath={avatarPath} showName onClick={() => setIsProfileOpen(true)} />
       </div>
     </header>
     {isProfileOpen && <ProfilePage
       role="admin"
+      lang={lang}
+      setLang={setLang}
       onProfileSaved={(changes) => {
         if ('display_name' in changes) setMyName(changes.display_name ?? '')
         if ('avatar_path' in changes) setAvatarPath(changes.avatar_path)
@@ -422,10 +450,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       onStartTour={() => setIsTourOpen(true)}
     />}
 
-    {isAdminNavOpen && <button type="button" class="admin-nav-backdrop" aria-label="Close admin navigation" onClick={() => setIsAdminNavOpen(false)} />}
-    <aside class="admin-sidebar" id="admin-navigation" aria-label="Admin navigation" aria-hidden={!isAdminNavOpen}>
+    {isAdminNavOpen && <button type="button" class="admin-nav-backdrop" aria-label={t('adNavClose')} onClick={() => setIsAdminNavOpen(false)} />}
+    <aside class="admin-sidebar" id="admin-navigation" aria-label={t('adNavLabel')} aria-hidden={!isAdminNavOpen}>
       <div class="admin-sidebar-brand">
-        <div><strong>LIGTAS</strong><span>Community operations</span></div>
+        <div><strong>LIGTAS</strong><span>{t('adCommunityOps')}</span></div>
       </div>
       <nav>
         {adminNavItems.map((item, index) => <button
@@ -438,78 +466,82 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           onClick={() => selectAdminTab(item.id)}
         >
           <span class="admin-sidebar-icon" aria-hidden="true"><Icon name={item.icon} size={18} /></span>
-          <span>{item.label}</span>
+          <span>{navLabels[item.id]}</span>
           {item.count > 0 && <span class="admin-sidebar-count">{item.count}</span>}
         </button>)}
       </nav>
-      <div class="admin-sidebar-location" aria-label="Service area">
+      <div class="admin-sidebar-location" aria-label={t('adServiceArea')}>
         <span class="admin-sidebar-location-icon" aria-hidden="true"><Icon name="pin" size={16} /></span>
-        <div><small>Service area</small><strong>Santa Maria, Bulacan</strong></div>
+        <div><small>{t('adServiceArea')}</small><strong>Santa Maria, Bulacan</strong></div>
       </div>
     </aside>
 
     <section class="ops-heading admin-page-heading" id="admin-home">
-      <div><span class="ops-eyebrow">Community operations</span><h1>{PAGE_TITLES[activeTab]}</h1><p>{PAGE_DESCRIPTIONS[activeTab]}</p></div>
+      <div><span class="ops-eyebrow">{t('adCommunityOps')}</span><h1>{t('adPageTitles')[activeTab]}</h1><p>{t('adPageDescriptions')[activeTab]}</p></div>
       <div class="admin-heading-actions">
-        <span class="ops-updated"><i /> Live</span>
-        {activeTab === 'dashboard' && <button type="button" class="admin-send-alert" onClick={() => { selectAdminTab('alerts'); setIsAlertFormOpen(true) }}><Icon name="plus" size={16} /> Send alert</button>}
+        <ConnectionStatus text={t} />
+        {activeTab === 'dashboard' && <button type="button" class="admin-send-alert" onClick={() => { selectAdminTab('alerts'); setIsAlertFormOpen(true) }}><Icon name="plus" size={16} /> {t('adSendAlert')}</button>}
       </div>
     </section>
+    <OfflineBanner isOnline={isOnline} label={t('offlineAdmin')} />
 
     {activeTab === 'dashboard' && <>
       {noticeBanner}
       {sosReports.length > 0 && <button class="ops-alert-banner admin-dashboard-alert admin-sos-banner" type="button" onClick={() => { setReportFilter('SOS'); selectAdminTab('reports') }}>
         <span class="ops-alert-icon"><Icon name="sos" size={20} /></span>
-        <span class="ops-alert-copy"><strong>{sosReports.length} SOS {sosReports.length === 1 ? 'call has' : 'calls have'} no team yet</strong><small>{sosReports[0].location} · {timeAgo(sosReports[0].created_at)} · Assign a rescue team now</small></span>
-        <span class="ops-alert-meta"><b>Critical</b><small>Open reports</small></span>
+        <span class="ops-alert-copy"><strong>{t(sosReports.length === 1 ? 'adSosNoTeamOne' : 'adSosNoTeamMany', { n: sosReports.length })}</strong><small>{sosReports[0].location} · {timeAgo(sosReports[0].created_at, lang)} · {t('adAssignNow')}</small></span>
+        <span class="ops-alert-meta"><b>{priorityLabel('Critical', lang)}</b><small>{t('adOpenReports')}</small></span>
       </button>}
-      <NotificationPrompt role="admin" />
-      <section class="ops-stats admin-stats" aria-label="Community operations overview">
-        <article class="ops-stat ops-stat--blue"><span class="ops-stat-icon"><Icon name="home" size={18} /></span><div><strong><CountUp value={openCenters.length} /></strong><span>Open evac. centers{openCenters.length ? ` · ${openCenters.filter((center) => center.classification === 'official').length} official` : ''}</span></div></article>
-        <article class="ops-stat ops-stat--red"><span class="ops-stat-icon"><Icon name="alert" size={18} /></span><div><strong><CountUp value={activeReports.length} /></strong><span>Active reports</span></div></article>
-        <article class="ops-stat ops-stat--orange"><span class="ops-stat-icon"><Icon name="users" size={18} /></span><div><strong><CountUp value={teams.length} /></strong><span>Teams in the field</span></div></article>
-        <article class="ops-stat ops-stat--green"><span class="ops-stat-icon"><Icon name="check" size={18} /></span><div><strong><CountUp value={recentCheckins.length - needHelp} /></strong><span>{needHelp ? `Marked safe · ${needHelp} need help` : 'Marked safe (3 days)'}</span></div></article>
+      <NotificationPrompt role="admin" lang={lang} />
+      <section class="ops-stats admin-stats" aria-label={t('adOverview')}>
+        <article class="ops-stat ops-stat--blue"><span class="ops-stat-icon"><Icon name="home" size={18} /></span><div><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={openCenters.length} />}</strong><span>{t('adStatCenters')}{openCenters.length ? ` · ${t('adStatOfficial', { n: openCenters.filter((center) => center.classification === 'official').length })}` : ''}</span></div></article>
+        <article class="ops-stat ops-stat--red"><span class="ops-stat-icon"><Icon name="alert" size={18} /></span><div><strong>{reportsLoading || reportsLoadError ? '–' : <CountUp value={activeReports.length} />}</strong><span>{t('adStatReports')}</span></div></article>
+        <article class="ops-stat ops-stat--orange"><span class="ops-stat-icon"><Icon name="users" size={18} /></span><div><strong><CountUp value={teams.length} /></strong><span>{t('adStatTeams')}</span></div></article>
+        <article class="ops-stat ops-stat--green"><span class="ops-stat-icon"><Icon name="check" size={18} /></span><div><strong><CountUp value={recentCheckins.length - needHelp} /></strong><span>{needHelp ? t('adStatSafeHelp', { n: needHelp }) : t('adStatSafe')}</span></div></article>
       </section>
       <div class="ops-content admin-overview-content">
         <div class="admin-overview-map">
-          <AdminOperationsMap points={points} centers={centers} reports={mapReports} teams={teams} isFullscreen={isMapFullscreen} onToggleFullscreen={() => setIsMapFullscreen((value) => !value)} />
+          <AdminOperationsMap points={points} centers={centers} reports={mapReports} teams={teams} isFullscreen={isMapFullscreen} onToggleFullscreen={() => setIsMapFullscreen((value) => !value)} lang={lang} />
         </div>
         <div class="admin-dashboard-side">
           <section class="admin-recent-alerts admin-review-panel">
-            <div class="admin-section-heading"><h2>Needs review <span class="admin-count-chip">{pendingReports.length}</span></h2><button type="button" onClick={() => { setReportFilter('Pending'); selectAdminTab('reports') }}>Review all <span>›</span></button></div>
-            {reportsLoading && <LoadingCards label="Loading incident reports…" count={2} />}
+            <div class="admin-section-heading"><h2>{t('adNeedsReview')} <span class="admin-count-chip">{pendingReports.length}</span></h2><button type="button" onClick={() => { setReportFilter('Pending'); selectAdminTab('reports') }}>{t('adReviewAll')} <span>›</span></button></div>
+            {reportsLoading && <LoadingCards label={t('adLoadingReports')} count={2} />}
+            <LoadError error={reportsLoadError} onRetry={retryReports} text={t} />
             {!reportsLoading && pendingReports.slice(0, 3).map((report) => {
               const type = reportTypeStyle(report.report_type)
-              return <article class={`admin-review-item rx-tone--${type.tone}`} key={report.id}>
+              const typeName = reportTypeLabel(report, lang)
+              return <article class={`admin-review-item rx-tone--${type.tone}${freshReports.has(report.id) ? ' is-fresh' : ''}`} key={report.id}>
                 <span class="admin-review-icon"><Icon name={type.icon} size={18} /></span>
-                <div><strong>{reportTypeLabel(report)}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{report.priority}</span>}</strong><small>{report.location}</small></div>
+                <div><strong>{typeName}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{priorityLabel(report.priority, lang)}</span>}</strong><small>{report.location}</small></div>
                 <div class="admin-review-actions">
-                  <button type="button" class="approve-button" disabled={updatingReportId === report.id} onClick={() => updateReport(report.id, { status: 'Verified' })} aria-label={`Approve ${reportTypeLabel(report)} report`}><Icon name="check" size={16} /></button>
-                  <button type="button" class="reject-button" disabled={updatingReportId === report.id} onClick={() => quickReject(report)} aria-label={`Reject ${reportTypeLabel(report)} report`}><Icon name="x" size={16} /></button>
+                  <button type="button" class="approve-button" disabled={updatingReportId === report.id} onClick={() => updateReport(report.id, { status: 'Verified' })} aria-label={t('adApproveLabel', { type: typeName })}><Icon name="check" size={16} /></button>
+                  <button type="button" class="reject-button" disabled={updatingReportId === report.id} onClick={() => quickReject(report)} aria-label={t('adRejectLabel', { type: typeName })}><Icon name="x" size={16} /></button>
                 </div>
               </article>
             })}
-            {!reportsLoading && pendingReports.length === 0 && <p class="admin-empty-state admin-review-empty"><Icon name="check" size={16} /> All reports have been reviewed.</p>}
+            {!reportsLoading && !reportsLoadError && pendingReports.length === 0 && <EmptyState icon="check">{t('adAllReviewed')}</EmptyState>}
           </section>
           <section class="admin-recent-alerts admin-capacity-panel">
-            <div class="admin-section-heading"><h2>Shelter capacity</h2><button type="button" onClick={() => selectAdminTab('centers')}>Manage <span>›</span></button></div>
-            {centersLoading && <LoadingCards label="Loading evacuation centers…" count={2} />}
+            <div class="admin-section-heading"><h2>{t('adShelterCapacity')}</h2><button type="button" onClick={() => selectAdminTab('centers')}>{t('adManage')} <span>›</span></button></div>
+            {centersLoading && <LoadingCards label={t('adLoadingCenters')} count={2} />}
+            <LoadError error={centersLoadError} onRetry={retryCenters} text={t} />
             {/* The busiest open centers. An estimate is measured against its low end
                 and says so; a capacity nobody has confirmed shows a head count only. */}
             {[...openCenters].sort((a, b) => b.occupants - a.occupants || (centerLoad(b).percent ?? -1) - (centerLoad(a).percent ?? -1)).slice(0, 4).map((center) => {
               const load = centerLoad(center)
               return <div class="admin-capacity-row" key={center.id}>
-                <div><strong>{centerTitle(center)}</strong><span>{load.percent == null ? `${center.occupants} here` : `${load.percent}%${load.status === 'estimated' ? ' (est.)' : ''}`}</span></div>
+                <div><strong>{centerTitle(center)}</strong><span>{load.percent == null ? t('adHereCount', { n: center.occupants }) : load.status === 'estimated' ? t('adPercentEst', { percent: load.percent }) : `${load.percent}%`}</span></div>
                 {load.percent == null
-                  ? <small class="admin-capacity-unknown">Capacity not confirmed</small>
+                  ? <small class="admin-capacity-unknown">{t('capUnknown')}</small>
                   : <div class="admin-center-capacity"><div><i data-level={load.level} style={{ width: `${load.percent}%` }} /></div></div>}
               </div>
             })}
-            {!centersLoading && openCenters.length === 0 && <p class="admin-empty-state">No open evacuation centers.</p>}
+            {!centersLoading && !centersLoadError && openCenters.length === 0 && <EmptyState icon="home">{t('adNoOpenCenters')}</EmptyState>}
           </section>
           <section class="admin-recent-alerts admin-activity-panel">
-            <div class="admin-section-heading"><h2>Recent activity</h2><Icon name="history" size={16} /></div>
-            <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} limit={6} />
+            <div class="admin-section-heading"><h2>{t('adRecentActivity')}</h2><Icon name="history" size={16} /></div>
+            <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} limit={6} lang={lang} />
           </section>
         </div>
       </div>
@@ -520,12 +552,12 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     {activeTab !== 'dashboard' && <div class="ops-content admin-content" key={activeTab}>
       {activeTab === 'alerts' && <section class="ops-alerts-panel admin-alerts-panel">
         {noticeBanner}
-        {alertsError && !isAlertFormOpen && <p class="admin-notice" role="alert">{alertsError}</p>}
+        {!isAlertFormOpen && <LoadError error={alertsError} onRetry={retryAlerts} text={t} />}
         {isAlertFormOpen
-          ? <AlertForm onCancel={() => setIsAlertFormOpen(false)} onPublished={() => { setIsAlertFormOpen(false); showNotice('Alert published to the selected audience.'); loadAlerts() }} />
+          ? <AlertForm lang={lang} onCancel={() => setIsAlertFormOpen(false)} onPublished={() => { setIsAlertFormOpen(false); showNotice(t('adAlertPublished')); loadAlerts() }} />
           : <>
-            <div class="queue-heading"><div><span class="ops-eyebrow">Situation updates</span><h2>Active alerts</h2></div><button type="button" class="add-alert-button" onClick={() => { setIsAlertFormOpen(true); setNotice('') }}><Icon name="plus" size={16} /> Create alert</button></div>
-            <AlertList alerts={alerts} loading={alertsLoading} error={alertsError} onEnd={handleEndAlert} onDelete={handleDeleteAlert} />
+            <div class="queue-heading"><div><span class="ops-eyebrow">{t('adSituationUpdates')}</span><h2>{t('adActiveAlerts')}</h2></div><button type="button" class="add-alert-button" onClick={() => { setIsAlertFormOpen(true); setNotice('') }}><Icon name="plus" size={16} /> {t('adCreateAlert')}</button></div>
+            <AlertList alerts={alerts} loading={alertsLoading} error={alertsError} onEnd={handleEndAlert} onDelete={handleDeleteAlert} lang={lang} />
           </>}
       </section>}
 
@@ -540,88 +572,91 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           newPointIds={newPointIds}
           isFullscreen={isMapFullscreen}
           onToggleFullscreen={() => setIsMapFullscreen((value) => !value)}
+          lang={lang}
         />
         <section class="admin-map-tools">
-          <div class="queue-heading"><div><span class="ops-eyebrow">Map tools</span><h2>Add a point</h2></div></div>
-          <p>Choose a point type, then tap the map to place it. Points appear on every citizen and rescuer map right away.</p>
+          <div class="queue-heading"><div><span class="ops-eyebrow">{t('adMapTools')}</span><h2>{t('adAddPoint')}</h2></div></div>
+          <p>{t('adMapToolsHelp')}</p>
           {noticeBanner}
           <div class="admin-point-options">
-            {POINT_TYPES.map((type) => <button type="button" class={addingPoint === type ? 'active' : ''} onClick={() => setAddingPoint(addingPoint === type ? '' : type)} key={type}>{type}</button>)}
+            {POINT_TYPES.map((type) => <button type="button" class={addingPoint === type ? 'active' : ''} onClick={() => setAddingPoint(addingPoint === type ? '' : type)} key={type}>{pointTypeName(type)}</button>)}
           </div>
-          {addingPoint && <p class="admin-map-hint">Tap the map to add a {addingPoint.toLowerCase()}.</p>}
+          {addingPoint && <p class="admin-map-hint">{t('adTapToAdd', { type: pointTypeName(addingPoint).toLowerCase() })}</p>}
           <div class="admin-recent-points">
-            <h3>Map points <span>{points.length}</span></h3>
+            <h3>{t('adMapPoints')} <span>{points.length}</span></h3>
             {points.map((point) => <div key={point.id}>
               <i class={`admin-point-dot admin-point-dot--${point.point_type.toLowerCase().replace(/[^a-z]+/g, '-')}`} />
               <span>{point.name}</span>
-              <small title={point.point_type === 'Other info' && point.description ? point.description : undefined}>{point.point_type === 'Other info' && point.description ? `Other: ${point.description}` : point.point_type}</small>
-              <button type="button" class="admin-point-delete" onClick={() => removePoint(point)} aria-label={`Remove ${point.name}`}>
+              <small title={point.point_type === 'Other info' && point.description ? point.description : undefined}>{point.point_type === 'Other info' && point.description ? t('adOtherPoint', { text: point.description }) : pointTypeName(point.point_type)}</small>
+              <button type="button" class="admin-point-delete" onClick={() => removePoint(point)} aria-label={t('adRemoveName', { name: point.name })}>
                 <Icon name="trash" size={14} />
               </button>
             </div>)}
-            {points.length === 0 && <p class="admin-empty-state">No map points yet.</p>}
+            {points.length === 0 && <EmptyState icon="pin">{t('adNoPoints')}</EmptyState>}
           </div>
         </section>
       </div>}
 
       {activeTab === 'reports' && <>
         {noticeBanner}
-        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} />
+        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} lang={lang} />
       </>}
 
       {activeTab === 'centers' && <>
         {noticeBanner}
-        <CentersPanel centers={centers} loading={centersLoading} onAdd={() => setCenterForm({ center: null, position: null })} onEdit={(center) => setCenterForm({ center, position: null })} onNotice={(message, isError) => { showNotice(message, isError); loadCenters() }} onChanged={loadCenters} />
+        <CentersPanel centers={centers} loading={centersLoading} loadError={centersLoadError} onRetry={retryCenters} onAdd={() => setCenterForm({ center: null, position: null })} onEdit={(center) => setCenterForm({ center, position: null })} onNotice={(message, isError) => { showNotice(message, isError); loadCenters() }} onChanged={loadCenters} lang={lang} />
       </>}
 
       {activeTab === 'teams' && <div class="admin-teams-layout">
         <div>
           {noticeBanner}
-          <TeamsPanel staff={staff} locations={locations} statuses={rescuerStatuses} reports={reports} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} />
+          <TeamsPanel staff={staff} locations={locations} statuses={rescuerStatuses} reports={reports} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} lang={lang} />
         </div>
         <section class="admin-recent-alerts admin-activity-panel">
-          <div class="admin-section-heading"><h2>Activity log</h2><Icon name="history" size={16} /></div>
-          <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} limit={25} />
+          <div class="admin-section-heading"><h2>{t('adActivityLog')}</h2><Icon name="history" size={16} /></div>
+          <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} limit={25} lang={lang} />
         </section>
       </div>}
 
-      {activeTab === 'analytics' && <AnalyticsPanel reports={reports} checkins={checkins} />}
+      {activeTab === 'analytics' && <AnalyticsPanel reports={reports} checkins={checkins} lang={lang} />}
 
       {activeTab === 'priority' && <>
         {noticeBanner}
-        <PriorityPanel members={priority.members} loading={priority.loading} error={priority.error} busyId={reviewingId} onReview={handlePriorityReview} />
+        <PriorityPanel members={priority.members} loading={priority.loading} error={priority.error} onRetry={retryPriority} busyId={reviewingId} onReview={handlePriorityReview} lang={lang} />
       </>}
 
       {activeTab === 'security' && <>
         {noticeBanner}
-        <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} country={networkCountry} onClear={handleClearFlags} />
+        <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
       </>}
     </div>}
 
     {pendingPoint && <PointForm
       pointType={pendingPoint.pointType}
       position={pendingPoint.position}
+      lang={lang}
       onClose={() => setPendingPoint(null)}
       onSaved={(point) => {
         setPendingPoint(null)
         setNewPointIds(new Set([point.id]))
         setPoints((current) => [point, ...current.filter((item) => item.id !== point.id)])
-        showNotice(`${point.name} added to the map.`)
+        showNotice(t('adPointAdded', { name: point.name }))
       }}
     />}
     {centerForm && <CenterForm
       center={centerForm.center}
       centers={centers}
       initialPosition={centerForm.position}
+      lang={lang}
       onClose={() => setCenterForm(null)}
       onSaved={(center) => {
         setCenterForm(null)
         setCenters((current) => [...current.filter((item) => item.id !== center.id), center].sort((a, b) => a.name.localeCompare(b.name)))
-        showNotice(`${centerTitle(center)} saved.`)
+        showNotice(t('adCenterSaved', { name: centerTitle(center) }))
       }}
     />}
     {confirmDialog}
-    {isTourOpen && <Tour steps={TOURS.admin} prepare={tourPrepare} onClose={() => { markTourDone('admin'); setIsTourOpen(false) }} />}
-    <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    {isTourOpen && <Tour steps={TOURS.admin} lang={lang} prepare={tourPrepare} onClose={() => { markTourDone('admin'); setIsTourOpen(false) }} />}
+    <ToastStack toasts={toasts} onDismiss={dismissToast} lang={lang} />
   </main>
 }

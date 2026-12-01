@@ -1,0 +1,797 @@
+/* ==========================================================
+   LIGTAS design tokens: the one place colours and scales are defined.
+
+   Colours are stored as "r g b" so they work with and without
+   transparency:   color: rgb(var(--color-text));
+                   background: rgb(var(--color-danger) / .12);
+
+   Palette: every colour the app used, with colours too close to tell apart
+   merged into one (OKLab distance under 3), named by family and lightness
+   (--green-49 is a green at 49 % lightness). Roles below say what a colour
+   is for; prefer a role in new code. A dark theme redefines these values.
+
+   Contrast: text colours here reach 4.5:1 on the backgrounds they are used
+   on (3:1 for large text and for icons, dots and borders that carry meaning).
+   Check a new pairing before using it; white text fails on amber and orange.
+   ========================================================== */
+
+:root {
+  /* Neutrals (greenish greys) */
+  --gray-100: 255 255 255;
+  --gray-96: 238 242 239;
+  --gray-89: 215 220 219;
+  --gray-63: 136 136 136;
+  --gray-51: 102 102 102;
+  --gray-24: 31 31 31;
+  --gray-0: 0 0 0;
+
+  /* Greens */
+  --green-97: 243 248 244;
+  --green-94: 232 238 234;
+  --green-94-2: 231 240 216;
+  --green-91: 219 229 222;
+  --green-88: 207 220 212;
+  --green-88-2: 183 227 201;
+  --green-85: 189 212 195;
+  --green-84: 143 224 184;
+  --green-82: 180 206 159;
+  --green-81-2: 185 196 190;
+  --green-81: 169 201 179;
+  --green-79: 143 204 167;
+  --green-78: 170 193 146;
+  --green-75: 159 179 170;
+  --green-73: 125 182 155;
+  --green-72: 136 149 143;
+  --green-69: 117 168 140;
+  --green-67-2: 101 168 120;
+  --green-67: 106 120 115;
+  --green-66: 120 158 116;
+  --green-65: 43 169 107;
+  --green-64: 91 157 119;
+  --green-62-2: 105 120 113;
+  --green-62: 46 157 91;
+  --green-60-2: 86 125 106;
+  --green-60: 76 147 102;
+  --green-57-2: 91 110 103;
+  --green-57: 40 132 95;
+  --green-55: 87 125 104;
+  --green-54: 93 109 104;
+  --green-54-2: 57 124 103;
+  --green-52: 37 113 71;
+  --green-51: 88 99 95;
+  --green-50: 39 116 91;
+  --green-49: 63 107 85;
+  --green-47: 77 97 90;
+  --green-47-2: 31 107 67;
+  --green-45: 47 97 72;
+  --green-43: 63 86 75;
+  --green-42: 31 90 59;
+  --green-39: 39 77 58;
+  --green-35: 28 69 49;
+  --green-32: 28 58 45;
+  --green-26: 20 40 30;
+  --green-20: 8 26 20;
+
+  /* Teals */
+  --teal-98: 243 251 253;
+  --teal-95: 230 243 241;
+  --teal-94: 225 237 240;
+  --teal-92: 220 232 229;
+  --teal-88: 196 220 221;
+  --teal-84: 184 210 211;
+  --teal-81: 175 198 202;
+  --teal-60: 92 112 116;
+  --teal-54: 42 122 138;
+  --teal-49: 42 106 115;
+  --teal-44: 73 84 86;
+  --teal-39: 48 76 71;
+  --teal-34: 41 59 57;
+  --teal-33: 31 58 63;
+
+  /* Blues and navy */
+  --blue-99: 248 250 255;
+  --blue-95: 231 241 250;
+  --blue-92: 214 231 244;
+  --blue-88: 201 217 230;
+  --blue-87: 199 216 222;
+  --blue-84: 198 202 207;
+  --blue-83: 169 203 230;
+  --blue-82: 141 205 242;
+  --blue-74: 104 184 216;
+  --blue-70: 138 165 173;
+  --blue-69: 91 164 207;
+  --blue-68: 94 163 184;
+  --blue-66-2: 115 152 170;
+  --blue-66: 33 150 243;
+  --blue-64: 71 150 180;
+  --blue-62: 22 142 209;
+  --blue-61: 47 128 237;
+  --blue-60-2: 8 123 253;
+  --blue-60: 48 122 179;
+  --blue-57: 83 126 145;
+  --blue-56-2: 25 118 210;
+  --blue-56: 37 111 174;
+  --blue-55-2: 6 112 155;
+  --blue-55: 91 112 119;
+  --blue-52: 47 111 159;
+  --blue-52-2: 21 107 179;
+  --blue-51: 92 103 112;
+  --blue-50: 69 104 120;
+  --blue-50-2: 40 106 135;
+  --blue-47: 40 95 138;
+  --blue-45: 39 92 116;
+  --blue-43-2: 25 79 149;
+  --blue-43: 20 85 125;
+  --blue-40: 41 77 92;
+  --blue-35: 20 60 100;
+  --blue-33: 23 57 76;
+  --blue-30: 17 49 66;
+  --blue-24: 8 35 51;
+  --blue-23: 14 33 38;
+  --blue-21: 6 26 39;
+  --blue-18: 3 19 30;
+
+  /* Purples */
+  --purple-95: 251 234 243;
+  --purple-95-2: 239 234 251;
+  --purple-85: 216 195 232;
+  --purple-80: 198 179 224;
+  --purple-54: 101 97 100;
+  --purple-53: 124 77 187;
+  --purple-43: 91 58 142;
+
+  /* Reds */
+  --red-96: 253 236 235;
+  --red-92: 248 223 220;
+  --red-89: 244 208 208;
+  --red-86: 241 196 192;
+  --red-82: 238 179 174;
+  --red-77: 226 161 156;
+  --red-74: 255 123 123;
+  --red-71: 255 107 107;
+  --red-70: 238 118 112;
+  --red-65-2: 226 97 93;
+  --red-65: 239 77 77;
+  --red-62: 203 72 71;
+  --red-62-2: 202 98 93;
+  --red-61: 233 54 54;
+  --red-60: 168 111 92;
+  --red-59-2: 204 45 49;
+  --red-59: 198 76 76;
+  --red-56-2: 219 13 13;
+  --red-56: 196 61 58;
+  --red-53: 178 63 60;
+  --red-52: 138 90 87;
+  --red-51: 162 69 63;
+  --red-51-2: 120 94 91;
+  --red-50: 182 33 33;
+  --red-49: 168 50 47;
+  --red-48: 143 61 106;
+  --red-45: 142 47 44;
+  --red-29: 80 20 18;
+  --red-26: 59 26 20;
+
+  /* Oranges */
+  --orange-97: 253 243 236;
+  --orange-89: 240 212 194;
+  --orange-84: 230 194 165;
+  --orange-78: 255 155 61;
+  --orange-76: 233 161 78;
+  --orange-71: 224 137 74;
+  --orange-69: 208 138 59;
+  --orange-65: 217 111 23;
+  --orange-64: 150 92 3;
+  --orange-60: 184 90 33;
+  --orange-57: 164 97 31;
+  --orange-56: 180 85 42;
+  --orange-54: 154 93 11;
+  --orange-50: 154 74 28;
+  --orange-50-2: 118 93 78;
+  --orange-47: 140 65 20;
+  --orange-45: 115 75 40;
+  --orange-37: 90 53 37;
+  --orange-30: 66 40 6; /* dark amber ink: text on amber and orange fills */
+
+  /* Ambers and yellows */
+  --amber-98: 255 248 230;
+  --amber-95: 242 239 233;
+  --amber-95-2: 250 237 207;
+  --amber-94: 245 237 177;
+  --amber-91: 241 223 196;
+  --amber-89: 255 213 138;
+  --amber-88: 236 215 168;
+  --amber-86: 248 200 94;
+  --amber-85: 244 196 122;
+  --amber-82: 255 181 71;
+  --amber-78-2: 220 176 122;
+  --amber-78: 197 181 156;
+  --amber-75: 217 166 59;
+  --amber-61: 173 121 29;
+  --amber-53: 122 104 21;
+  --amber-51: 138 90 11;
+  --amber-48: 122 87 20;
+  --amber-43: 107 74 12;
+  --amber-42: 90 74 42;
+
+  /* Roles: text */
+  --color-text: var(--green-32); /* body text */
+  --color-heading: var(--blue-33); /* headings and strong labels */
+  --color-text-muted: var(--green-57-2); /* secondary text: hints, times, captions */
+  --color-text-on-color: var(--gray-100); /* text on a coloured fill (buttons, badges) */
+  --color-text-on-warning: var(--orange-30); /* text on amber and orange fills (white fails there) */
+
+  /* Roles: surfaces and lines */
+  --color-surface: var(--gray-100-bg); /* cards, sheets, dialogs */
+  --color-canvas: var(--gray-100); /* page background */
+  --color-border: var(--green-91); /* card edges and dividers */
+
+  /* Roles: brand and status */
+  --color-brand: var(--green-50); /* LIGTAS green: primary actions */
+  --color-brand-strong: var(--green-45); /* hover, pressed, text on soft green */
+  --color-brand-soft: var(--green-94); /* selected and tinted backgrounds */
+  --color-safe: var(--green-57); /* safe, open, evacuation centers */
+  --color-sos: var(--red-53); /* SOS (with white text) */
+  --color-danger: var(--red-56-text); /* danger, critical, errors */
+  --color-danger-strong: var(--red-51); /* danger text on light backgrounds */
+  --color-danger-soft: var(--red-96-bg); /* danger backgrounds */
+  --color-warning: var(--orange-69); /* warnings, closed roads, moderate */
+  --color-warning-strong: var(--orange-54-text); /* warning text on light backgrounds */
+  --color-warning-soft: var(--amber-98); /* warning backgrounds */
+  --color-info: var(--blue-56-line); /* information, reports, you on the map */
+  --color-info-soft: var(--blue-95-bg); /* information backgrounds */
+
+  /* Type scale. Nothing smaller than --text-xs (12 px). */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --font-body: 'DM Sans', 'Segoe UI', Arial, sans-serif;
+  --font-display: Manrope, 'DM Sans', sans-serif;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Corners */
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-sm: 0 2px 8px rgb(var(--green-32) / .08);
+  --shadow: 0 12px 32px rgb(var(--green-32) / .07);
+  --shadow-lg: 0 24px 60px rgb(var(--gray-0) / .3);
+
+  /* Layers, lowest to highest */
+  --z-map-controls: 1000;
+  --z-call-sheet: 1100;
+  --z-admin-nav: 1200;
+  --z-fullscreen-map: 1250;
+  --z-modal: 1270;
+  --z-profile: 1300;
+  --z-toast: 2000;
+  --z-tour: 2300;
+  --z-install: 2400;
+  --z-confirm: 2500;
+
+  /* Motion: short, never in the way of an action */
+  --duration-fast: 150ms;
+  --duration: 200ms;
+  --duration-slow: 250ms;
+
+  /* Smallest comfortable tap target */
+  --tap-target: 44px;
+}
+
+/* ===== Colours by use (light and dark): a new one needs its light line and a dark value ===== */
+/* Each palette colour as it is used: -bg (backgrounds and fills), -text (text
+   and icons), -line (borders, outlines, rings). Shadows and masks use the
+   palette colour itself. Light look: the palette colour. Dark look: its own
+   value for that use. public/theme-init.js sets data-theme on <html> before
+   the page draws: the choice from Profile, or else the phone's setting. */
+:root {
+  color-scheme: light;
+  --amber-42-text: var(--amber-42);
+  --amber-43-text: var(--amber-43);
+  --amber-48-bg: var(--amber-48);
+  --amber-48-text: var(--amber-48);
+  --amber-51-text: var(--amber-51);
+  --amber-53-text: var(--amber-53);
+  --amber-61-bg: var(--amber-61);
+  --amber-61-text: var(--amber-61);
+  --amber-75-bg: var(--amber-75);
+  --amber-75-line: var(--amber-75);
+  --amber-75-text: var(--amber-75);
+  --amber-78-bg: var(--amber-78);
+  --amber-82-bg: var(--amber-82);
+  --amber-85-line: var(--amber-85);
+  --amber-86-line: var(--amber-86);
+  --amber-88-line: var(--amber-88);
+  --amber-91-bg: var(--amber-91);
+  --amber-91-line: var(--amber-91);
+  --amber-94-bg: var(--amber-94);
+  --amber-95-2-bg: var(--amber-95-2);
+  --amber-95-bg: var(--amber-95);
+  --amber-98-bg: var(--amber-98);
+  --blue-23-line: var(--blue-23);
+  --blue-24-text: var(--blue-24);
+  --blue-30-text: var(--blue-30);
+  --blue-33-line: var(--blue-33);
+  --blue-33-text: var(--blue-33);
+  --blue-40-bg: var(--blue-40);
+  --blue-40-text: var(--blue-40);
+  --blue-43-2-bg: var(--blue-43-2);
+  --blue-45-line: var(--blue-45);
+  --blue-47-text: var(--blue-47);
+  --blue-50-2-text: var(--blue-50-2);
+  --blue-50-text: var(--blue-50);
+  --blue-51-text: var(--blue-51);
+  --blue-52-bg: var(--blue-52);
+  --blue-52-line: var(--blue-52);
+  --blue-52-text: var(--blue-52);
+  --blue-55-2-text: var(--blue-55-2);
+  --blue-55-line: var(--blue-55);
+  --blue-55-text: var(--blue-55);
+  --blue-56-2-bg: var(--blue-56-2);
+  --blue-56-bg: var(--blue-56);
+  --blue-56-line: var(--blue-56);
+  --blue-56-text: var(--blue-56);
+  --blue-60-bg: var(--blue-60);
+  --blue-60-text: var(--blue-60);
+  --blue-62-bg: var(--blue-62);
+  --blue-64-bg: var(--blue-64);
+  --blue-64-line: var(--blue-64);
+  --blue-64-text: var(--blue-64);
+  --blue-66-2-line: var(--blue-66-2);
+  --blue-69-line: var(--blue-69);
+  --blue-70-line: var(--blue-70);
+  --blue-74-line: var(--blue-74);
+  --blue-82-text: var(--blue-82);
+  --blue-83-line: var(--blue-83);
+  --blue-84-line: var(--blue-84);
+  --blue-87-line: var(--blue-87);
+  --blue-88-line: var(--blue-88);
+  --blue-92-bg: var(--blue-92);
+  --blue-92-line: var(--blue-92);
+  --blue-95-bg: var(--blue-95);
+  --blue-99-bg: var(--blue-99);
+  --gray-0-bg: var(--gray-0);
+  --gray-0-text: var(--gray-0);
+  --gray-100-bg: var(--gray-100);
+  --gray-100-line: var(--gray-100);
+  --gray-100-text: var(--gray-100);
+  --gray-24-text: var(--gray-24);
+  --gray-51-text: var(--gray-51);
+  --gray-89-bg: var(--gray-89);
+  --gray-89-line: var(--gray-89);
+  --gray-96-bg: var(--gray-96);
+  --gray-96-line: var(--gray-96);
+  --green-20-bg: var(--green-20);
+  --green-20-line: var(--green-20);
+  --green-26-bg: var(--green-26);
+  --green-32-bg: var(--green-32);
+  --green-32-text: var(--green-32);
+  --green-39-bg: var(--green-39);
+  --green-39-text: var(--green-39);
+  --green-42-text: var(--green-42);
+  --green-43-text: var(--green-43);
+  --green-45-bg: var(--green-45);
+  --green-45-line: var(--green-45);
+  --green-45-text: var(--green-45);
+  --green-47-2-bg: var(--green-47-2);
+  --green-47-2-text: var(--green-47-2);
+  --green-47-text: var(--green-47);
+  --green-49-text: var(--green-49);
+  --green-50-bg: var(--green-50);
+  --green-50-line: var(--green-50);
+  --green-50-text: var(--green-50);
+  --green-51-text: var(--green-51);
+  --green-52-bg: var(--green-52);
+  --green-52-text: var(--green-52);
+  --green-54-2-line: var(--green-54-2);
+  --green-54-2-text: var(--green-54-2);
+  --green-54-text: var(--green-54);
+  --green-55-line: var(--green-55);
+  --green-57-2-text: var(--green-57-2);
+  --green-57-bg: var(--green-57);
+  --green-57-line: var(--green-57);
+  --green-57-text: var(--green-57);
+  --green-60-2-bg: var(--green-60-2);
+  --green-60-2-text: var(--green-60-2);
+  --green-60-bg: var(--green-60);
+  --green-60-line: var(--green-60);
+  --green-62-2-text: var(--green-62-2);
+  --green-62-bg: var(--green-62);
+  --green-62-line: var(--green-62);
+  --green-64-bg: var(--green-64);
+  --green-64-line: var(--green-64);
+  --green-65-bg: var(--green-65);
+  --green-67-2-bg: var(--green-67-2);
+  --green-67-bg: var(--green-67);
+  --green-67-line: var(--green-67);
+  --green-67-text: var(--green-67);
+  --green-69-line: var(--green-69);
+  --green-72-bg: var(--green-72);
+  --green-72-text: var(--green-72);
+  --green-73-line: var(--green-73);
+  --green-75-bg: var(--green-75);
+  --green-78-bg: var(--green-78);
+  --green-78-line: var(--green-78);
+  --green-79-bg: var(--green-79);
+  --green-79-line: var(--green-79);
+  --green-81-2-bg: var(--green-81-2);
+  --green-81-2-line: var(--green-81-2);
+  --green-81-bg: var(--green-81);
+  --green-81-line: var(--green-81);
+  --green-82-text: var(--green-82);
+  --green-84-line: var(--green-84);
+  --green-85-bg: var(--green-85);
+  --green-85-line: var(--green-85);
+  --green-85-text: var(--green-85);
+  --green-88-2-bg: var(--green-88-2);
+  --green-88-2-line: var(--green-88-2);
+  --green-88-2-text: var(--green-88-2);
+  --green-88-bg: var(--green-88);
+  --green-88-line: var(--green-88);
+  --green-91-bg: var(--green-91);
+  --green-91-line: var(--green-91);
+  --green-91-text: var(--green-91);
+  --green-94-2-line: var(--green-94-2);
+  --green-94-bg: var(--green-94);
+  --green-94-line: var(--green-94);
+  --green-94-text: var(--green-94);
+  --green-97-bg: var(--green-97);
+  --green-97-line: var(--green-97);
+  --green-97-text: var(--green-97);
+  --orange-37-text: var(--orange-37);
+  --orange-45-text: var(--orange-45);
+  --orange-47-text: var(--orange-47);
+  --orange-50-2-text: var(--orange-50-2);
+  --orange-50-text: var(--orange-50);
+  --orange-54-bg: var(--orange-54);
+  --orange-54-text: var(--orange-54);
+  --orange-56-bg: var(--orange-56);
+  --orange-57-text: var(--orange-57);
+  --orange-60-bg: var(--orange-60);
+  --orange-60-line: var(--orange-60);
+  --orange-60-text: var(--orange-60);
+  --orange-64-bg: var(--orange-64);
+  --orange-64-line: var(--orange-64);
+  --orange-64-text: var(--orange-64);
+  --orange-65-bg: var(--orange-65);
+  --orange-69-bg: var(--orange-69);
+  --orange-69-line: var(--orange-69);
+  --orange-69-text: var(--orange-69);
+  --orange-71-bg: var(--orange-71);
+  --orange-78-bg: var(--orange-78);
+  --orange-84-line: var(--orange-84);
+  --orange-89-line: var(--orange-89);
+  --orange-97-bg: var(--orange-97);
+  --purple-43-bg: var(--purple-43);
+  --purple-43-text: var(--purple-43);
+  --purple-53-bg: var(--purple-53);
+  --purple-53-line: var(--purple-53);
+  --purple-53-text: var(--purple-53);
+  --purple-54-text: var(--purple-54);
+  --purple-80-line: var(--purple-80);
+  --purple-85-line: var(--purple-85);
+  --purple-95-2-bg: var(--purple-95-2);
+  --purple-95-bg: var(--purple-95);
+  --red-29-bg: var(--red-29);
+  --red-45-text: var(--red-45);
+  --red-48-text: var(--red-48);
+  --red-49-bg: var(--red-49);
+  --red-49-text: var(--red-49);
+  --red-50-bg: var(--red-50);
+  --red-51-2-text: var(--red-51-2);
+  --red-51-bg: var(--red-51);
+  --red-51-line: var(--red-51);
+  --red-51-text: var(--red-51);
+  --red-52-text: var(--red-52);
+  --red-53-bg: var(--red-53);
+  --red-53-text: var(--red-53);
+  --red-56-2-bg: var(--red-56-2);
+  --red-56-2-text: var(--red-56-2);
+  --red-56-bg: var(--red-56);
+  --red-56-line: var(--red-56);
+  --red-56-text: var(--red-56);
+  --red-59-2-bg: var(--red-59-2);
+  --red-59-2-text: var(--red-59-2);
+  --red-59-bg: var(--red-59);
+  --red-59-line: var(--red-59);
+  --red-59-text: var(--red-59);
+  --red-60-line: var(--red-60);
+  --red-61-bg: var(--red-61);
+  --red-62-2-line: var(--red-62-2);
+  --red-62-bg: var(--red-62);
+  --red-62-line: var(--red-62);
+  --red-62-text: var(--red-62);
+  --red-65-bg: var(--red-65);
+  --red-71-bg: var(--red-71);
+  --red-71-line: var(--red-71);
+  --red-74-bg: var(--red-74);
+  --red-74-line: var(--red-74);
+  --red-77-line: var(--red-77);
+  --red-82-line: var(--red-82);
+  --red-86-line: var(--red-86);
+  --red-89-bg: var(--red-89);
+  --red-89-line: var(--red-89);
+  --red-92-bg: var(--red-92);
+  --red-96-bg: var(--red-96);
+  --teal-33-bg: var(--teal-33);
+  --teal-33-text: var(--teal-33);
+  --teal-34-text: var(--teal-34);
+  --teal-39-text: var(--teal-39);
+  --teal-44-text: var(--teal-44);
+  --teal-54-bg: var(--teal-54);
+  --teal-60-text: var(--teal-60);
+  --teal-81-line: var(--teal-81);
+  --teal-84-bg: var(--teal-84);
+  --teal-84-line: var(--teal-84);
+  --teal-84-text: var(--teal-84);
+  --teal-88-bg: var(--teal-88);
+  --teal-88-line: var(--teal-88);
+  --teal-92-bg: var(--teal-92);
+  --teal-94-bg: var(--teal-94);
+  --teal-94-line: var(--teal-94);
+  --teal-98-bg: var(--teal-98);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --amber-42-text: 204 186 150;
+  --amber-43-text: 217 179 123;
+  --amber-48-bg: 122 87 20;
+  --amber-48-text: 211 173 111;
+  --amber-51-text: 217 165 98;
+  --amber-53-text: 193 174 98;
+  --amber-61-bg: 173 121 29;
+  --amber-61-text: 205 151 66;
+  --amber-75-bg: 217 166 59;
+  --amber-75-line: 81 65 35;
+  --amber-75-text: 217 166 59;
+  --amber-78-bg: 94 73 38;
+  --amber-82-bg: 96 71 37;
+  --amber-85-line: 74 56 27;
+  --amber-86-line: 71 57 26;
+  --amber-88-line: 67 54 23;
+  --amber-91-bg: 65 44 5;
+  --amber-91-line: 67 50 22;
+  --amber-94-bg: 47 41 0;
+  --amber-95-2-bg: 49 35 0;
+  --amber-95-bg: 34 37 36;
+  --amber-98-bg: 36 28 6;
+  --blue-23-line: 69 89 95;
+  --blue-24-text: 185 216 238;
+  --blue-30-text: 174 210 232;
+  --blue-33-line: 56 90 110;
+  --blue-33-text: 168 206 230;
+  --blue-40-bg: 41 77 92;
+  --blue-40-text: 158 197 215;
+  --blue-43-2-bg: 25 79 149;
+  --blue-45-line: 39 92 116;
+  --blue-47-text: 131 188 236;
+  --blue-50-2-text: 123 188 219;
+  --blue-50-text: 147 184 202;
+  --blue-51-text: 166 178 188;
+  --blue-52-bg: 47 111 159;
+  --blue-52-line: 47 111 159;
+  --blue-52-text: 117 181 233;
+  --blue-55-2-text: 101 186 233;
+  --blue-55-line: 91 112 119;
+  --blue-55-text: 155 177 185;
+  --blue-56-2-bg: 25 118 210;
+  --blue-56-bg: 37 111 174;
+  --blue-56-line: 37 111 174;
+  --blue-56-text: 108 179 247;
+  --blue-60-bg: 48 122 179;
+  --blue-60-text: 104 176 237;
+  --blue-62-bg: 22 142 209;
+  --blue-64-bg: 71 150 180;
+  --blue-64-line: 71 150 180;
+  --blue-64-text: 93 171 202;
+  --blue-66-2-line: 115 152 170;
+  --blue-69-line: 91 164 207;
+  --blue-70-line: 48 78 86;
+  --blue-74-line: 37 75 89;
+  --blue-82-text: 141 205 242;
+  --blue-83-line: 36 64 85;
+  --blue-84-line: 57 62 59;
+  --blue-87-line: 43 60 66;
+  --blue-88-line: 43 59 71;
+  --blue-92-bg: 28 49 64;
+  --blue-92-line: 39 55 67;
+  --blue-95-bg: 26 38 47;
+  --blue-99-bg: 25 28 27;
+  --gray-0-bg: 0 0 0;
+  --gray-0-text: 245 245 245;
+  --gray-100-bg: 21 24 22;
+  --gray-100-line: 42 47 45;
+  --gray-100-text: 255 255 255;
+  --gray-24-text: 212 212 212;
+  --gray-51-text: 176 176 176;
+  --gray-89-bg: 52 56 54;
+  --gray-89-line: 52 57 54;
+  --gray-96-bg: 12 15 14;
+  --gray-96-line: 46 51 48;
+  --green-20-bg: 8 26 20;
+  --green-20-line: 71 90 83;
+  --green-26-bg: 20 40 30;
+  --green-32-bg: 28 58 45;
+  --green-32-text: 176 210 194;
+  --green-39-bg: 39 77 58;
+  --green-39-text: 162 204 181;
+  --green-42-text: 144 204 167;
+  --green-43-text: 168 193 181;
+  --green-45-bg: 47 97 72;
+  --green-45-line: 47 97 72;
+  --green-45-text: 145 198 169;
+  --green-47-2-bg: 31 107 67;
+  --green-47-2-text: 127 200 155;
+  --green-47-text: 164 186 178;
+  --green-49-text: 144 191 166;
+  --green-50-bg: 39 116 91;
+  --green-50-line: 39 116 91;
+  --green-50-text: 120 194 166;
+  --green-51-text: 170 182 177;
+  --green-52-bg: 37 113 71;
+  --green-52-text: 124 198 151;
+  --green-54-2-line: 57 124 103;
+  --green-54-2-text: 121 188 165;
+  --green-54-text: 162 179 173;
+  --green-55-line: 87 125 104;
+  --green-57-2-text: 159 180 172;
+  --green-57-bg: 40 132 95;
+  --green-57-line: 40 132 95;
+  --green-57-text: 104 191 151;
+  --green-60-2-bg: 86 125 106;
+  --green-60-2-text: 140 181 160;
+  --green-60-bg: 76 147 102;
+  --green-60-line: 76 147 102;
+  --green-62-2-text: 158 174 166;
+  --green-62-bg: 46 157 91;
+  --green-62-line: 46 157 91;
+  --green-64-bg: 91 157 119;
+  --green-64-line: 91 157 119;
+  --green-65-bg: 43 169 107;
+  --green-67-2-bg: 101 168 120;
+  --green-67-bg: 106 120 115;
+  --green-67-line: 106 120 115;
+  --green-67-text: 158 173 168;
+  --green-69-line: 117 168 140;
+  --green-72-bg: 136 149 143;
+  --green-72-text: 147 160 154;
+  --green-73-line: 43 79 63;
+  --green-75-bg: 56 84 73;
+  --green-78-bg: 67 84 48;
+  --green-78-line: 57 71 42;
+  --green-79-bg: 47 87 64;
+  --green-79-line: 40 72 54;
+  --green-81-2-bg: 67 81 73;
+  --green-81-2-line: 55 66 60;
+  --green-81-bg: 48 87 63;
+  --green-81-line: 40 71 52;
+  --green-82-text: 180 206 159;
+  --green-84-line: 33 68 52;
+  --green-85-bg: 46 76 56;
+  --green-85-line: 42 66 49;
+  --green-85-text: 189 212 195;
+  --green-88-2-bg: 27 68 47;
+  --green-88-2-line: 32 65 47;
+  --green-88-2-text: 183 227 201;
+  --green-88-bg: 46 62 53;
+  --green-88-line: 47 60 52;
+  --green-91-bg: 40 52 44;
+  --green-91-line: 47 56 50;
+  --green-91-text: 219 229 222;
+  --green-94-2-line: 47 54 31;
+  --green-94-bg: 37 40 38;
+  --green-94-line: 47 52 50;
+  --green-94-text: 232 238 234;
+  --green-97-bg: 28 31 30;
+  --green-97-line: 44 49 47;
+  --green-97-text: 243 248 244;
+  --orange-37-text: 228 183 164;
+  --orange-45-text: 219 173 136;
+  --orange-47-text: 242 158 116;
+  --orange-50-2-text: 199 171 154;
+  --orange-50-text: 240 152 108;
+  --orange-54-bg: 154 93 11;
+  --orange-54-text: 222 157 88;
+  --orange-56-bg: 180 85 42;
+  --orange-57-text: 223 151 90;
+  --orange-60-bg: 184 90 33;
+  --orange-60-line: 184 90 33;
+  --orange-60-text: 237 138 85;
+  --orange-64-bg: 150 92 3;
+  --orange-64-line: 150 92 3;
+  --orange-64-text: 222 159 88;
+  --orange-65-bg: 217 111 23;
+  --orange-69-bg: 208 138 59;
+  --orange-69-line: 208 138 59;
+  --orange-69-text: 208 138 59;
+  --orange-71-bg: 224 137 74;
+  --orange-78-bg: 255 155 61;
+  --orange-84-line: 79 54 32;
+  --orange-89-line: 75 49 31;
+  --orange-97-bg: 39 29 21;
+  --purple-43-bg: 91 58 142;
+  --purple-43-text: 197 169 254;
+  --purple-53-bg: 124 77 187;
+  --purple-53-line: 124 77 187;
+  --purple-53-text: 188 152 248;
+  --purple-54-text: 180 176 179;
+  --purple-80-line: 70 57 86;
+  --purple-85-line: 68 52 79;
+  --purple-95-2-bg: 41 35 53;
+  --purple-95-bg: 48 30 40;
+  --red-29-bg: 80 20 18;
+  --red-45-text: 255 151 142;
+  --red-48-text: 237 146 192;
+  --red-49-bg: 168 50 47;
+  --red-49-text: 254 140 130;
+  --red-50-bg: 182 33 33;
+  --red-51-2-text: 197 168 165;
+  --red-51-bg: 162 69 63;
+  --red-51-line: 162 69 63;
+  --red-51-text: 245 143 133;
+  --red-52-text: 212 159 155;
+  --red-53-bg: 178 63 60;
+  --red-53-text: 249 135 127;
+  --red-56-2-bg: 219 13 13;
+  --red-56-2-text: 244 132 117;
+  --red-56-bg: 196 61 58;
+  --red-56-line: 196 61 58;
+  --red-56-text: 245 132 123;
+  --red-59-2-bg: 204 45 49;
+  --red-59-2-text: 246 132 124;
+  --red-59-bg: 198 76 76;
+  --red-59-line: 198 76 76;
+  --red-59-text: 242 128 124;
+  --red-60-line: 168 111 92;
+  --red-61-bg: 233 54 54;
+  --red-62-2-line: 202 98 93;
+  --red-62-bg: 203 72 71;
+  --red-62-line: 203 72 71;
+  --red-62-text: 241 128 122;
+  --red-65-bg: 239 77 77;
+  --red-71-bg: 255 107 107;
+  --red-71-line: 96 61 59;
+  --red-74-bg: 255 123 123;
+  --red-74-line: 94 59 58;
+  --red-77-line: 90 56 53;
+  --red-82-line: 85 51 49;
+  --red-86-line: 82 48 45;
+  --red-89-bg: 83 42 44;
+  --red-89-line: 78 45 46;
+  --red-92-bg: 64 37 34;
+  --red-96-bg: 48 30 29;
+  --teal-33-bg: 31 58 63;
+  --teal-33-text: 175 206 212;
+  --teal-34-text: 183 204 201;
+  --teal-39-text: 168 199 193;
+  --teal-44-text: 176 188 190;
+  --teal-54-bg: 42 122 138;
+  --teal-60-text: 156 178 182;
+  --teal-81-line: 43 67 72;
+  --teal-84-bg: 40 76 78;
+  --teal-84-line: 38 65 66;
+  --teal-84-text: 184 210 211;
+  --teal-88-bg: 33 65 67;
+  --teal-88-line: 37 62 63;
+  --teal-92-bg: 35 49 46;
+  --teal-94-bg: 29 43 47;
+  --teal-94-line: 42 54 56;
+  --teal-98-bg: 25 29 27;
+}
+/* ===== End of colours by use ===== */

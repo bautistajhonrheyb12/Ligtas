@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks'
 import { getReportPhotoUrl } from '../../lib/supabase.js'
 import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 import { Icon, LoadingCards, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
+import { EmptyState, LoadError } from '../../components/States.jsx'
 
 const statusKey = { Pending: 'statusPending', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
 
@@ -46,7 +47,7 @@ function WithdrawButton({ t, onWithdraw }) {
   </ConfirmAction>
 }
 
-export function MyReports({ t, reports, queued, loading, error, onWithdraw }) {
+export function MyReports({ t, lang, reports, queued, loading, error, onRetry, onWithdraw }) {
   // "Others" reports show what the resident wrote, e.g. "Others: Gas leak".
   const typeName = (type, other) => {
     const name = t('types')[type] ?? type
@@ -54,7 +55,7 @@ export function MyReports({ t, reports, queued, loading, error, onWithdraw }) {
   }
   return <div class="citizen-panel">
     <div class="alerts-header-row"><h2>{t('myReportsTitle')}</h2><span class="severity-button">{reports.length + queued.length}</span></div>
-    {error && <p class="admin-notice" role="alert">{error}</p>}
+    <LoadError error={error} onRetry={onRetry} text={t} />
     {loading && <LoadingCards label={t('loadingReports')} count={2} />}
     <div class="my-report-list">
       {queued.map((report) => {
@@ -72,7 +73,7 @@ export function MyReports({ t, reports, queued, loading, error, onWithdraw }) {
         return <article class={`my-report rx-tone--${style.tone}`} key={report.id}>
           <div class="my-report-top">
             <span class="my-report-icon"><Icon name={style.icon} size={18} /></span>
-            <div><strong>{typeName(report.report_type, report.report_type_other)}</strong><small>{report.location} · {timeAgo(report.created_at)}</small></div>
+            <div><strong>{typeName(report.report_type, report.report_type_other)}</strong><small>{report.location} · {timeAgo(report.created_at, lang)}</small></div>
             <span class={`my-report-status my-report-status--${report.status.toLowerCase()}`}>{t(statusKey[report.status])}</span>
           </div>
           <ol class="report-steps">
@@ -85,7 +86,7 @@ export function MyReports({ t, reports, queued, loading, error, onWithdraw }) {
           </div>}
         </article>
       })}
-      {!loading && !error && reports.length === 0 && queued.length === 0 && <p class="admin-empty-state">{t('noReports')}</p>}
+      {!loading && !error && reports.length === 0 && queued.length === 0 && <EmptyState icon="file">{t('noReports')}</EmptyState>}
     </div>
   </div>
 }

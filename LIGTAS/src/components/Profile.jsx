@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { PhoneInput } from './PhoneInput.jsx'
 import { NotificationSettings, useInstall } from './PhoneSetup.jsx'
 import { useConfirm } from './ConfirmDialog.jsx'
-import { Icon, PasswordChecklist, passwordProblem } from '../lib/ui.jsx'
+import { Icon, PasswordChecklist, passwordProblem, useDialogFocus } from '../lib/ui.jsx'
 import { changePassword, getAvatarUrl, getMyAccount, getMyProfile, isOffline, removeAvatar, saveAvatar, signOutOtherDevices, updateMyProfile } from '../lib/supabase.js'
 import { cropAvatar, openAvatarSource } from '../lib/photo.js'
 import { isValidMobile, toStoredMobile } from '../lib/phone.js'
 import { usePush } from '../lib/push.js'
+import { useTheme } from '../lib/theme.js'
 import { privacyUrl, termsUrl } from '../lib/legal.js'
 
 // The profile: who is signed in, their photo (optional: initials by default),
@@ -52,6 +53,9 @@ const TEXT = {
     notifications: 'Notifications',
     notifyStatus: { on: 'On for this phone', off: 'Off', blocked: 'Blocked in your browser', 'install-first': 'Install LIGTAS first', unsupported: 'Not available in this browser', checking: '' },
     language: 'Language',
+    appearance: 'Appearance',
+    appearanceHint: "Auto follows your phone's setting.",
+    themeChoices: { system: 'Auto', light: 'Light', dark: 'Dark' },
     install: 'Install LIGTAS',
     installHint: 'Open it from your home screen. It works without signal.',
     installed: 'Installed on this phone',
@@ -133,6 +137,9 @@ const TEXT = {
     notifications: 'Mga notification',
     notifyStatus: { on: 'Bukas sa teleponong ito', off: 'Sarado', blocked: 'Naka-block sa browser', 'install-first': 'I-install muna ang LIGTAS', unsupported: 'Hindi puwede sa browser na ito', checking: '' },
     language: 'Wika',
+    appearance: 'Itsura',
+    appearanceHint: 'Sinusunod ng Auto ang setting ng telepono mo.',
+    themeChoices: { system: 'Auto', light: 'Maliwanag', dark: 'Madilim' },
     install: 'I-install ang LIGTAS',
     installHint: 'Buksan mula sa home screen. Gumagana kahit walang signal.',
     installed: 'Naka-install na sa teleponong ito',
@@ -217,7 +224,9 @@ export function ProfileAvatar({ name, email, role = 'citizen', size = 'small', p
 export function ProfileButton({ role, lang = 'en', name, photoPath = null, showName = false, onClick }) {
   const account = getMyAccount()
   const photo = useAvatar(photoPath)
-  return <button type="button" class={`profile-button profile-button--${role}${showName ? ' has-name' : ''}`} onClick={onClick} aria-label={textFor(lang).open} title={textFor(lang).title}>
+  return <button type="button" class={`profile-button profile-button--${role}${showName ? ' has-name' : ''}`} onClick={onClick} title={textFor(lang).title}>
+    {/* Read out before the visible name, so the button is named by what it shows. */}
+    <span class="sr-only">{textFor(lang).open}</span>
     <ProfileAvatar name={name} email={account?.email} role={role} photo={photo} />
     {showName && <span class="profile-button-name">{name || account?.email || textFor(lang).title}</span>}
   </button>
@@ -482,7 +491,7 @@ function PhotoForm({ t, role, profile, email, photo, onSaved }) {
   </div>
 }
 
-function PasswordForm({ t, account }) {
+function PasswordForm({ t, lang, account }) {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirmNext, setConfirmNext] = useState('')
@@ -497,7 +506,7 @@ function PasswordForm({ t, account }) {
   const save = async (event) => {
     event.preventDefault()
     setError('')
-    const problem = passwordProblem(next)
+    const problem = passwordProblem(next, lang)
     if (!current) return setError(t.enterCurrent)
     if (problem) return setError(problem)
     if (next !== confirmNext) return setError(t.mismatch)
@@ -528,7 +537,7 @@ function PasswordForm({ t, account }) {
       {t.newPassword}
       <input type={type} name="new-password" autoComplete="new-password" maxLength="72" value={next} onInput={edited(setNext)} />
     </label>
-    <PasswordChecklist password={next} />
+    <PasswordChecklist password={next} lang={lang} />
     <label>
       {t.confirmPassword}
       <input type={type} name="confirm-password" autoComplete="new-password" maxLength="72" value={confirmNext} onInput={edited(setConfirmNext)} />
@@ -559,6 +568,7 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
   // there at all and the option stays hidden.
   const canHavePhoto = Boolean(profile) && profile.avatar_path !== undefined
   const push = usePush()
+  const [theme, setTheme] = useTheme()
   const install = useInstall(lang)
   const [confirm, confirmDialog] = useConfirm()
   const [securityNote, setSecurityNote] = useState({ text: '', isError: false })
@@ -614,8 +624,10 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
     : ''
   const titles = { main: t.title, personal: t.personal, photo: t.photo, password: t.password, notifications: t.notifications }
 
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
   return <div class="profile-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section class={`profile-page profile-page--${role}`} role="dialog" aria-modal="true" aria-labelledby="profile-title">
+    <section ref={dialogRef} class={`profile-page profile-page--${role}`} role="dialog" aria-modal="true" aria-labelledby="profile-title">
       <header class="profile-topbar">
         {view === 'main'
           ? <button type="button" class="profile-top-button" ref={topButtonRef} onClick={onClose} aria-label={t.close}><Icon name="x" size={20} /></button>
@@ -664,6 +676,14 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
                   <button type="button" class={lang === 'tl' ? 'is-active' : ''} aria-pressed={lang === 'tl'} onClick={() => setLang('tl')}>Filipino</button>
                 </div>
               </div>}
+              {/* Light or dark look, for this phone (lib/theme.js). */}
+              <div class="profile-row profile-row--language profile-row--theme">
+                <span class="profile-row-icon" aria-hidden="true"><Icon name="moon" size={18} /></span>
+                <span class="profile-row-text"><strong id="profile-theme">{t.appearance}</strong><small>{t.appearanceHint}</small></span>
+                <div class="rx-segment profile-language profile-theme" role="group" aria-labelledby="profile-theme">
+                  {['system', 'light', 'dark'].map((choice) => <button type="button" key={choice} class={theme === choice ? 'is-active' : ''} aria-pressed={theme === choice} onClick={() => setTheme(choice)}>{t.themeChoices[choice]}</button>)}
+                </div>
+              </div>
               {install.mode === 'installed' && <Row icon="phoneApp" title={t.install} hint={t.installed} value={<Icon name="check" size={16} />} />}
               {install.canInstall && <Row icon="download" title={t.install} hint={t.installHint} onClick={install.install} />}
             </div>
@@ -693,7 +713,7 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
         {/* Remade once the details arrive, so the form starts with them. */}
         {view === 'personal' && <PersonalForm key={profile ? 'loaded' : 'waiting'} t={t} role={role} profile={profile} email={account?.email} onSaved={saved} />}
         {view === 'photo' && canHavePhoto && <PhotoForm t={t} role={role} profile={profile} email={account?.email} photo={photo} onSaved={saved} />}
-        {view === 'password' && <PasswordForm t={t} account={account} />}
+        {view === 'password' && <PasswordForm t={t} lang={lang} account={account} />}
         {view === 'notifications' && <NotificationSettings role={role} lang={lang} />}
       </div>
       {install.steps}

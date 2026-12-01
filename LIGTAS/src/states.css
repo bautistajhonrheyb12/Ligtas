@@ -1,0 +1,112 @@
+/* ==========================================================
+   Shared states (components/States.jsx): the connection badge,
+   empty lists and load errors look the same on every screen.
+   Loaded last. Loading skeletons are in motion.css (.skeleton-*),
+   the offline banner in citizen.css (.offline-banner).
+   ========================================================== */
+
+/* Connection badge: Live (green, pulsing), Connecting / Reconnecting
+   (amber), Offline (grey). Builds on .ops-updated. */
+.conn-status { white-space: nowrap; }
+.conn-status.is-connecting i,
+.conn-status.is-reconnecting i { background: rgb(var(--orange-69-bg)); box-shadow: none; }
+.conn-status.is-offline i { background: rgb(var(--green-72-bg)); box-shadow: none; }
+.conn-status:not(.is-live) i::after { display: none; }
+.conn-status.is-reconnecting { color: rgb(var(--color-warning-strong)); }
+
+/* Empty: a card with an icon, title and hint when a whole list is empty;
+   one muted line when a filter or a small section is. */
+.empty-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 30px var(--space-5);
+  border: 1px dashed rgb(var(--green-88-line));
+  border-radius: var(--radius-xl);
+  background: rgb(var(--color-surface));
+  text-align: center;
+}
+.empty-state-icon {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ui-green-text);
+  background: var(--ui-green-soft);
+}
+.empty-state strong { color: var(--ui-ink-text); font: 800 17px/1.3 var(--font-display); }
+.empty-state p { max-width: 36ch; margin: 0; color: var(--ui-muted); font-size: var(--text-sm); line-height: 1.5; }
+.empty-state.is-compact {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-3);
+  border: 0;
+  background: none;
+}
+.empty-state.is-compact .empty-state-icon { width: auto; height: auto; color: var(--ui-muted); background: none; }
+.empty-state.is-compact p { max-width: none; text-align: left; }
+li.empty-state { list-style: none; }
+
+/* Load error: what went wrong, and Try again. */
+.load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 var(--space-3);
+  padding: 12px 14px;
+  border: 1px solid rgb(var(--red-86-line));
+  border-radius: var(--radius);
+  color: rgb(var(--red-49-text));
+  background: rgb(var(--color-danger-soft));
+}
+.load-error > .ui-icon { flex: 0 0 auto; }
+/* The button moves under the text when the panel is too narrow for both. */
+.load-error-text { display: grid; flex: 1 1 13rem; gap: 2px; min-width: 0; }
+.load-error-text strong { font-size: var(--text-sm); font-weight: 800; line-height: 1.35; }
+.load-error-text p { margin: 0; font-size: var(--text-sm); font-weight: 700; line-height: 1.4; }
+.load-error-text strong + p { font-weight: 600; }
+.load-error-text small { overflow-wrap: anywhere; color: rgb(var(--red-45-text)); font-size: var(--text-xs); }
+.load-error-retry {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-target);
+  padding: 0 14px;
+  border: 1px solid rgb(var(--red-86-line));
+  border-radius: var(--radius-pill);
+  color: rgb(var(--red-49-text));
+  background: rgb(var(--color-surface));
+  font-size: var(--text-sm);
+  font-weight: 800;
+}
+.load-error-retry { margin-left: auto; }
+.load-error-retry:hover { background: rgb(var(--red-96-bg)); }
+
+/* A dialog (or the SOS result) receives focus itself when nothing inside asked
+   for it (useDialogFocus in lib/ui.jsx); it is a container, not a control, so
+   no focus ring around the whole box. Its buttons keep theirs. */
+[role="dialog"]:focus,
+[role="alertdialog"]:focus,
+.sos-result:focus { outline: none; }
+
+/* A row that is new or has just changed through a live update: a ring that
+   fades out over a few seconds (useFreshIds in lib/ui.jsx), so the change is
+   noticed without anything moving. With reduced motion it simply shows. */
+@keyframes fresh-ring {
+  from { outline-color: rgb(var(--color-info) / 0.75); background-color: rgb(var(--color-info-soft)); }
+  to { outline-color: rgb(var(--color-info) / 0); }
+}
+.is-fresh {
+  outline: 2px solid rgb(var(--color-info) / 0);
+  outline-offset: 2px;
+  animation: fresh-ring 6s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-fresh { outline-color: rgb(var(--color-info) / 0.6); animation: none; }
+}

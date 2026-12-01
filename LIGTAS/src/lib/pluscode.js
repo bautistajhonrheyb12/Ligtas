@@ -1,3 +1,5 @@
+import { translate } from './i18n.js'
+
 // Reads a location pasted from Google Maps: a plus code ("RX55+WWV", with or
 // without "Santa Maria, Bulacan" after it, or a full "7Q62RX55+WWV"),
 // coordinates ("14.81391, 120.95149"), coordinates in degrees, minutes and
@@ -86,15 +88,16 @@ export function decodePlusCode(text, reference = TOWN) {
 
 const dms = (deg, min, sec, hemisphere) => (Number(deg) + Number(min) / 60 + Number(sec) / 3600) * (/[SW]/i.test(hemisphere) ? -1 : 1)
 
-// Whatever was pasted → { latitude, longitude, label } or { error }.
-export function parseMapLocation(text) {
+// Whatever was pasted → { latitude, longitude, label, code? } or { error }.
+// The label stays in English (it is saved with the pin); errors use lang.
+export function parseMapLocation(text, lang = 'en') {
   const value = (text ?? '').trim()
-  if (!value) return { error: 'Paste a plus code or coordinates from Google Maps first.' }
+  if (!value) return { error: translate(lang, 'adPlusEmpty') }
   const plus = value.match(CODE_PATTERN)
   if (plus) {
     const point = decodePlusCode(plus[1])
-    if (!point) return { error: `“${plus[1]}” is not a complete plus code. Copy it again from Google Maps.` }
-    return { latitude: point.latitude, longitude: point.longitude, label: `plus code ${plus[1].toUpperCase()}` }
+    if (!point) return { error: translate(lang, 'adPlusIncomplete', { code: plus[1] }) }
+    return { latitude: point.latitude, longitude: point.longitude, label: `plus code ${plus[1].toUpperCase()}`, code: plus[1].toUpperCase() }
   }
   const degrees = value.match(/(\d{1,2})°\s*(\d{1,2})['′]\s*([\d.]+)["″]?\s*([NS])[\s,]+(\d{1,3})°\s*(\d{1,2})['′]\s*([\d.]+)["″]?\s*([EW])/i)
   if (degrees) {
@@ -102,5 +105,5 @@ export function parseMapLocation(text) {
   }
   const pair = value.match(/@?(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/) ?? value.match(/(-?\d{1,2}\.\d{3,})\s+(-?\d{1,3}\.\d{3,})/)
   if (pair) return { latitude: Number(pair[1]), longitude: Number(pair[2]), label: 'coordinates' }
-  return { error: 'That is not a plus code or coordinates. In Google Maps, tap the place and copy its plus code (like RX55+WWV) or its coordinates.' }
+  return { error: translate(lang, 'adPlusUnknown') }
 }

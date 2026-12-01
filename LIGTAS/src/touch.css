@@ -1,0 +1,126 @@
+/* ==========================================================
+   Touch screens: every control is at least 44 × 44 px to tap.
+   Loaded last; only applies where the main pointer is a finger, so
+   the compact layout stays for a mouse. !important because these
+   minimums must win over each control's own size, whichever file
+   or selector sets it.
+
+   Left as they are, on purpose:
+   - .citizen-sheet-handle: full width and 26 px tall (above the
+     24 px minimum). A bigger tap area would reach over SOS.
+   - .chart-column: chart bars, sized by the data.
+   - Links inside sentences, and Google's own sign-in button.
+   ========================================================== */
+
+@media (pointer: coarse) {
+  /* Buttons, chips, links and fields with text: 44 px tall. */
+  .hazard-tabs > button,
+  .rx-segment > button,
+  .admin-report-filters > button,
+  .center-filter-chips > button,
+  .rx-filter-chip,
+  .rx-hero-meta > button,
+  .rx-quick-notes > button,
+  .rx-chip-button,
+  .rx-link-button,
+  .rx-map-link,
+  .rx-duty,
+  .rx-history-head,
+  .rx-call-contact > a,
+  .rx-filter-row > select,
+  .legal-lang > button,
+  .legal-switch > a,
+  .legal-back,
+  .auth-switch > button,
+  .auth-top .auth-lang,
+  .back-button,
+  .forgot-password,
+  .eye-button,
+  .admin-section-heading > button,
+  .admin-report-contact > a,
+  .admin-assign > select,
+  .admin-status-override > select,
+  .admin-report-category,
+  .center-filters > input,
+  .admin-alert-end,
+  .admin-team-deactivate,
+  .admin-team-signout,
+  .admin-toggle,
+  .admin-send-alert,
+  .admin-export-button,
+  .approve-button,
+  .reject-button,
+  .add-alert-button,
+  .alert-cancel-button,
+  .alert-compose select,
+  .alert-form select,
+  .alert-form input:not([type="checkbox"], [type="radio"]),
+  .center-facts a,
+  .bar-row,
+  .center-confirm-pin,
+  .evac-navigate,
+  .evac-show,
+  .locate-chip,
+  .my-report-withdraw,
+  .phone-primary,
+  .phone-quiet,
+  .checklist label {
+    min-height: 44px !important;
+  }
+
+  /* Text links and labels that are not flex boxes: centre the text in the taller box. */
+  .legal-switch > a,
+  .auth-legal a,
+  .admin-report-location a,
+  .center-facts a,
+  .signup-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px !important;
+  }
+  .profile-form label.profile-check { min-height: 44px; }
+  .chart-table summary { padding-block: 14px; }
+
+  /* Icon buttons: 44 × 44. */
+  .alert-modal-close,
+  .admin-icon-button,
+  .admin-point-delete,
+  .admin-nav-toggle,
+  .admin-back-button,
+  .admin-occupancy-controls > button,
+  .rx-sheet-close,
+  .rx-icon-btn,
+  .lang-toggle,
+  .citizen-map-fullscreen,
+  .map-fullscreen-btn,
+  .profile-button,
+  .profile-top-button,
+  .legal-print,
+  .approve-button,
+  .reject-button {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  .profile-button .profile-avatar { flex: 0 0 auto; }
+
+  /* Logo links in the headers. */
+  .ops-brand,
+  .rx-brand,
+  .brand { min-height: 44px; }
+  .brand { min-width: 44px; }
+
+  /* Map zoom buttons. */
+  .leaflet-touch .leaflet-bar a {
+    width: 44px;
+    height: 44px;
+    line-height: 44px;
+  }
+
+  /* Slide dots keep their look; an invisible strip above and below makes them tappable. */
+  .progress button { overflow: visible; }
+  .progress button::before {
+    position: absolute;
+    inset: -20px 0;
+    content: '';
+  }
+}

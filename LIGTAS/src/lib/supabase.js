@@ -651,6 +651,9 @@ export async function submitIncidentReport({
   // report only shows as "Not signed" to staff.
   signReport(data[0].id)
   requestPush('report', data[0].id)
+  // The new report's id (an SOS sent before GPS was ready uses it to add the
+  // position as soon as it is found).
+  return data[0].id
 }
 
 // The database asks the send-push function to notify people about every new
@@ -805,8 +808,9 @@ export async function claimIncidentReport(reportId) {
       .eq('id', reportId)
       .is('assigned_to', null)
       .select(columns))
-    if (updateError) throw new Error(`Could not take the call: ${updateError.message}`)
-    if (!data?.length) throw new Error('Another team already took this call.')
+    // messageKey: the same text in lib/i18n.js, so the rescuer reads it in their language.
+    if (updateError) throw Object.assign(new Error(`Could not take the call: ${updateError.message}`), { messageKey: 'rxTakeFailed', messageVars: { message: updateError.message } })
+    if (!data?.length) throw Object.assign(new Error('Another team already took this call.'), { messageKey: 'rxAlreadyTaken' })
     requestPush('report', reportId)
     return data[0]
   }
@@ -1482,12 +1486,54 @@ export async function reviewPriorityMember(id, status, note = null) {
 
 let channelCount = 0
 
+// How the live updates are doing, for the "Live / Reconnecting" badge:
+// 'live' when every open channel is subscribed, 'connecting' while any is
+// joining or rejoining after an error, 'idle' when none is open.
+const channelStates = new Map()
+const healthListeners = new Set()
+export function realtimeHealth() {
+  if (!channelStates.size) return 'idle'
+  return [...channelStates.values()].every((status) => status === 'SUBSCRIBED') ? 'live' : 'connecting'
+}
+export function onRealtimeHealth(listener) {
+  healthListeners.add(listener)
+  return () => { healthListeners.delete(listener) }
+}
+const announceHealth = () => { const health = realtimeHealth(); healthListeners.forEach((listener) => listener(health)) }
+
+// Calls listener each time live updates come back after dropping (not on the
+// first connection): changes made while they were down were never sent.
+export function onRealtimeRecovered(listener) {
+  let wasLive = realtimeHealth() === 'live'
+  let dropped = false
+  return onRealtimeHealth((health) => {
+    if (health === 'live') {
+      if (dropped) listener()
+      wasLive = true
+      dropped = false
+    } else if (health === 'connecting' && wasLive) {
+      dropped = true
+    }
+  })
+}
+
 // Calls onChange for every insert/update/delete the signed-in user may see.
 export function subscribeToTable(table, onChange) {
   if (!supabase) return () => {}
+  const name = `ligtas-${table}-${++channelCount}`
+  channelStates.set(name, 'JOINING')
+  announceHealth()
   const channel = supabase
-    .channel(`ligtas-${table}-${++channelCount}`)
+    .channel(name)
     .on('postgres_changes', { event: '*', schema: 'public', table }, onChange)
-    .subscribe()
-  return () => { supabase.removeChannel(channel) }
+    .subscribe((status) => {
+      if (!channelStates.has(name)) return
+      channelStates.set(name, status)
+      announceHealth()
+    })
+  return () => {
+    channelStates.delete(name)
+    announceHealth()
+    supabase.removeChannel(channel)
+  }
 }

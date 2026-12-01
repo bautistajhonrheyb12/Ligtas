@@ -1,8 +1,8 @@
-import { useState } from 'preact/hooks'
+import { useState, useRef } from 'preact/hooks'
 import { rescueHotline } from '../lib/hotlines.js'
 import { LEGAL_VERSION, privacyUrl, termsUrl } from '../lib/legal.js'
 import { acceptTerms } from '../lib/supabase.js'
-import { Icon, Logo } from '../lib/ui.jsx'
+import { Icon, Logo, useDialogFocus } from '../lib/ui.jsx'
 
 const TEXT = {
   en: {
@@ -67,7 +67,9 @@ export function TermsGate({ lang = 'en', onToggleLang, isUpdate = false, isStaff
     }
   }
 
-  return <div class="app-gate terms-gate" role="dialog" aria-modal="true" aria-labelledby="terms-gate-title">
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
+  return <div ref={dialogRef} class="app-gate terms-gate" role="dialog" aria-modal="true" aria-labelledby="terms-gate-title">
     <header class="app-gate-bar">
       <span class="app-gate-brand"><Logo small /> LIGTAS</span>
       <div>

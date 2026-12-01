@@ -7,6 +7,8 @@ import { distanceM, formatMeters, formatMinutes } from '../../lib/navigation.js'
 import { requestTravelTimes } from '../../lib/routing.js'
 import { Icon, directionsUrl, reportTypeLabel, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
 import { centerLoad, centerTitle, hasPin, mayHaveRoom } from '../../lib/centers.js'
+import { priorityLabel } from '../../lib/rescue.js'
+import { translate } from '../../lib/i18n.js'
 
 // A call picked on the field map: where exactly it is and how sure that is,
 // how long it takes to get there by road, who is involved, and the same
@@ -15,25 +17,23 @@ import { centerLoad, centerTitle, hasPin, mayHaveRoom } from '../../lib/centers.
 const ROAD_REFRESH_M = 150
 const ADDRESS_REFRESH_M = 30
 
-function positionLine(report) {
+function positionLine(report, t, lang) {
   if (report.isLive) {
     const fresh = isLiveFresh(report)
-    return {
-      tone: fresh ? 'live' : 'stale',
-      text: fresh ? `Live location · updated ${timeAgo(report.locationUpdatedAt).toLowerCase()}` : `Last live location · ${timeAgo(report.locationUpdatedAt).toLowerCase()}`,
-    }
+    const time = timeAgo(report.locationUpdatedAt, lang).toLowerCase()
+    return { tone: fresh ? 'live' : 'stale', text: t(fresh ? 'rxLiveUpdated' : 'rxLastLive', { time }) }
   }
-  if (report.location_source === 'pin') return { tone: 'pin', text: 'Pinned on the map by the reporter' }
-  return { tone: 'sent', text: `Location sent with the ${report.report_type === 'SOS' ? 'SOS' : 'report'} · ${timeAgo(report.created_at).toLowerCase()}` }
+  if (report.location_source === 'pin') return { tone: 'pin', text: t('rxPinned') }
+  return { tone: 'sent', text: t(report.report_type === 'SOS' ? 'rxSentWithSos' : 'rxSentWithReport', { time: timeAgo(report.created_at, lang).toLowerCase() }) }
 }
 
 // Free space at a center, said honestly: an estimate says so, and an unknown
 // capacity is never shown as a number.
-function spaceText(center) {
+function spaceText(center, t) {
   const load = centerLoad(center)
-  if (load.status === 'unverified') return center.occupants > 0 ? `${center.occupants} sheltered · capacity not confirmed` : 'Capacity not confirmed'
-  if (load.status === 'estimated') return `About ${load.spaceLow}–${load.spaceHigh} spaces free (estimate)`
-  return `${load.spaceLow} of ${center.capacity} spaces free`
+  if (load.status === 'unverified') return center.occupants > 0 ? t('rxShelteredUnconfirmed', { n: center.occupants }) : t('rxCapacityUnconfirmed')
+  if (load.status === 'estimated') return t('rxSpaceEstimate', { low: load.spaceLow, high: load.spaceHigh })
+  return t('rxSpaceFree', { free: load.spaceLow, capacity: center.capacity })
 }
 
 // The open centers nearest the call (straight line), for where to bring people.
@@ -45,14 +45,15 @@ function nearestCenters(centers, target, count = 2) {
     .slice(0, count)
 }
 
-export function CallSheet({ report, myPosition, points, reports, centers = [], isTampered, actions, onClose }) {
+export function CallSheet({ report, myPosition, points, reports, centers = [], isTampered, actions, onClose, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
   const [address, setAddress] = useState({ status: 'idle', label: '' })
   const [road, setRoad] = useState({ status: 'idle' })
   const addressAtRef = useRef(null)
   const roadFromRef = useRef(null)
   const type = reportTypeStyle(report.report_type)
   const target = [report.latitude, report.longitude]
-  const position = positionLine(report)
+  const position = positionLine(report, t, lang)
   const isGpsOnly = /^GPS\s/i.test(report.location ?? '')
 
   // The street and barangay, looked up again when the person has moved.
@@ -90,66 +91,66 @@ export function CallSheet({ report, myPosition, points, reports, centers = [], i
   const straightM = myPosition ? distanceM([myPosition.latitude, myPosition.longitude], target) : null
   const accuracy = report.accuracy
 
-  return <section class={`rx-call-sheet rx-tone--${type.tone}${report.priority === 'Critical' ? ' is-critical' : ''}`} aria-label={`${reportTypeLabel(report)} call`}>
+  return <section class={`rx-call-sheet rx-tone--${type.tone}${report.priority === 'Critical' ? ' is-critical' : ''}`} aria-label={t('rxCallAria', { type: reportTypeLabel(report, lang) })}>
     <div class="rx-sheet-head">
       <span class="rx-type-icon"><Icon name={type.icon} size={22} /></span>
       <div>
-        <strong>{reportTypeLabel(report)}</strong>
-        <small><Icon name="clock" size={12} /> {timeAgo(report.created_at)}{report.priority !== 'Normal' ? ` · ${report.priority}` : ''}</small>
+        <strong>{reportTypeLabel(report, lang)}</strong>
+        <small><Icon name="clock" size={12} /> {timeAgo(report.created_at, lang)}{report.priority !== 'Normal' ? ` · ${priorityLabel(report.priority, lang)}` : ''}</small>
       </div>
-      <button type="button" class="rx-sheet-close" onClick={onClose} aria-label="Close call details"><Icon name="x" size={18} /></button>
+      <button type="button" class="rx-sheet-close" onClick={onClose} aria-label={t('rxCloseCall')}><Icon name="x" size={18} /></button>
     </div>
 
     <div class="rx-sheet-place">
       <p class="rx-sheet-address">
         <Icon name="pin" size={16} />
         <span>
-          {address.label || (isGpsOnly ? (address.status === 'failed' ? report.location : 'Finding the address…') : report.location)}
-          {!isGpsOnly && address.label && address.label !== report.location && <small>Reporter wrote: {report.location}</small>}
+          {address.label || (isGpsOnly ? (address.status === 'failed' ? report.location : t('rxFindingAddress')) : report.location)}
+          {!isGpsOnly && address.label && address.label !== report.location && <small>{t('rxReporterWrote', { text: report.location })}</small>}
         </span>
       </p>
       <p class={`rx-sheet-position is-${position.tone}`}>
         <i aria-hidden="true" />
-        <span>{position.text}{accuracy ? ` · accurate to about ${formatMeters(accuracy)}` : ''}</span>
+        <span>{position.text}{accuracy ? ` · ${t('rxAccurateTo', { m: formatMeters(accuracy) })}` : ''}</span>
       </p>
-      {accuracy >= 100 && <p class="rx-sheet-search"><Icon name="locate" size={14} /> GPS was rough: search within about {formatMeters(accuracy)} of the pin, and call the person to confirm.</p>}
+      {accuracy >= 100 && <p class="rx-sheet-search"><Icon name="locate" size={14} /> {t('rxRoughGps', { m: formatMeters(accuracy) })}</p>}
       <p class="rx-sheet-road">
         <Icon name="navigate" size={15} />
-        {road.status === 'done' && <span><b>{formatMinutes(road.timeS)}</b> by road · {formatMeters(road.distanceM)}</span>}
-        {road.status === 'looking' && <span>Working out the road route…</span>}
-        {road.status === 'no-route' && <span class="is-warning">No safe road route found. Check hazards on the way.</span>}
-        {road.status === 'failed' && <span>{straightM != null ? `${formatMeters(straightM)} away in a straight line` : 'Distance unavailable'}</span>}
-        {road.status === 'no-position' && <span>Turn on location to see the distance.</span>}
+        {road.status === 'done' && <span><b>{formatMinutes(road.timeS)}</b> {t('rxByRoad')} · {formatMeters(road.distanceM)}</span>}
+        {road.status === 'looking' && <span>{t('rxRouting')}</span>}
+        {road.status === 'no-route' && <span class="is-warning">{t('rxNoRoute')}</span>}
+        {road.status === 'failed' && <span>{straightM != null ? t('rxStraightLine', { m: formatMeters(straightM) }) : t('rxNoDistance')}</span>}
+        {road.status === 'no-position' && <span>{t('rxTurnOnLocation')}</span>}
       </p>
     </div>
 
-    {isTampered && <p class="integrity-warning" role="alert"><Icon name="alert" size={15} /><span><b>Changed outside the app.</b> Confirm with operations before responding.</span></p>}
-    {report.location_flag && <p class="location-warning" role="note"><Icon name="alert" size={15} /><span><b>Check before going:</b> {report.location_flag}. Call the reporter to confirm where they are.</span></p>}
+    {isTampered && <p class="integrity-warning" role="alert"><Icon name="alert" size={15} /><span><b>{t('rxTampered')}</b> {t('rxTamperedShort')}</span></p>}
+    {report.location_flag && <p class="location-warning" role="note"><Icon name="alert" size={15} /><span><b>{t('rxCheckFirst')}</b> {report.location_flag}. {t('rxCheckFirstText')}</span></p>}
 
     {(report.priority_needs?.length || report.priority_pending?.length || report.people_affected > 0) ? <div class="rx-call-tags">
-      <PriorityTags needs={report.priority_needs} pending={report.priority_pending} />
-      {report.people_affected > 0 && <span><Icon name="users" size={14} /> {report.people_affected} {report.people_affected === 1 ? 'person' : 'people'}</span>}
+      <PriorityTags needs={report.priority_needs} pending={report.priority_pending} lang={lang} />
+      {report.people_affected > 0 && <span><Icon name="users" size={14} /> {t(report.people_affected === 1 ? 'personCount' : 'peopleCount', { n: report.people_affected })}</span>}
     </div> : null}
     {report.notes && <p class="rx-sheet-notes">{report.notes}</p>}
 
     {(report.contact_name || report.contact_phone) && <div class="rx-call-contact">
-      <span><Icon name="user" size={14} /> {report.contact_name || 'Reporter'}</span>
+      <span><Icon name="user" size={14} /> {report.contact_name || t('reporter')}</span>
       {report.contact_phone
-        ? <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> Call</a>
-        : <small>No phone number</small>}
+        ? <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> {t('rxCall')}</a>
+        : <small>{t('rxNoPhone')}</small>}
     </div>}
 
     {centers.length > 0 && <div class="rx-sheet-centers">
-      <h4><Icon name="home" size={14} /> Nearest open evacuation centers</h4>
+      <h4><Icon name="home" size={14} /> {t('rxNearestCenters')}</h4>
       <ul>
         {nearestCenters(centers, target).map(({ center, meters }) => <li key={center.id} class={mayHaveRoom(center) ? '' : 'is-full'}>
           <strong>{centerTitle(center)}</strong>
-          <span>{formatMeters(meters)} from the call (straight line) · {mayHaveRoom(center) ? spaceText(center) : 'Full'}</span>
+          <span>{t('rxFromCall', { m: formatMeters(meters) })} · {mayHaveRoom(center) ? spaceText(center, t) : t('rxFull')}</span>
         </li>)}
       </ul>
     </div>}
 
     {actions}
-    <a class="rx-sheet-google" href={directionsUrl(report)} target="_blank" rel="noreferrer">Open in Google Maps</a>
+    <a class="rx-sheet-google" href={directionsUrl(report)} target="_blank" rel="noreferrer">{t('rxOpenGoogle')}</a>
   </section>
 }

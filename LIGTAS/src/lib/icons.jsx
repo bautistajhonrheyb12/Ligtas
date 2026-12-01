@@ -32,6 +32,7 @@ import {
   Flag,
   Flame,
   Globe,
+  Moon,
   Heart,
   History,
   House,
@@ -158,6 +159,7 @@ const ICONS = {
   heart: Heart,
   shield: Shield,
   globe: Globe,
+  moon: Moon,
   wifiOff: WifiOff,
   // Screens
   grid: LayoutGrid,

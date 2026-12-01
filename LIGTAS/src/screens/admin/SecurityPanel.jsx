@@ -1,15 +1,14 @@
 import { Icon, LoadingCards, timeAgo } from '../../lib/ui.jsx'
 import { ConfirmButton } from './AdminPanels.jsx'
-
-const FLAG_LABELS = {
-  impossible_travel: 'Impossible travel',
-  outside_area: 'Outside Santa Maria',
-  foreign_network: 'Foreign network',
-}
+import { EmptyState, LoadError } from '../../components/States.jsx'
+import { translate } from '../../lib/i18n.js'
 
 // Accounts whose reports failed the location checks, grouped so an admin can
 // look into each person once and clear their flags.
-export function SecurityPanel({ flags, people, loading, error, country, onClear }) {
+export function SecurityPanel({ flags, people, loading, error, onRetry, country, onClear, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const flagLabels = t('adFlagLabels')
+  const roles = t('adRoles')
   const open = flags.filter((flag) => !flag.cleared_at)
   const accounts = [...new Set(open.map((flag) => flag.user_id))].map((userId) => ({
     userId,
@@ -22,46 +21,51 @@ export function SecurityPanel({ flags, people, loading, error, country, onClear 
 
   return <section class="admin-centers-panel admin-security-panel">
     <div class="queue-heading">
-      <div><span class="ops-eyebrow">Report safety</span><h2>Flagged accounts</h2></div>
+      <div><span class="ops-eyebrow">{t('adReportSafety')}</span><h2>{t('adFlaggedAccounts')}</h2></div>
     </div>
 
     <div class="admin-security-checks">
-      <p><Icon name="check" size={15} /><span><b>Location check is on.</b> Reports from outside Santa Maria, or GPS reports impossibly far from the same person's last one, are blocked. An SOS always goes through, marked for rescuers. Three flags within a day pause an account's ordinary reports until you clear them.</span></p>
+      <p><Icon name="check" size={15} /><span><b>{t('adLocCheckTitle')}</b> {t('adLocCheckText')}</span></p>
       {country
-        ? <p><Icon name="check" size={15} /><span><b>Network check is on.</b> This connection shows as {country}. Reports from networks outside the Philippines are marked, not blocked.</span></p>
-        : <p class="is-off"><Icon name="alert" size={15} /><span><b>Network check is unavailable.</b> Supabase is not passing on the network country, so only the location check runs.</span></p>}
+        ? <p><Icon name="check" size={15} /><span><b>{t('adNetCheckTitle')}</b> {t('adNetCheckText', { country })}</span></p>
+        : <p class="is-off"><Icon name="alert" size={15} /><span><b>{t('adNetOffTitle')}</b> {t('adNetOffText')}</span></p>}
     </div>
 
-    {error && <p class="form-error" role="alert">{error}</p>}
-    {loading ? <LoadingCards label="Loading security flags…" count={2} /> : <div class="admin-security-list">
-      {accounts.map(({ userId, person, items }) => <article class="admin-security-card" key={userId}>
-        <div class="admin-security-head">
-          <div>
-            <strong>{person?.display_name || 'Unnamed account'}</strong>
-            <small>{person?.role ?? 'citizen'}{person?.barangay ? ` · ${person.barangay}` : ''} · {items.length} {items.length === 1 ? 'flag' : 'flags'}</small>
+    <LoadError error={error} onRetry={onRetry} text={t} />
+    {loading ? <LoadingCards label={t('adLoadingFlags')} count={2} /> : <div class="admin-security-list">
+      {accounts.map(({ userId, person, items }) => {
+        const name = person?.display_name || t('adThisAccount')
+        const flagCount = t(items.length === 1 ? 'adFlagOne' : 'adFlagMany', { n: items.length })
+        return <article class="admin-security-card" key={userId}>
+          <div class="admin-security-head">
+            <div>
+              <strong>{person?.display_name || t('adUnnamedAccount')}</strong>
+              <small>{roles[person?.role ?? 'citizen'] ?? person?.role}{person?.barangay ? ` · ${person.barangay}` : ''} · {flagCount}</small>
+            </div>
+            {person?.phone && <a href={`tel:${person.phone}`}><Icon name="phone" size={13} /> {person.phone}</a>}
           </div>
-          {person?.phone && <a href={`tel:${person.phone}`}><Icon name="phone" size={13} /> {person.phone}</a>}
-        </div>
-        <ul>
-          {items.map((flag) => <li key={flag.id}>
-            <span class={`admin-flag admin-flag--${flag.kind}`}>{FLAG_LABELS[flag.kind] ?? flag.kind}</span>
-            <span>{flag.detail}</span>
-            <small>{flag.report_id ? 'Report kept and marked' : 'Report blocked'} · {timeAgo(flag.created_at)}</small>
-          </li>)}
-        </ul>
-        {isPaused(items) && <p class="admin-security-paused"><Icon name="alert" size={14} /> Reporting is paused for this account (SOS still works). Clearing the flags lifts the pause.</p>}
-        <ConfirmButton class="admin-security-clear" label={`Clear flags for ${person?.display_name || 'this account'}`} onConfirm={() => onClear(userId)} ask={{
-          title: `Clear ${items.length} ${items.length === 1 ? 'flag' : 'flags'} for ${person?.display_name || 'this account'}?`,
-          message: `Do this only after checking the reports. ${isPaused(items) ? 'Their paused reporting starts working again.' : 'They are marked as reviewed.'}`,
-          confirmLabel: 'Clear flags',
-          tone: 'warning',
-          icon: 'shield',
-        }}>
-          <Icon name="check" size={13} /> Clear flags
-        </ConfirmButton>
-      </article>)}
-      {accounts.length === 0 && <p class="admin-empty-state">No flagged accounts. Reports that fail the location checks will show here.</p>}
-      {clearedCount > 0 && <p class="admin-field-help">{clearedCount} cleared {clearedCount === 1 ? 'flag' : 'flags'} in the last 30 days.</p>}
+          <ul>
+            {items.map((flag) => <li key={flag.id}>
+              <span class={`admin-flag admin-flag--${flag.kind}`}>{flagLabels[flag.kind] ?? flag.kind}</span>
+              <span>{flag.detail}</span>
+              <small>{flag.report_id ? t('adReportKept') : t('adReportBlocked')} · {timeAgo(flag.created_at, lang)}</small>
+            </li>)}
+          </ul>
+          {isPaused(items) && <p class="admin-security-paused"><Icon name="alert" size={14} /> {t('adPaused')}</p>}
+          <ConfirmButton class="admin-security-clear" label={t('adClearFlagsLabel', { name })} onConfirm={() => onClear(userId)} ask={{
+            title: t(items.length === 1 ? 'adClearFlagsTitleOne' : 'adClearFlagsTitleMany', { n: items.length, name }),
+            message: `${t('adClearFlagsText')} ${isPaused(items) ? t('adClearFlagsPaused') : t('adClearFlagsReviewed')}`,
+            confirmLabel: t('adClearFlags'),
+            cancelLabel: t('cancel'),
+            tone: 'warning',
+            icon: 'shield',
+          }}>
+            <Icon name="check" size={13} /> {t('adClearFlags')}
+          </ConfirmButton>
+        </article>
+      })}
+      {accounts.length === 0 && <EmptyState icon="shield">{t('adNoFlagged')}</EmptyState>}
+      {clearedCount > 0 && <p class="admin-field-help">{t(clearedCount === 1 ? 'adClearedOne' : 'adClearedMany', { n: clearedCount })}</p>}
     </div>}
   </section>
 }

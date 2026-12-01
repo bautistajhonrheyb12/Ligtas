@@ -11,10 +11,12 @@ import {
   getMyReports,
   saveCheckin,
   submitIncidentReport,
+  onRealtimeRecovered,
   subscribeToTable,
   withdrawIncidentReport,
 } from '../lib/supabase.js'
 import { useLanguage } from '../lib/i18n.js'
+import { EmptyState, LoadError } from '../components/States.jsx'
 import { flushQueuedReports, getQueuedReports } from '../lib/offlineQueue.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import {
@@ -35,6 +37,7 @@ import {
   toAlertView,
   useLivePosition,
   useOnlineStatus,
+  useCoalesced,
   useRefreshOnReturn,
   useTabIndicator,
   useAlertClock,
@@ -98,8 +101,13 @@ export function CitizenDashboard({ onSignOut }) {
   const [alertsError, setAlertsError] = useState('')
   const [alertFilter, setAlertFilter] = useState('all')
   const [centers, setCenters] = useState([])
+  // Centers that failed to load are not the same as no centers: say so, with Try again.
+  const [centersLoadError, setCentersLoadError] = useState(null)
   const [centersLoading, setCentersLoading] = useState(true)
   const [points, setPoints] = useState([])
+  // Danger zones and closed roads that failed to load: an empty map would look safe.
+  const [pointsLoadError, setPointsLoadError] = useState(null)
+  const [pointsLoading, setPointsLoading] = useState(true)
   const [myReports, setMyReports] = useState([])
   const [reportsLoading, setReportsLoading] = useState(true)
   const [reportsError, setReportsError] = useState('')
@@ -153,34 +161,49 @@ export function CitizenDashboard({ onSignOut }) {
 
   const loadAlerts = () => getAlerts()
     .then((data) => { setAlerts(data.map(toAlertView)); setAlertsError('') })
-    .catch((error) => setAlertsError(error.message))
+    .catch((error) => setAlertsError(error))
     .finally(() => setAlertsLoading(false))
   const loadCenters = () => getEvacuationCenters()
-    .then(setCenters)
-    .catch(() => {})
+    .then((data) => { setCenters(data); setCentersLoadError(null) })
+    .catch((error) => setCentersLoadError(error))
     .finally(() => setCentersLoading(false))
-  const loadPoints = () => getMapPoints().then(setPoints).catch(() => {})
+  const loadPoints = () => getMapPoints()
+    .then((data) => { setPoints(data); setPointsLoadError(null) })
+    .catch((error) => setPointsLoadError(error))
+    .finally(() => setPointsLoading(false))
+  const retryPoints = () => { setPointsLoadError(null); loadPoints() }
   const loadMyReports = () => getMyReports()
     .then((data) => { setMyReports(data); setReportsError('') })
-    .catch((error) => setReportsError(error.message))
+    .catch((error) => setReportsError(error))
     .finally(() => setReportsLoading(false))
+  const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); loadAlerts() }
+  const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
+  const retryMyReports = () => { setReportsError(''); setReportsLoading(true); loadMyReports() }
   const loadPriority = () => getMyPriorityMembers()
     .then((data) => { priorityMembersRef.current = data; setPriorityMembers(data) })
     .catch(() => {})
+  // Live changes come in bursts (centers filling up during an evacuation);
+  // each list is read again at most about once a second. A new alert at once.
+  const reloadAlerts = useCoalesced(loadAlerts)
+  const reloadCenters = useCoalesced(loadCenters)
+  const reloadPoints = useCoalesced(loadPoints)
+  const reloadMyReports = useCoalesced(loadMyReports)
+  const reloadPriority = useCoalesced(loadPriority)
   const updateProfile = (changes) => setProfile((current) => current && { ...current, ...changes })
   // Family safety: undefined while loading, null when not in a family.
   const [family, setFamily] = useState(undefined)
   const loadFamily = () => getMyFamily().then(setFamily).catch(() => {})
-  // Catches up on anything missed while the phone had LIGTAS in the background.
+  // Catches up on anything missed while the phone had LIGTAS in the
+  // background, was offline, or lost its live updates for a while.
   useRefreshOnReturn(() => {
-    loadAlerts()
-    loadCenters()
-    loadPoints()
-    loadMyReports()
-    loadPriority()
+    reloadAlerts()
+    reloadCenters()
+    reloadPoints()
+    reloadMyReports()
+    reloadPriority()
     loadFamily()
     getMyCheckin().then(setCheckin).catch(() => {})
-  })
+  }, onRealtimeRecovered)
   // Family members' safety changes on their phones, so it is checked every
   // minute while LIGTAS is open (notifications cover the time it is closed).
   useEffect(() => {
@@ -215,12 +238,12 @@ export function CitizenDashboard({ onSignOut }) {
       })
       .catch(() => setQueuedReports(getQueuedReports(null)))
     getMyProfile().then(setProfile).catch(() => {})
-    loadPriority()
+    reloadPriority()
     getMyCheckin().then(setCheckin).catch(() => {})
-    loadAlerts()
-    loadCenters()
-    loadPoints()
-    loadMyReports()
+    reloadAlerts()
+    reloadCenters()
+    reloadPoints()
+    reloadMyReports()
 
     const unsubscribers = [
       subscribeToTable('alerts', (change) => {
@@ -228,16 +251,18 @@ export function CitizenDashboard({ onSignOut }) {
           const urgent = change.new.severity === 'High'
           pushToast(tr('newAlertToast', { title: change.new.title }), urgent ? 'urgent' : 'info')
           playAlertChime(urgent)
+          reloadAlerts.now()
+        } else {
+          reloadAlerts()
         }
-        loadAlerts()
       }),
-      subscribeToTable('evacuation_centers', loadCenters),
-      subscribeToTable('map_points', loadPoints),
+      subscribeToTable('evacuation_centers', () => reloadCenters()),
+      subscribeToTable('map_points', () => reloadPoints()),
       subscribeToTable('incident_reports', (change) => {
         if (change.eventType === 'UPDATE' && change.old?.status !== change.new.status && change.new.status && change.new.status !== 'Cancelled') {
           pushToast(tr('reportUpdatedToast', { type: tr('types')[change.new.report_type] ?? change.new.report_type, status: tr(statusKeys[change.new.status]) }), 'info')
         }
-        loadMyReports()
+        reloadMyReports()
       }),
       // An admin verified or rejected a proof.
       subscribeToTable('priority_members', (change) => {
@@ -246,7 +271,7 @@ export function CitizenDashboard({ onSignOut }) {
           if (change.new.status === 'verified') pushToast(tr('priorityVerifiedToast', { name: change.new.full_name }), 'success')
           if (change.new.status === 'rejected') pushToast(tr('priorityRejectedToast', { name: change.new.full_name, reason: change.new.review_note ?? '' }), 'urgent')
         }
-        loadPriority()
+        reloadPriority()
       }),
     ]
     window.addEventListener('online', flushQueue)
@@ -405,7 +430,6 @@ export function CitizenDashboard({ onSignOut }) {
     setIsSheetExpanded(tab !== 'home')
   }
 
-  const peekText = { home: t('peekHome'), alerts: t('peekAlerts'), reports: t('peekReports'), prepare: t('peekPrepare') }[activeTab]
   const tabs = [
     { id: 'home', icon: 'map', label: t('tabHome') },
     { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: warningAlerts.length },
@@ -436,7 +460,7 @@ export function CitizenDashboard({ onSignOut }) {
       </div>
     </div>
 
-    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}`} aria-label="Citizen information and actions">
+    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}${activeTab === 'home' ? ' is-home' : ''}`} aria-label="Citizen information and actions">
       <button
         type="button"
         class="citizen-sheet-handle"
@@ -467,8 +491,19 @@ export function CitizenDashboard({ onSignOut }) {
       >
         <span />
       </button>
-      <div class="citizen-sheet-peek">
-        <span>{peekText}</span>
+      {/* On phones SOS and Report stay in view above the tabs whether the sheet
+          is open or closed, on every tab (larger screens show them at the top
+          of the panel instead). SOS opens the confirmation; nothing is sent by
+          this tap alone. */}
+      <div class="citizen-sheet-peek citizen-quick-actions">
+        <button type="button" class="sos-quick" onClick={() => setDialog('sos')}>
+          <span class="sos-quick-icon" aria-hidden="true"><Icon name="sos" size={22} /></span>
+          <span><strong>{t('sosButton')}</strong><small>{t('sosHint')}</small></span>
+        </button>
+        <button type="button" class="report-quick" onClick={() => setDialog('report')}>
+          <Icon name="camera" size={20} />
+          <span>{t('reportIncident')}</span>
+        </button>
       </div>
 
       <div class="citizen-sheet-scroll">
@@ -477,9 +512,9 @@ export function CitizenDashboard({ onSignOut }) {
         {activeTab === 'home' && <>
           {sosLive.sharing && <div class="sos-live-banner" role="status">
             <span class="sos-live-dot" aria-hidden="true" />
-            <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt).toLowerCase() })}</small></span>
+            <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt, lang).toLowerCase() })}</small></span>
             {/* A quick check-in while the SOS is open (the full one is in Prepare). */}
-            <button type="button" class={`sos-live-safe${checkin?.status === 'Safe' ? ' is-marked' : ''}`} onClick={markSafe} disabled={isSavingCheckin} aria-label={checkin?.status === 'Safe' ? t('safeMarked', { time: timeAgo(checkin.updated_at).toLowerCase() }) : t('safeButton')}>
+            <button type="button" class={`sos-live-safe${checkin?.status === 'Safe' ? ' is-marked' : ''}`} onClick={markSafe} disabled={isSavingCheckin} aria-label={checkin?.status === 'Safe' ? t('safeMarked', { time: timeAgo(checkin.updated_at, lang).toLowerCase() }) : t('safeButton')}>
               {isSavingCheckin ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name={checkin?.status === 'Safe' ? 'check' : 'heart'} size={14} />}
               {t('safeButton')}
             </button>
@@ -502,12 +537,12 @@ export function CitizenDashboard({ onSignOut }) {
               <span><strong>{t('reportIncident')}</strong><small>{t('reportHint')}</small></span>
             </button>
           </div>
-          <FamilyStatus t={t} family={family} onManage={openFamily} />
+          <FamilyStatus t={t} lang={lang} family={family} onManage={openFamily} />
           <NotificationPrompt role="citizen" lang={lang} />
 
           {urgentAlert && <button class="alert-banner citizen-sheet-alert" type="button" onClick={() => selectTab('alerts')}>
             <div class="alert-icon">{alertSymbol(urgentAlert)}</div>
-            <div><strong>{urgentAlert.title}</strong><span>{alertTypeLabel(urgentAlert, lang)} · {urgentAlert.location} · {timeAgo(urgentAlert.createdAt)}</span></div>
+            <div><strong>{urgentAlert.title}</strong><span>{alertTypeLabel(urgentAlert, lang)} · {urgentAlert.location} · {timeAgo(urgentAlert.createdAt, lang)}</span></div>
           </button>}
 
           {priorityMembers.some((member) => member.status === 'rejected') && <button class="priority-attention" type="button" onClick={() => selectTab('prepare')}>
@@ -515,11 +550,12 @@ export function CitizenDashboard({ onSignOut }) {
             <span><strong>{t('priorityAttention')}</strong><small>{t('priorityAttentionHint')}</small></span>
           </button>}
 
+          <LoadError title={t('hazardsLoadFailed')} error={pointsLoadError} onRetry={retryPoints} text={t} />
           <div class="citizen-stats-row" aria-label="Community safety overview">
-            <div class="citizen-sheet-stat stat-blue"><strong><CountUp value={stats.openCenters} /></strong><span>{t('statOpenCenters')}</span></div>
-            <div class="citizen-sheet-stat stat-green"><strong>{stats.slotsEstimated ? '~' : ''}<CountUp value={stats.slots} /></strong><span>{stats.slotsEstimated ? t('statSlotsEst') : t('statSlots')}</span></div>
-            <div class="citizen-sheet-stat stat-orange"><strong><CountUp value={stats.sheltered} /></strong><span>{t('statSheltered')}</span></div>
-            <div class="citizen-sheet-stat stat-red"><strong><CountUp value={stats.danger} /></strong><span>{t('statDanger')}</span></div>
+            <div class="citizen-sheet-stat stat-blue"><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={stats.openCenters} />}</strong><span>{t('statOpenCenters')}</span></div>
+            <div class="citizen-sheet-stat stat-green"><strong>{centersLoading || centersLoadError ? '–' : <>{stats.slotsEstimated ? '~' : ''}<CountUp value={stats.slots} /></>}</strong><span>{stats.slotsEstimated ? t('statSlotsEst') : t('statSlots')}</span></div>
+            <div class="citizen-sheet-stat stat-orange"><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={stats.sheltered} />}</strong><span>{t('statSheltered')}</span></div>
+            <div class="citizen-sheet-stat stat-red"><strong>{pointsLoading || pointsLoadError ? '–' : <CountUp value={stats.danger} />}</strong><span>{t('statDanger')}</span></div>
           </div>
 
           <button type="button" class="evacuate-now" onClick={goToNearestSafeCenter} disabled={isFindingSafeCenter}>
@@ -537,7 +573,8 @@ export function CitizenDashboard({ onSignOut }) {
             </div>
             {!userPosition && openCenters.length > 0 && <p class="section-hint">{t('sortedBySpace')}</p>}
             {centersLoading && <LoadingCards label={t('loadingCenters')} count={2} />}
-            {!centersLoading && centers.length === 0 && <p class="admin-empty-state">{t('noCenters')}</p>}
+            <LoadError title={t('centersLoadFailed')} error={centersLoadError} onRetry={retryCenters} text={t} />
+            {!centersLoading && !centersLoadError && centers.length === 0 && <EmptyState icon="home">{t('noCenters')}</EmptyState>}
             <div class="nearest-list">
               {nearestCenters.map((center) => {
                 const load = centerLoad(center)
@@ -591,7 +628,7 @@ export function CitizenDashboard({ onSignOut }) {
           <p class="section-hint">{profile?.barangay
             ? t('alertsForArea', { barangay: profile.barangay })
             : <>{t('setBarangayHint')} <button type="button" class="inline-link" onClick={() => setProfileView('personal')}>{t('setBarangay')}</button></>}</p>
-          {alertsError && <p class="admin-notice" role="alert">{alertsError}</p>}
+          <LoadError error={alertsError} onRetry={retryAlerts} text={t} />
           {alertsLoading && <LoadingCards label={t('loadingAlerts')} />}
           <div class="alerts-list">
             {!alertsLoading && visibleAlerts.map((item) => <div class={`alert-item alert-item--${item.accent}`} key={item.id}>
@@ -600,18 +637,19 @@ export function CitizenDashboard({ onSignOut }) {
                 <span class="alert-item-type">{alertTypeLabel(item, lang)}</span>
                 <div class="alert-item__topline"><h3>{item.title}</h3><span class="alert-tag">{t(severityKeys[item.severity.replace(' Severity', '')])}</span></div>
                 <p>{item.description}</p>
-                <small>{item.location}{item.expiresAt ? ` · ${t('expires', { time: new Date(item.expiresAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })}` : ''}</small>
+                <small>{item.location}{item.expiresAt ? ` · ${t('expires', { time: new Date(item.expiresAt).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })}` : ''}</small>
               </div>
-              <div class="alert-item__time">{timeAgo(item.createdAt)}</div>
+              <div class="alert-item__time">{timeAgo(item.createdAt, lang)}</div>
             </div>)}
-            {!alertsLoading && !alertsError && visibleAlerts.length === 0 && <p class="admin-empty-state">{alertFilter === 'warnings' ? t('noWarnings') : t('noAlerts')}</p>}
+            {!alertsLoading && !alertsError && visibleAlerts.length === 0 && <EmptyState icon="bell">{alertFilter === 'warnings' ? t('noWarnings') : t('noAlerts')}</EmptyState>}
           </div>
         </div>}
 
-        {activeTab === 'reports' && <MyReports t={t} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} onWithdraw={withdrawReport} />}
+        {activeTab === 'reports' && <MyReports t={t} lang={lang} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} onRetry={retryMyReports} onWithdraw={withdrawReport} />}
 
         {activeTab === 'prepare' && <PreparePanel
           t={t}
+          lang={lang}
           checkin={{ status: checkin, saving: isSavingCheckin, onMarkSafe: markSafe }}
           family={{ family, onChanged: loadFamily, onToast: pushToast }}
           profile={profile}
@@ -706,6 +744,6 @@ export function CitizenDashboard({ onSignOut }) {
         setIsTourOpen(false)
       }}
     />}
-    <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    <ToastStack toasts={toasts} onDismiss={dismissToast} lang={lang} />
   </main>
 }

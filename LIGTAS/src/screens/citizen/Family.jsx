@@ -19,14 +19,14 @@ export function memberState(member, t) {
   return { tone: 'none', icon: 'clock', label: t('famNoUpdate'), at: null }
 }
 
-function MemberRow({ member, t, canRemove, onRemove }) {
+function MemberRow({ member, t, lang, canRemove, onRemove }) {
   const state = memberState(member, t)
   const name = member.name ?? t('famUnnamed')
   return <li class={`family-member is-${state.tone}`}>
     <span class="family-member-icon" aria-hidden="true"><Icon name={state.icon} size={16} /></span>
     <span class="family-member-text">
       <strong>{name}{member.is_me && <em>{t('famYou')}</em>}</strong>
-      <small>{state.label}{state.at ? ` · ${timeAgo(state.at).toLowerCase()}` : ''}{member.barangay ? ` · ${member.barangay}` : ''}</small>
+      <small>{state.label}{state.at ? ` · ${timeAgo(state.at, lang).toLowerCase()}` : ''}{member.barangay ? ` · ${member.barangay}` : ''}</small>
     </span>
     {canRemove && !member.is_me && <ConfirmAction class="family-remove" label={t('famRemove', { name })} onConfirm={() => onRemove(member)} ask={{
       title: t('famRemoveTitle', { name }),
@@ -40,7 +40,7 @@ function MemberRow({ member, t, canRemove, onRemove }) {
 }
 
 // Prepare tab: start or join a family, share the code, manage it.
-export function FamilyCard({ t, family, onChanged, onToast }) {
+export function FamilyCard({ t, lang, family, onChanged, onToast }) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -107,7 +107,7 @@ export function FamilyCard({ t, family, onChanged, onToast }) {
   return <section class="prepare-card family-card" id="my-family">
     <h2><Icon name="users" size={18} /> {t('famTitle')}</h2>
     <ul class="family-list">
-      {family.members.map((member) => <MemberRow key={member.user_id} member={member} t={t} canRemove={family.is_owner} onRemove={(person) => run('remove', async () => { await removeFamilyMember(person.user_id); await onChanged() })} />)}
+      {family.members.map((member) => <MemberRow key={member.user_id} member={member} t={t} lang={lang} canRemove={family.is_owner} onRemove={(person) => run('remove', async () => { await removeFamilyMember(person.user_id); await onChanged() })} />)}
     </ul>
     <div class="family-code">
       <span>{t('famCodeLabel')}</span>
@@ -140,7 +140,7 @@ export function FamilyCard({ t, family, onChanged, onToast }) {
 }
 
 // Home tab: the family at a glance, most urgent first.
-export function FamilyStatus({ t, family, onManage }) {
+export function FamilyStatus({ t, lang, family, onManage }) {
   if (!family || family.unavailable) return null
   const others = family.members.filter((member) => !member.is_me)
   const rank = { sos: 0, help: 1, none: 2, resolved: 3, safe: 4 }
@@ -152,6 +152,6 @@ export function FamilyStatus({ t, family, onManage }) {
     </div>
     {sorted.length === 0
       ? <p class="family-status-empty">{t('famAlone')}</p>
-      : <ul class="family-list">{sorted.map((member) => <MemberRow key={member.user_id} member={member} t={t} canRemove={false} />)}</ul>}
+      : <ul class="family-list">{sorted.map((member) => <MemberRow key={member.user_id} member={member} t={t} lang={lang} canRemove={false} />)}</ul>}
   </section>
 }

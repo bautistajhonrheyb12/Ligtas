@@ -76,8 +76,27 @@ async function save(subscription, language) {
   if (error) throw new Error(error.message)
 }
 
+// A first answer without waiting, where the browser can tell at once (no
+// support, blocked, or never asked, in which case notifications are surely
+// off), so the prompt is there from the first draw instead of popping in and
+// pushing the page down. refreshPush() still checks properly. Development
+// builds have no service worker, so they always wait for that check.
+function quickStatus() {
+  try {
+    if (!import.meta.env.PROD) return 'checking'
+    if (isIos() && !isStandalone()) return 'install-first'
+    if (!canPush()) return 'unsupported'
+    if (Notification.permission === 'denied') return 'blocked'
+    if (Notification.permission === 'default') return 'off'
+  } catch {
+    // Fall through to the full check.
+  }
+  return 'checking'
+}
+
 // Shared state, so the prompt and the settings card always agree.
-let state = { status: 'checking', error: '' }
+let state = { status: quickStatus(), error: '' }
+let checked = false
 const listeners = new Set()
 function setState(next) {
   state = { ...state, ...next }
@@ -171,7 +190,11 @@ export function usePush() {
   const [current, setCurrent] = useState(state)
   useEffect(() => {
     listeners.add(setCurrent)
-    if (state.status === 'checking') refreshPush()
+    // Checked properly once per visit, even when the first answer was quick.
+    if (!checked) {
+      checked = true
+      refreshPush()
+    }
     // Permission can change outside LIGTAS (browser or phone settings): check
     // again when it does, and whenever the person comes back to the app.
     const onVisible = () => { if (document.visibilityState === 'visible') refreshPush() }
