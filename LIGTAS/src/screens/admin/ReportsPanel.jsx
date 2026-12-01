@@ -199,6 +199,13 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
     const type = reportTypeStyle(report.report_type)
     const typeName = reportTypeLabel(report, lang)
     const isBusy = updatingReportId === report.id
+    // A team as the Assigned team menu names it: name, availability, active calls.
+    const teamLabel = (person) => {
+      const availability = availabilityOf(statuses, person.id)?.availability
+      const busy = reports.filter((item) => item.assigned_to === person.id && item.status === 'Verified').length
+      return `${person.display_name || t('adUnnamedRescuer')}${availability ? ` · ${availabilityLabel(availability, lang)}` : ''}${busy ? ` · ${t('adBusyActive', { n: busy })}` : ''}`
+    }
+    const assignedPerson = report.assigned_to ? rescuers.find((person) => person.id === report.assigned_to) : null
     return <article class={`admin-report-card admin-report-card--rich rx-tone--${type.tone}${fresh.has(report.id) ? ' is-fresh' : ''}`} key={report.id}>
       <div class="admin-report-main">
         <div class="admin-report-head">
@@ -240,26 +247,23 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         </div>}
         {(report.status === 'Pending' || report.status === 'Verified') && report.report_type !== 'SOS' && <label class="admin-status-override admin-priority-select">
           <span>{t('adPriority')}</span>
-          <select aria-label={t('adChangePriority', { type: typeName })} value={report.priority} disabled={isBusy} onChange={(event) => onUpdate(report.id, { priority: event.currentTarget.value })}>
+          <select aria-label={t('adChangePriority', { type: typeName })} title={priorityLabel(report.priority, lang)} value={report.priority} disabled={isBusy} onChange={(event) => onUpdate(report.id, { priority: event.currentTarget.value })}>
             {['Normal', 'Urgent', 'Critical'].map((level) => <option value={level} key={level}>{priorityLabel(level, lang)}</option>)}
           </select>
         </label>}
         {report.status === 'Verified' && <label class="admin-assign">
           <span>{t('adAssignedTeam')}</span>
-          <select disabled={isBusy} value={report.assigned_to ?? ''} onChange={(event) => changeTeam(report, event.currentTarget)}>
+          {/* The title shows the whole name when the box cuts it short. */}
+          <select disabled={isBusy} value={report.assigned_to ?? ''} title={assignedPerson ? teamLabel(assignedPerson) : t('adUnassigned')} onChange={(event) => changeTeam(report, event.currentTarget)}>
             <option value="">{t('adUnassigned')}</option>
-            {rescuers.map((person) => {
-              const availability = availabilityOf(statuses, person.id)?.availability
-              const busy = reports.filter((item) => item.assigned_to === person.id && item.status === 'Verified').length
-              return <option value={person.id} key={person.id}>{person.display_name || t('adUnnamedRescuer')}{availability ? ` · ${availabilityLabel(availability, lang)}` : ''}{busy ? ` · ${t('adBusyActive', { n: busy })}` : ''}</option>
-            })}
+            {rescuers.map((person) => <option value={person.id} key={person.id}>{teamLabel(person)}</option>)}
           </select>
           {report.assigned_to && <small>{responseStepLabel(report, lang)}{report.assigned_at ? ` · ${timeAgo(report.assigned_at, lang)}` : ''}</small>}
         </label>}
         {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">{t('adByName', { name: staffName(report.assigned_to) })}{report.resolved_at ? ` · ${timeAgo(report.resolved_at, lang)}` : ''}</small>}
         {report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
           <span>{t('adChangeStatus')}</span>
-          <select aria-label={t('adChangeStatusLabel', { type: typeName })} value={report.status} disabled={isBusy} onChange={(event) => changeStatus(report, event.currentTarget)}>
+          <select aria-label={t('adChangeStatusLabel', { type: typeName })} title={filterLabels[report.status] ?? report.status} value={report.status} disabled={isBusy} onChange={(event) => changeStatus(report, event.currentTarget)}>
             {['Pending', 'Verified', 'Resolved', 'Rejected'].map((status) => <option value={status} key={status}>{filterLabels[status]}</option>)}
           </select>
         </label>}

@@ -14,6 +14,14 @@ const GAP = 12
 const EDGE = 12
 
 const pick = (value, lang) => (typeof value === 'string' ? value : value?.[lang] ?? value?.en ?? '')
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()))
+const sameBox = (a, b) => Boolean(a && b)
+  && Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5
+  && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5
+// How long a step may look for its button (a panel may still be drawing it),
+// and how long it may wait for the button to stop moving (a panel opening).
+const FIND_MS = 1200
+const SETTLE_MS = 700
 
 function findTarget(selector) {
   if (!selector) return null
@@ -44,19 +52,25 @@ export function Tour({ steps, lang = 'en', prepare = {}, onClose }) {
   const finish = () => onClose(isLast)
 
   // Get the screen ready, then find what to highlight. Steps whose target is
-  // missing (for example, no calls in the list) are skipped.
+  // missing (for example, no calls in the list) are skipped. Everything is
+  // checked once per screen frame instead of after fixed waits, so a card
+  // shows as soon as its button is in place: at once when nothing moves, and
+  // right after a panel finishes opening when one does.
   useEffect(() => {
     let cancelled = false
-    let tries = 0
     targetRef.current = null
     prepare[step.prepare]?.()
-    const locate = () => {
+    const run = async () => {
+      // Two frames: whatever prepare changed has been drawn and started moving.
+      await nextFrame()
+      await nextFrame()
       if (cancelled) return
-      const element = findTarget(step.target)
-      if (step.target && !element && tries < 10) {
-        tries += 1
-        setTimeout(locate, 120)
-        return
+      let element = findTarget(step.target)
+      const lookUntil = performance.now() + FIND_MS
+      while (step.target && !element && performance.now() < lookUntil) {
+        await nextFrame()
+        if (cancelled) return
+        element = findTarget(step.target)
       }
       if (step.target && !element) {
         const next = index + directionRef.current
@@ -65,36 +79,52 @@ export function Tour({ steps, lang = 'en', prepare = {}, onClose }) {
         return
       }
       targetRef.current = element
+      if (!element) {
+        setPlaced({ index, box: null })
+        return
+      }
       // Small targets go to the middle of the screen, clear of the fixed
       // header and tab bar; big ones only as far as needed.
-      if (element) {
-        const isSmall = element.getBoundingClientRect().height < window.innerHeight * 0.3
-        element.scrollIntoView({ block: isSmall ? 'center' : 'nearest', inline: 'nearest' })
-      }
-      // Let panels finish opening and scrolling before measuring.
-      setTimeout(() => {
+      const isSmall = element.getBoundingClientRect().height < window.innerHeight * 0.3
+      element.scrollIntoView({ block: isSmall ? 'center' : 'nearest', inline: 'nearest' })
+      // Wait until the button has stayed put for two frames (a panel opening
+      // or a smooth scroll), but never longer than SETTLE_MS.
+      let box = element.getBoundingClientRect()
+      let still = 0
+      const settleUntil = performance.now() + SETTLE_MS
+      while (still < 2 && performance.now() < settleUntil) {
+        await nextFrame()
         if (cancelled) return
-        setPlaced({ index, box: element ? element.getBoundingClientRect() : null })
-      }, 260)
+        const now = element.getBoundingClientRect()
+        still = sameBox(now, box) ? still + 1 : 0
+        box = now
+      }
+      setPlaced({ index, box })
     }
-    const timer = setTimeout(locate, step.prepare ? 220 : 40)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
+    run()
+    return () => { cancelled = true }
   }, [index])
 
-  // Follow the highlighted button if the layout moves (rotation, panels).
+  // Follow the highlighted button if the layout moves (rotation, panels):
+  // at most once per frame, and only when it really moved.
   useEffect(() => {
+    let frame = 0
     const follow = () => {
-      const element = targetRef.current
-      if (element?.isConnected) setPlaced((current) => current && { ...current, box: element.getBoundingClientRect() })
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        const element = targetRef.current
+        if (!element?.isConnected) return
+        const box = element.getBoundingClientRect()
+        setPlaced((current) => (current?.box && !sameBox(current.box, box) ? { ...current, box } : current))
+      })
     }
-    const timer = setInterval(follow, 400)
+    const timer = setInterval(follow, 500)
     window.addEventListener('resize', follow)
     window.addEventListener('scroll', follow, true)
     return () => {
       clearInterval(timer)
+      cancelAnimationFrame(frame)
       window.removeEventListener('resize', follow)
       window.removeEventListener('scroll', follow, true)
     }

@@ -110,3 +110,12 @@ li.empty-state { list-style: none; }
 @media (prefers-reduced-motion: reduce) {
   .is-fresh { outline-color: rgb(var(--color-info) / 0.6); animation: none; }
 }
+
+/* Custom dates for a date filter (components/DateRangeForm.jsx): admin
+   Analytics and the rescuer's Rescue history. */
+.date-range-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: rgb(var(--gray-100-bg)); }
+.date-range-form label { display: grid; flex: 1 1 140px; gap: 5px; color: var(--ui-muted); font-size: 12px; font-weight: 800; }
+.date-range-form input { min-width: 0; min-height: 40px; padding: 0 10px; border: 1.5px solid var(--ui-border-line); border-radius: 10px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 600 13px 'DM Sans', sans-serif; }
+.date-range-form .secondary-action { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; }
+.date-range-form small { flex-basis: 100%; color: var(--ui-muted); font-size: var(--text-xs); }
+.date-range-form .form-error { flex-basis: 100%; margin: 0; }

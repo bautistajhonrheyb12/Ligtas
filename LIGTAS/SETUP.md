@@ -146,6 +146,15 @@ inventory's address is kept in the remarks), and 8 centers still have no pin. It
 leaves alone any pin an admin has placed or confirmed, and running it again
 changes nothing.
 
+`20261201090000_admins_read_all_alerts.sql` lets a verified admin (two-step code
+entered) see every alert, including the ones a rescuer sent to citizens and
+rescuers only. Before it, those alerts never showed on the admin screen, and
+ending or deleting one changed nothing: the database applies the read rule to
+changes too, without an error. Who may end or delete alerts (verified admins),
+what an admin may change (only the end time) and what everyone else can see are
+unchanged. Until it is run, the admin screen says so when an alert could not be
+changed, instead of reporting it as ended.
+
 Apply every migration, in order. Screens built for a newer migration than the
 database has fail with a "column does not exist" error, except the last five
 above (the inventory and its locations need the details migration).
@@ -198,6 +207,24 @@ Google accounts become citizen accounts. If a rescuer or admin signs in with Goo
 (for example because Google uses the same email), the app signs them straight out:
 staff must use their email and password. Google does not share a phone number, so
 the report form reminds these citizens to add one under *Profile → Personal information*.
+
+### Account emails
+
+The sign-up confirmation and password reset emails carry the LIGTAS look (logo,
+green heading, one button, a line in Filipino). Their text is in
+`supabase/templates/`. They use only Supabase's own placeholders, so the links work
+exactly as before. In the Supabase dashboard open *Authentication → Emails* and,
+under *Templates*:
+
+- **Confirm signup:** subject `Confirm your email for LIGTAS`; paste the whole of
+  `supabase/templates/confirm-signup.html` as the message body
+- **Reset password:** subject `Reset your LIGTAS password`; paste the whole of
+  `supabase/templates/reset-password.html` as the message body
+
+Save each one. The logo is the app's `icon-192.png` at the **Site URL** (above), so
+set that first. Send yourself one of each with a test account to check them. A link
+works once: an old or used link brings the person back to the sign-in screen with
+"That link did not work… Request a new one", and nothing else happens.
 
 ## 4. Create-rescuer function
 

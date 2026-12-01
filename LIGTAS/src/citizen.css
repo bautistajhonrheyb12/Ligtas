@@ -757,7 +757,11 @@ p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
 .prepare-meter { height: 6px; overflow: hidden; border-radius: 999px; background: rgb(var(--green-94-bg)); }
 .prepare-meter i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--green-60-bg)), var(--ui-green-bg)); transition: width .4s var(--ease-out); }
 .checklist { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+/* position: relative keeps each hidden checkbox inside its own row. Without
+   it the checkbox sat far below in the panel, and ticking it (which focuses
+   it) scrolled the whole bottom panel blank, SOS and tabs included. */
 .checklist label {
+  position: relative;
   display: flex;
   min-height: 40px;
   align-items: center;

@@ -1082,23 +1082,32 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
   requestPush('alert', data.id)
 }
 
+// The database answers an end or delete it does not allow with "nothing
+// changed" rather than an error, so both check that the alert really changed;
+// otherwise the screen would say "ended" while everyone still sees the alert.
+// messageKey: the same text in lib/i18n-admin.js, in the admin's language.
+const alertNotChanged = (what) => Object.assign(new Error(`Could not ${what} the alert: it was not changed. You may not have permission, or it was already removed.`), { messageKey: 'adAlertNotChanged' })
+
 export async function endAlert(alertId) {
-  const { error } = await requireClient()
+  const { data, error } = await requireClient()
     .from('alerts')
     .update({ expires_at: new Date().toISOString() })
     .eq('id', alertId)
+    .select('id')
 
   if (error) {
     throw new Error(`Could not end the alert: ${error.message}`)
   }
+  if (!data?.length) throw alertNotChanged('end')
 }
 
 export async function deleteAlert(alertId) {
-  const { error } = await requireClient().from('alerts').delete().eq('id', alertId)
+  const { data, error } = await requireClient().from('alerts').delete().eq('id', alertId).select('id')
 
   if (error) {
     throw new Error(`Could not delete the alert: ${error.message}`)
   }
+  if (!data?.length) throw alertNotChanged('delete')
 }
 
 // ---------------------------------------------------------------------------

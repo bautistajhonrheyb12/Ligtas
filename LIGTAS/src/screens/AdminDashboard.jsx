@@ -304,7 +304,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       setAlerts((current) => current.filter((item) => item.id !== alert.id))
       showNotice(t('adAlertEnded', { title: alert.title }))
     } catch (error) {
-      showNotice(error.message, true)
+      showNotice(error.messageKey ? t(error.messageKey) : error.message, true)
+      reloadAlerts()
     }
   }
 
@@ -314,7 +315,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       setAlerts((current) => current.filter((item) => item.id !== alert.id))
       showNotice(t('adAlertDeleted', { title: alert.title }))
     } catch (error) {
-      showNotice(error.message, true)
+      showNotice(error.messageKey ? t(error.messageKey) : error.message, true)
+      reloadAlerts()
     }
   }
 

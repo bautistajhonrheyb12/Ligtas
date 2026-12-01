@@ -110,8 +110,12 @@
   border-left: 4px solid var(--tone-line);
   background: rgb(var(--gray-100-bg));
 }
-.admin-report-main { display: grid; min-width: 0; gap: 6px; }
+/* Long report text (a long place name, a pasted link) wraps inside the card
+   instead of widening it. */
+.admin-report-main { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.admin-report-main :is(h2, p, small, span) { overflow-wrap: anywhere; }
 .admin-report-head { display: flex; align-items: center; gap: 10px; }
+.admin-report-head > div { min-width: 0; }
 .admin-report-head h2 { margin: 0; }
 .admin-report-head small { margin: 0; }
 .admin-report-card--rich p { margin: 0; }
@@ -135,6 +139,7 @@
   display: flex;
   width: auto;
   min-width: 0;
+  max-width: 100%;
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
@@ -142,10 +147,16 @@
 .admin-report-card--rich .admin-report-status { justify-content: flex-start; }
 .admin-report-card--rich .admin-report-actions { display: grid; grid-template-columns: 1fr 1fr; }
 .admin-report-card--rich .admin-report-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; }
+/* minmax(0, 1fr) and width: 100% keep each menu inside its card however long
+   the chosen team's name is; a cut-off name ends in "…" and shows in full as
+   the menu's tooltip and in the open menu. */
 .admin-assign,
-.admin-status-override { display: grid; gap: 4px; color: var(--ui-muted); font-size: var(--text-xs); font-weight: 800; }
+.admin-status-override { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 4px; color: var(--ui-muted); font-size: var(--text-xs); font-weight: 800; }
 .admin-assign select,
 .admin-status-override select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
   min-height: 36px;
   padding: 0 8px;
   border: 1px solid rgb(var(--green-91-line));
@@ -336,15 +347,18 @@ span.capacity-chip.capacity-chip--closed { color: rgb(var(--green-51-text)); bac
 .admin-analytics { display: grid; gap: 16px; }
 .analytics-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .analytics-toolbar h2 { margin: 3px 0 0; color: var(--ui-ink-text); font: 700 20px Manrope, sans-serif; }
-/* Seven ranges: they wrap onto a second line rather than squeezing. */
-.rx-segment.analytics-range { display: flex; flex-wrap: wrap; width: auto; max-width: 100%; }
-.rx-segment.analytics-range button { flex: 1 0 auto; min-height: 38px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
-.analytics-custom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: rgb(var(--gray-100-bg)); }
-.analytics-custom label { display: grid; gap: 5px; color: var(--ui-muted); font-size: 12px; font-weight: 800; }
-.analytics-custom input { min-height: 40px; padding: 0 10px; border: 1.5px solid var(--ui-border-line); border-radius: 10px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 600 13px 'DM Sans', sans-serif; }
-.analytics-custom .secondary-action { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; }
-.analytics-custom small { flex-basis: 100%; color: var(--ui-muted); font-size: var(--text-xs); }
-.analytics-custom .form-error { flex-basis: 100%; margin: 0; }
+/* The date menu (Last 7 / 14 / 30 days, Custom), labelled above it. */
+.analytics-range { display: grid; gap: 5px; color: var(--ui-muted); font-size: 12px; font-weight: 800; }
+.analytics-range select {
+  min-width: 190px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1.5px solid var(--ui-border-line);
+  border-radius: 12px;
+  color: var(--ui-ink-text);
+  background: rgb(var(--gray-100-bg));
+  font: 600 13px 'DM Sans', sans-serif;
+}
 .analytics-loading { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ui-muted); font-size: 13px; font-weight: 600; }
 .analytics-loading .btn-spinner { width: 14px; height: 14px; margin: 0; border-color: rgb(var(--green-50-line) / 0.25); border-top-color: var(--ui-green-line); }
 .stat-tile small + small { color: rgb(var(--green-67-text)); font-size: var(--text-xs); }

@@ -2,10 +2,11 @@ import { useState } from 'preact/hooks'
 import { RESCUE_OUTCOMES, outcomeLabel } from '../../lib/rescue.js'
 import { Icon, reportTypeLabel, reportTypeStyle } from '../../lib/ui.jsx'
 import { EmptyState } from '../../components/States.jsx'
+import { DateRangeForm } from '../../components/DateRangeForm.jsx'
 import { translate } from '../../lib/i18n.js'
+import { DAY_MS, customPeriod } from '../../lib/dates.js'
 
-const PERIODS = ['1', '7', '30', 'all']
-const DAY_MS = 86400000
+const PERIODS = ['1', '7', '30', 'all', 'custom']
 // Shown in Philippine time on every phone.
 const when = (value, lang) => new Date(value).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -24,22 +25,35 @@ function periodStart(period) {
   return todayStart - (Number(period) - 1) * DAY_MS
 }
 
+// The period as [start, end): end is null when it runs to now, and the whole
+// period is null for "Custom" until dates are applied.
+function periodRange(period, custom) {
+  if (period !== 'custom') return { start: periodStart(period), end: null }
+  return custom ? customPeriod(custom) : null
+}
+
 // Finished operations: when, where, how long, what came of it and the remarks.
 export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [scope, setScope] = useState('mine')
   const [period, setPeriod] = useState('30')
+  // The custom dates applied (DateRangeForm checks them first).
+  const [custom, setCustom] = useState(null)
   const [outcome, setOutcome] = useState('')
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(null)
 
-  const start = periodStart(period)
+  const range = periodRange(period, custom)
+  const inPeriod = (call) => {
+    const time = new Date(call.resolved_at ?? call.created_at).getTime()
+    return (range.start == null || time >= range.start) && (range.end == null || time < range.end)
+  }
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
   // Searches the English and the shown wording, so either language finds a call.
   const searchText = (call) => `${reportTypeLabel(call)} ${reportTypeLabel(call, lang)} ${call.location} ${call.resolution_note ?? ''} ${call.resolution_outcome ?? ''} ${call.resolution_outcome ? outcomeLabel(call.resolution_outcome, lang) : ''}`.toLowerCase()
-  const visible = calls
+  const visible = !range ? [] : calls
     .filter((call) => scope === 'all' || call.assigned_to === myId)
-    .filter((call) => start == null || new Date(call.resolved_at ?? call.created_at).getTime() >= start)
+    .filter(inPeriod)
     .filter((call) => !outcome || (outcome === 'none' ? !call.resolution_outcome : call.resolution_outcome === outcome))
     .filter((call) => words.every((word) => searchText(call).includes(word)))
     .sort((a, b) => new Date(b.resolved_at ?? b.created_at) - new Date(a.resolved_at ?? a.created_at))
@@ -66,8 +80,11 @@ export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes, l
           <option value="none">{t('rxNoOutcomeRecorded')}</option>
         </select>
       </div>
+      {period === 'custom' && <DateRangeForm lang={lang} applied={custom} onApply={setCustom} />}
     </div>
-    <p class="rx-list-count" role="status">{t(visible.length === 1 ? 'rxOperationOne' : 'rxOperationMany', { n: visible.length })}</p>
+    {range
+      ? <p class="rx-list-count" role="status">{t(visible.length === 1 ? 'rxOperationOne' : 'rxOperationMany', { n: visible.length })}</p>
+      : <EmptyState icon="calendar">{t('chooseDates')}</EmptyState>}
     <div class="rx-history-list">
       {visible.map((call) => {
         const type = reportTypeStyle(call.report_type)
@@ -100,7 +117,7 @@ export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes, l
           </div>}
         </article>
       })}
-      {visible.length === 0 && <EmptyState icon="history" title={calls.length ? t('rxNoOpsMatch') : t('rxNoOpsYet')}>
+      {range && visible.length === 0 && <EmptyState icon="history" title={calls.length ? t('rxNoOpsMatch') : t('rxNoOpsYet')}>
         {calls.length ? t('rxNoOpsMatchText') : t('rxNoOpsYetText')}
       </EmptyState>}
     </div>

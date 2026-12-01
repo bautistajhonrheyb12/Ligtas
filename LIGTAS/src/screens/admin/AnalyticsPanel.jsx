@@ -2,24 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { Icon, reportTypeLabel } from '../../lib/ui.jsx'
 import { getAnalyticsData } from '../../lib/supabase.js'
 import { EmptyState, LoadError } from '../../components/States.jsx'
+import { DateRangeForm } from '../../components/DateRangeForm.jsx'
 import { translate } from '../../lib/i18n.js'
+// Days start at midnight in Santa Maria (Asia/Manila), on every device.
+import { DAY_MS, MANILA_OFFSET_MS, TIME_ZONE, customPeriod, manilaDayStart } from '../../lib/dates.js'
 
-// Day counts, "all" and "custom"; their wording is in adRanges.
-const RANGES = [7, 14, 30, 90, 365, 'all', 'custom']
-const DAY_MS = 86400000
-// Days start at midnight in Santa Maria (Asia/Manila, UTC+8 all year), on
-// every device, whatever its own time zone.
-const MANILA_OFFSET_MS = 8 * 3600000
-const TIME_ZONE = 'Asia/Manila'
-const manilaDayStart = (ms) => Math.floor((ms + MANILA_OFFSET_MS) / DAY_MS) * DAY_MS - MANILA_OFFSET_MS
-// "2026-11-27" (a Manila date) <-> the moment that day starts.
-const dateInputValue = (ms) => new Date(ms + MANILA_OFFSET_MS).toISOString().slice(0, 10)
-function parseDateInput(value) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')
-  if (!match) return null
-  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) - MANILA_OFFSET_MS
-  return Number.isNaN(ms) ? null : ms
-}
+// The choices in the date menu: day counts and "custom"; their wording is in adRanges.
+const RANGES = [7, 14, 30, 'custom']
 const formatDay = (ms, options, lang = 'en') => new Date(ms).toLocaleDateString(lang === 'tl' ? 'fil-PH' : [], { timeZone: TIME_ZONE, ...options })
 
 // The chosen period as [start, end): whole Manila days, ending tonight.
@@ -28,7 +17,7 @@ function periodFor(range, custom) {
   const end = manilaDayStart(Date.now()) + DAY_MS
   if (typeof range === 'number') return { start: end - range * DAY_MS, end }
   if (range === 'all') return { start: null, end }
-  return { start: parseDateInput(custom.from), end: parseDateInput(custom.to) + DAY_MS }
+  return customPeriod(custom)
 }
 
 // Short periods are shown per day, longer ones per week or per month.
@@ -157,8 +146,6 @@ function BarList({ title, subtitle, items, empty, lang }) {
 }
 
 
-const MIN_DATE = '2020-01-01'
-
 // The period in words, for the chart subtitle.
 function periodText(range, start, end, lang) {
   if (typeof range === 'number') return translate(lang, 'adPeriodLast', { n: range })
@@ -174,10 +161,8 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const todayStart = manilaDayStart(Date.now())
   const [range, setRange] = useState(14)
-  // The custom dates being typed, and the ones applied.
-  const [draft, setDraft] = useState({ from: dateInputValue(todayStart - 29 * DAY_MS), to: dateInputValue(todayStart) })
+  // The custom dates applied (DateRangeForm checks them first).
   const [custom, setCustom] = useState(null)
-  const [customError, setCustomError] = useState('')
   const [data, setData] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -206,19 +191,6 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
     }, delay)
     return () => clearTimeout(timer)
   }, [periodKey, reports, retry])
-
-  const applyCustom = (event) => {
-    event.preventDefault()
-    const from = parseDateInput(draft.from)
-    const to = parseDateInput(draft.to)
-    const problem = from == null || to == null ? t('adDatesBoth')
-      : from > to ? t('adDatesOrder')
-      : to > todayStart ? t('adDatesFuture')
-      : from < parseDateInput(MIN_DATE) ? t('adDatesTooEarly')
-      : ''
-    setCustomError(problem)
-    if (!problem) setCustom({ ...draft })
-  }
 
   const isCurrent = data?.key === periodKey
   // Reports the citizen withdrew never needed a response, so they are left out.
@@ -272,20 +244,17 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
   return <section class="admin-analytics">
     <div class="analytics-toolbar">
       <div><span class="ops-eyebrow">{t('adResponseAnalytics')}</span><h2>{t('adHowResponse')}</h2></div>
-      <div class="rx-segment analytics-range" role="tablist" aria-label={t('adDateRange')}>
-        {RANGES.map((value) => <button type="button" role="tab" key={value} aria-selected={range === value} class={range === value ? 'is-active' : ''} onClick={() => { setRange(value); setCustomError('') }}>{t('adRanges')[value]}</button>)}
-      </div>
+      <label class="analytics-range">
+        <span>{t('adDateRange')}</span>
+        <select value={String(range)} onChange={(event) => { const value = event.currentTarget.value; setRange(value === 'custom' ? 'custom' : Number(value)) }}>
+          {RANGES.map((value) => <option value={String(value)} key={value}>{t('adRanges')[value]}</option>)}
+        </select>
+      </label>
     </div>
 
-    {range === 'custom' && <form class="analytics-custom" onSubmit={applyCustom} noValidate>
-      <label>{t('adFrom')}<input type="date" value={draft.from} min={MIN_DATE} max={dateInputValue(todayStart)} onInput={(event) => setDraft({ ...draft, from: event.currentTarget.value })} /></label>
-      <label>{t('adTo')}<input type="date" value={draft.to} min={MIN_DATE} max={dateInputValue(todayStart)} onInput={(event) => setDraft({ ...draft, to: event.currentTarget.value })} /></label>
-      <button type="submit" class="secondary-action"><Icon name="calendar" size={16} /> {t('adApply')}</button>
-      <small>{t('adWholeDays')}</small>
-      {customError && <p class="form-error" role="alert">{customError}</p>}
-    </form>}
+    {range === 'custom' && <DateRangeForm lang={lang} applied={custom} onApply={setCustom} />}
 
-    {!period && <EmptyState icon="calendar">{t('adChooseDates')}</EmptyState>}
+    {!period && <EmptyState icon="calendar">{t('chooseDates')}</EmptyState>}
     {period && <LoadError error={loadError} onRetry={() => setRetry((count) => count + 1)} text={t} />}
     {period && !isCurrent && !loadError && <p class="analytics-loading" role="status"><span class="btn-spinner" aria-hidden="true" /> {t('adLoadingPeriod')}</p>}
 

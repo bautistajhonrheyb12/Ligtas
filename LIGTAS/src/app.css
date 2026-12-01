@@ -2090,6 +2090,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   max-height: calc(100% - 112px);
   flex-direction: column;
   overflow: hidden;
+  /* clip, not just hidden: the panel itself can never be scrolled (only its
+     inner .citizen-sheet-scroll), so focusing something inside can't push
+     the tabs and SOS out of view. Older browsers keep "hidden". */
+  overflow: clip;
   border: 1px solid var(--ui-border-line);
   border-radius: 20px;
   background: rgb(var(--gray-100-bg) / 0.98);

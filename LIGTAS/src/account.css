@@ -51,6 +51,23 @@
 }
 .auth-switch button:hover { color: var(--ui-green-text); }
 .auth-switch + .auth-legal { margin-top: 4px; }
+/* Sign-in: Change role and Back to home as two equal boxes side by side (the
+   earlier look), with the language switch as a quiet link under them. */
+.auth-switch:has(> .auth-switch-boxes) { display: grid; justify-items: center; gap: 6px; }
+.auth-switch-boxes { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.auth-switch .auth-switch-boxes button {
+  min-height: 44px;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 8px;
+  border: 1px solid var(--ui-border-line);
+  border-radius: 12px;
+  color: rgb(var(--green-43-text));
+  background: rgb(var(--green-97-bg));
+  text-align: center;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.auth-switch .auth-switch-boxes button:hover { border-color: var(--ui-green-line); color: var(--ui-green-text); background: var(--ui-green-soft); }
 /* The language switch on the sign-in screens and in the landing page menu. */
 .auth-lang { display: inline-flex; align-items: center; gap: 6px; }
 .auth-top .auth-lang { padding: 8px 4px; border: 0; color: rgb(var(--green-47-text)); background: none; font: inherit; font-size: var(--text-sm); font-weight: 700; cursor: pointer; }

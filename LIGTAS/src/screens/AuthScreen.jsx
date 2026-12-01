@@ -530,8 +530,10 @@ onClick={() => { setError(null); setNotice(null); onModeChange(mode === 'signup'
 )}
 
 <nav class="auth-switch" aria-label={t('leaveSignIn')}>
-  <button type="button" onClick={onBack}><Icon name="back" size={15} /> {t('changeRole')}</button>
-  <button type="button" onClick={onClose}>{t('backToHome')}</button>
+  <div class="auth-switch-boxes">
+    <button type="button" onClick={onBack}><Icon name="back" size={15} /> {t('changeRole')}</button>
+    <button type="button" onClick={onClose}>{t('backToHome')}</button>
+  </div>
   {languageButton}
 </nav>
 

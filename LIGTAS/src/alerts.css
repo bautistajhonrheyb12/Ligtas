@@ -76,6 +76,8 @@
 /* Audience: chips to turn on and off. */
 .alert-audience-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .alert-compose .admin-audience label.alert-audience-chip {
+  /* Keeps the hidden checkbox inside the chip, so ticking it never scrolls the form. */
+  position: relative;
   display: inline-flex;
   min-height: 40px;
   align-items: center;
