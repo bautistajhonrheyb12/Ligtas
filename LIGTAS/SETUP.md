@@ -213,8 +213,25 @@ the report form reminds these citizens to add one under *Profile → Personal in
 The sign-up confirmation and password reset emails carry the LIGTAS look (logo,
 green heading, one button, a line in Filipino). Their text is in
 `supabase/templates/`. They use only Supabase's own placeholders, so the links work
-exactly as before. In the Supabase dashboard open *Authentication → Emails* and,
-under *Templates*:
+exactly as before.
+
+Supabase lets you edit the templates only after a custom email sender is set up
+(*Authentication → Emails → Set up SMTP*); until then it sends its plain default
+emails. Without a domain of your own, a Gmail account used only for LIGTAS works:
+turn on 2-Step Verification for it, create an *App password* at
+myaccount.google.com/apppasswords, and enter in Supabase: sender email and username
+= that Gmail address, sender name `LIGTAS`, host `smtp.gmail.com`, port `465`,
+password = the 16-letter app password. Keep that password only in Supabase. Gmail
+sends up to about 500 emails a day; Supabase's own limit is under
+*Authentication → Rate Limits*.
+
+Supabase warns that Gmail is meant for personal email ("Email deliverability may be
+impacted"). That is fine for testing and a pilot: save anyway, and check the spam
+folder while testing. Before a public launch, use a transactional email service
+(such as Resend) with a domain of your own. Only the SMTP fields change; the
+templates stay as they are.
+
+Then, in *Authentication → Emails*, under *Templates*:
 
 - **Confirm signup:** subject `Confirm your email for LIGTAS`; paste the whole of
   `supabase/templates/confirm-signup.html` as the message body
