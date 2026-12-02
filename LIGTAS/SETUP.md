@@ -155,6 +155,15 @@ what an admin may change (only the end time) and what everyone else can see are
 unchanged. Until it is run, the admin screen says so when an alert could not be
 changed, instead of reporting it as ended.
 
+`20261203090000_sos_tracking.sql` adds SOS tracking (section 22): the person who
+sent an open SOS can read the position, name and photo of the rescuer assigned to
+it, and nobody else gains anything; a new stage *In progress* ("Rescue started");
+and `acknowledge_report()`, which records once that a responder has seen an SOS.
+After running it, deploy `send-push` again (section 14) so people are told when
+their SOS is seen and when their rescue starts. Until it is run, the tracking panel
+shows the timeline only, "Rescue started" is refused, and nothing is recorded as
+seen; everything else works as before.
+
 Apply every migration, in order. Screens built for a newer migration than the
 database has fail with a "column does not exist" error, except the last five
 above (the inventory and its locations need the details migration).
@@ -840,6 +849,46 @@ Every screen shows these the same way, from `src/components/States.jsx`
   field icons are turned light. Google's sign-in button uses its dark style.
 - **Checked:** text reaches 4.5:1 on its background in both looks (3:1 for large
   text and icons); SOS stays red, and the green buttons keep white text.
+
+## 22. SOS tracking (help is on the way)
+
+During an open SOS, the person who sent it sees a panel on the Map tab and the
+rescuer on the map, like following a ride, but for a rescue
+(`screens/citizen/SosTracking.jsx`, `lib/useSosTracking.js`, `lib/sosTracking.js`).
+Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
+
+- **Seven steps:** SOS sent → Seen by a responder → Rescuer assigned → En route →
+  Arrived (*On scene*) → Rescue in progress (*In progress*) → Resolved. "Seen by a
+  responder" is recorded the first time an open SOS has been on a rescuer's or
+  admin's screen for 2 seconds, or a rescuer opens it on the map: no extra button.
+  "My reports" shows the same steps for an SOS.
+- **Who sees the rescuer:** only the person who sent that SOS, only while it is open
+  and assigned. The database enforces it (`sos_responder_for`), so it ends the
+  moment the SOS is resolved, withdrawn, sent back or unassigned. A signed-out token
+  sees nothing. Rescuers still cannot see each other; admins see all, as before.
+- **The rescuer's side:** "I'm on the way" on an SOS turns *Share location* on (the
+  phone asks permission the first time). If location is refused, the stage is
+  still saved and the rescuer is told the person cannot see them coming. While
+  sharing on an SOS, the phone sends a fresh position at least every 30 seconds,
+  even standing still. After "I'm on scene", an optional **Rescue started**; *Mark
+  resolved* stays available at every stage.
+- **What the person sees:** the rescuer's photo (or initials), name and stage;
+  **Live** for a position up to a minute old, **Last seen N min ago** up to 10
+  minutes, then **Location not updating** (no route or time); **Location not
+  shared** when the rescuer is not sharing. Distance and an arrival time come from
+  the route service (`lib/routing.js`), asked again after the rescuer moves 150 m
+  or 2 minutes pass, never more often than every 30 seconds. If it cannot answer,
+  the straight-line distance is shown, labelled as such, and no time: an arrival
+  time is never guessed. The person's point is their live position if it is under
+  2 minutes old, otherwise where they sent the SOS from. Once resolved, a
+  "Resolved" card stays until closed, for at most 10 minutes.
+- **Location history:** none is kept; `rescuer_locations` holds only each rescuer's
+  latest position (how long anything is kept is part 5 of the plan).
+- **Try it with two phones:** sign in as a citizen on one and send an SOS; sign in
+  as a rescuer on the other, take the call and tap "I'm on the way", then walk or
+  drive a little. The citizen's phone should show the rescuer coming within a few
+  seconds of each move. Each test makes a real SOS, so warn the team or resolve it
+  straight away.
 
 ## Working without signal
 

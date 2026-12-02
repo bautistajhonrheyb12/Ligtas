@@ -8,6 +8,15 @@ import { assignQuestion, rejectQuestion, statusQuestion } from './reportDecision
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
 import { availabilityLabel, availabilityOf, outcomeLabel, priorityLabel, responseStepLabel } from '../../lib/rescue.js'
+import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
+
+// Placed in an open SOS card: once the card has been on screen for 2 s, the
+// person who sent the SOS is told a responder has seen it (SOS tracking).
+function SeenOnScreen({ report }) {
+  const ref = useRef(null)
+  useAcknowledgeOnView(ref, report)
+  return <span ref={ref} class="seen-probe" aria-hidden="true" />
+}
 
 const FILTERS = ['All', 'Pending', 'Verified', 'Resolved', 'Rejected', 'Cancelled', 'SOS']
 const PAGE_SIZE = 30
@@ -208,6 +217,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
     const assignedPerson = report.assigned_to ? rescuers.find((person) => person.id === report.assigned_to) : null
     return <article class={`admin-report-card admin-report-card--rich rx-tone--${type.tone}${fresh.has(report.id) ? ' is-fresh' : ''}`} key={report.id}>
       <div class="admin-report-main">
+        {report.report_type === 'SOS' && report.status === 'Verified' && <SeenOnScreen report={report} />}
         <div class="admin-report-head">
           <span class="admin-review-icon"><Icon name={type.icon} size={18} /></span>
           <div>

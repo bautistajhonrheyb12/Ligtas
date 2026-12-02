@@ -1,5 +1,6 @@
-import { useState } from 'preact/hooks'
+import { useRef, useState } from 'preact/hooks'
 import { getReportPhotoUrl } from '../../lib/supabase.js'
+import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
 import { Icon, distanceKm, formatDistance, reportTypeLabel, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
 import { PriorityTags, hasPriority } from '../../components/PriorityTags.jsx'
 import { RESPONSE_STEPS, outcomeLabel, priorityLabel, responseStep, stepLabel } from '../../lib/rescue.js'
@@ -36,7 +37,10 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
   const isResolved = report.status === 'Resolved'
   const isMine = myId && report.assigned_to === myId
   const distance = myPosition && report.latitude != null ? distanceKm(myPosition, report) : null
-  return <article class={`rx-call rx-tone--${type.tone}${isResolved ? ' is-resolved' : ''}${report.priority === 'Critical' && !isResolved ? ' is-critical' : ''}${hasPriority(report) || report.vulnerable_people ? ' is-priority-household' : ''}`} data-call-id={report.id}>
+  // An open SOS on screen for 2 s tells the person a responder has seen it.
+  const cardRef = useRef(null)
+  useAcknowledgeOnView(cardRef, report)
+  return <article ref={cardRef} class={`rx-call rx-tone--${type.tone}${isResolved ? ' is-resolved' : ''}${report.priority === 'Critical' && !isResolved ? ' is-critical' : ''}${hasPriority(report) || report.vulnerable_people ? ' is-priority-household' : ''}`} data-call-id={report.id}>
     <div class="rx-call-top">
       <span class="rx-type-icon"><Icon name={type.icon} size={22} /></span>
       <div class="rx-call-title">

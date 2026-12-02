@@ -2,11 +2,15 @@ import { useEffect, useRef } from 'preact/hooks'
 import L from 'leaflet'
 import { Icon } from '../../lib/ui.jsx'
 import { centerMapLabels } from '../../components/CentersDirectory.jsx'
+import { freshnessText, initialsOf } from './SosTracking.jsx'
 import {
   AREA_EDGE,
   createLigtasMap,
   drawEvacuationCenters,
   drawMapPoints,
+  drawRescuer,
+  drawRoute,
+  drawSosPoint,
   drawUserPosition,
   frameArea,
   refitArea,
@@ -71,7 +75,7 @@ function refit(map, container, wholeTown) {
   refitArea(map, overlayPadding(container), wholeTown)
 }
 
-export function CitizenMap({ points, centers, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, t, lang = 'en', onNavigateCenter, onCenterDetails }) {
+export function CitizenMap({ points, centers, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, t, lang = 'en', onNavigateCenter, onCenterDetails, tracking = null }) {
   // The popup buttons always call the latest handlers.
   const centerActionsRef = useRef({})
   centerActionsRef.current = { navigate: onNavigateCenter, details: onCenterDetails }
@@ -79,6 +83,8 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
   const mapInstanceRef = useRef(null)
   const layerRef = useRef(null)
   const userLayerRef = useRef(null)
+  const trackLayerRef = useRef(null)
+  const framedSosRef = useRef(null)
   const hasShownUserRef = useRef(false)
   const userMovedRef = useRef(false)
   const wasFullscreenRef = useRef(isFullscreen)
@@ -94,6 +100,8 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     layerRef.current = L.layerGroup().addTo(map)
     // Kept apart so frequent location updates don't redraw every marker.
     userLayerRef.current = L.layerGroup().addTo(map)
+    // The rescuer coming to the person's open SOS, the route and the SOS spot.
+    trackLayerRef.current = L.layerGroup().addTo(map)
     map.on('dragstart', () => { userMovedRef.current = true })
     // Keep the town framed whenever the map's space changes size.
     const stopWatching = watchMapSize(map, container, (wholeTown) => refit(map, container, wholeTown))
@@ -101,6 +109,7 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
       stopWatching()
       layerRef.current = null
       userLayerRef.current = null
+      trackLayerRef.current = null
       mapInstanceRef.current = null
       removeLigtasMap(map)
     }
@@ -147,6 +156,29 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     }
   }, [userPosition])
 
+  // SOS tracking: drawn while the SOS is open; gone the moment it ends. The
+  // rescuer and the person are framed once per SOS, when its tracking starts;
+  // after that the person can move the map freely.
+  const trackingMode = tracking?.mode === 'tracking' || tracking?.mode === 'waiting' ? tracking.mode : null
+  useEffect(() => {
+    const map = mapInstanceRef.current
+    const layer = trackLayerRef.current
+    if (!map || !layer) return
+    layer.clearLayers()
+    if (!trackingMode) return
+    const { position, citizen, route, freshness, responder, report } = tracking
+    if (route?.coords) drawRoute(layer, route.coords)
+    drawSosPoint(layer, citizen, t('legendSosPoint'))
+    if (position && freshness.state !== 'none') {
+      const name = responder?.name || t('trackRescuer')
+      drawRescuer(layer, { position, initials: initialsOf(name), photoUrl: responder?.photoUrl, state: freshness.state, label: `${name} · ${freshnessText(freshness, t)}` })
+      if (citizen && framedSosRef.current !== report.id && mapRef.current) {
+        framedSosRef.current = report.id
+        map.fitBounds(L.latLngBounds([[position.latitude, position.longitude], [citizen.latitude, citizen.longitude]]), { ...overlayPadding(mapRef.current), maxZoom: 16 })
+      }
+    }
+  }, [trackingMode, tracking?.report?.id, tracking?.position, tracking?.route, tracking?.citizen?.latitude, tracking?.citizen?.longitude, tracking?.freshness?.state, tracking?.freshness?.minutes, tracking?.responder, lang])
+
   useEffect(() => {
     if (focusTarget && mapInstanceRef.current) {
       mapInstanceRef.current.setView([focusTarget.latitude, focusTarget.longitude], zoomForAccuracy(focusTarget.accuracy))
@@ -170,6 +202,8 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
       <span><i class="legend-official" /> {t('legendOfficial')}</span>
       <span><i class="legend-temporary" /> {t('legendTemporary')}</span>
       {userPosition && <span><i class="legend-blue" /> {t('legendYou')}</span>}
+      {trackingMode && <span><i class="legend-sos" /> {t('legendSosPoint')}</span>}
+      {trackingMode && tracking.position && tracking.freshness.state !== 'none' && <span><i class="legend-rescuer" /> {t('legendRescuer')}</span>}
       <small class="map-credit">© OpenStreetMap contributors</small>
     </div>
   </div>

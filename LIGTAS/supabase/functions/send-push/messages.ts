@@ -188,6 +188,29 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
         }, isSos),
       }]
 
+    // A rescuer or admin has had the SOS on screen (SOS tracking).
+    case 'Acknowledged':
+      if (!isSos) return []
+      return [{
+        users: reporter,
+        skip: actor,
+        message: citizen(report, {
+          en: { title: 'A responder has seen your SOS', body: 'Help is being arranged. Keep LIGTAS open so they can find you.' },
+          tl: { title: 'Nakita na ng isang responder ang iyong SOS', body: 'Inaayos na ang tulong. Panatilihing bukas ang LIGTAS para mahanap ka nila.' },
+        }, true),
+      }]
+
+    // The rescuer tapped "Rescue started" after arriving.
+    case 'In progress':
+      return [{
+        users: reporter,
+        skip: actor,
+        message: citizen(report, {
+          en: { title: 'Your rescue has started', body: 'Stay calm and follow the rescuers’ instructions.' },
+          tl: { title: 'Nagsimula na ang pagsagip sa iyo', body: 'Manatiling kalmado at sundin ang mga rescuer.' },
+        }, isSos),
+      }]
+
     case 'Resolved':
       return [{
         users: reporter,

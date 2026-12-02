@@ -357,6 +357,35 @@ export function drawReports(layer, reports, { onSelect, selectedId, lang = 'en' 
   })
 }
 
+// SOS tracking on the citizen map: the rescuer coming (photo or initials,
+// state 'live' | 'stale' | 'lost' for how fresh the position is, label for
+// hover and screen readers), the road route to the person, and the SOS spot.
+export function drawRescuer(layer, { position, initials, photoUrl = null, state = 'live', label = '' }) {
+  if (!position) return
+  const face = photoUrl ? `<img src="${escapeHtml(photoUrl)}" alt="">` : escapeHtml(initials)
+  L.marker([position.latitude, position.longitude], {
+    icon: L.divIcon({ className: `rescuer-marker is-${state}`, html: `<span class="rescuer-marker-face">${face}</span>`, iconSize: [40, 40] }),
+    title: label,
+    keyboard: false,
+    zIndexOffset: 800,
+  }).addTo(layer)
+}
+
+export function drawRoute(layer, coords) {
+  if (!coords?.length) return
+  L.polyline(coords, { className: 'sos-route', interactive: false }).addTo(layer)
+}
+
+export function drawSosPoint(layer, point, label = '') {
+  if (!point) return
+  L.marker([point.latitude, point.longitude], {
+    icon: L.divIcon({ className: 'sos-point-marker', html: '<span></span>', iconSize: [26, 26] }),
+    title: label,
+    keyboard: false,
+    zIndexOffset: 700,
+  }).addTo(layer)
+}
+
 export function fitToContent(map, latLngs, fallbackZoom = 13) {
   if (latLngs.length > 1) map.fitBounds(L.latLngBounds(latLngs), { padding: [40, 40], maxZoom: 15 })
   else if (latLngs.length === 1) map.setView(latLngs[0], 15)

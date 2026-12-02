@@ -3,6 +3,7 @@ import { getReportPhotoUrl } from '../../lib/supabase.js'
 import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 import { Icon, LoadingCards, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
 import { EmptyState, LoadError } from '../../components/States.jsx'
+import { sosTimeline } from '../../lib/sosTracking.js'
 
 const statusKey = { Pending: 'statusPending', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
 
@@ -10,9 +11,14 @@ function reportSteps(report, t) {
   if (report.status === 'Rejected' || report.status === 'Cancelled') {
     return [{ label: t('stepSent'), done: true }, { label: t(statusKey[report.status]), done: true, ended: report.status === 'Rejected' ? 'is-rejected' : 'is-withdrawn' }]
   }
+  // An SOS uses the same seven steps as its tracking panel (lib/sosTracking.js).
+  if (report.report_type === 'SOS') {
+    const labels = t('sosSteps')
+    return sosTimeline(report).map((step) => ({ label: labels[step.key], done: step.done }))
+  }
   const verified = report.status === 'Verified' || report.status === 'Resolved'
   const responding = Boolean(report.assigned_to) || report.status === 'Resolved'
-  const respondingLabel = report.response_stage === 'On scene'
+  const respondingLabel = report.response_stage === 'In progress' ? t('stepInProgress') : report.response_stage === 'On scene'
     ? t('stepOnScene')
     : report.response_stage === 'En route' ? t('stepEnRoute') : t('stepResponding')
   return [

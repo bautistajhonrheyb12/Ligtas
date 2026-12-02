@@ -6,7 +6,7 @@ import { createFamily, joinFamily, leaveFamily, removeFamilyMember, renewFamilyC
 // Family safety: family members see each other's safety (Safe, Needs help,
 // SOS sent and how the rescue is going), never locations or reports.
 
-const SOS_STAGE = { Assigned: 'famSosAssigned', 'En route': 'famSosEnRoute', 'On scene': 'famSosOnScene' }
+const SOS_STAGE = { Assigned: 'famSosAssigned', 'En route': 'famSosEnRoute', 'On scene': 'famSosOnScene', 'In progress': 'famSosInProgress' }
 
 // What to show for one family member: tone, words and since when.
 export function memberState(member, t) {

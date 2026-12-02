@@ -302,6 +302,48 @@
   .sos-live-safe { grid-column: 2; justify-self: start; }
 }
 
+/* SOS tracking: the rescuer coming to the person's open SOS (SosTracking.jsx) */
+.sos-track { display: grid; gap: 10px; margin-bottom: 12px; padding: 14px; border: 1px solid var(--ui-border-line); border-radius: 16px; background: rgb(var(--gray-100-bg)); }
+.sos-track-head { display: flex; align-items: center; gap: 10px; }
+.sos-track-head h2 { flex: 1; margin: 0; color: var(--ui-ink-text); font: 800 16px/1.25 Manrope, sans-serif; }
+.sos-track-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 10px; color: rgb(var(--gray-100-text)); background: rgb(var(--red-53-bg)); }
+.sos-track.is-resolved .sos-track-icon { background: var(--ui-green-bg); }
+.sos-track-close { min-height: 36px; padding: 0 14px; border: 1px solid var(--ui-border-line); border-radius: 999px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 800 12.5px 'DM Sans', sans-serif; cursor: pointer; }
+.sos-track-note { margin: 0; color: var(--ui-muted); font-size: 13px; line-height: 1.45; }
+.sos-track-rescuer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.sos-track-avatar { display: grid; width: 44px; height: 44px; overflow: hidden; place-items: center; border-radius: 50%; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); font: 800 15px Manrope, sans-serif; }
+.sos-track-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.sos-track-who { min-width: 0; }
+.sos-track-who strong { display: block; overflow-wrap: anywhere; color: var(--ui-ink-text); font-size: 15px; }
+.sos-track-who small { display: block; color: var(--ui-muted); font-size: 12.5px; }
+.sos-track-fresh { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font: 800 12px 'DM Sans', sans-serif; white-space: nowrap; }
+.sos-track-fresh.is-live { color: rgb(var(--green-47-2-text)); background: rgb(var(--green-97-bg)); }
+.sos-track-fresh.is-live i { width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--green-62-bg)); animation: live-pulse 1.6s ease-out infinite; }
+.sos-track-fresh.is-stale { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }
+.sos-track-fresh.is-lost,
+.sos-track-fresh.is-none { color: rgb(var(--red-45-text)); background: rgb(var(--red-96-bg)); }
+.sos-track-metrics { margin: 0; color: var(--ui-ink-text); font: 800 18px/1.3 Manrope, sans-serif; }
+.sos-track-offline { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--amber-48-text)); font-size: 12.5px; font-weight: 700; }
+.sos-track-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.sos-track-steps li { display: flex; align-items: center; gap: 8px; color: var(--ui-muted); font-size: 13px; }
+.sos-track-steps li.is-done { color: var(--ui-ink-text); }
+.sos-track-steps li.is-current { color: rgb(var(--green-47-2-text)); font-weight: 800; }
+.sos-track-dot { display: grid; width: 18px; height: 18px; flex: 0 0 auto; place-items: center; border: 2px solid rgb(var(--green-91-line)); border-radius: 50%; }
+.sos-track-steps li.is-done .sos-track-dot { border-color: var(--ui-green-line); color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); }
+@media (max-width: 360px) {
+  .sos-track-rescuer { grid-template-columns: auto minmax(0, 1fr); }
+  .sos-track-fresh { grid-column: 2; justify-self: start; }
+}
+/* On the map (lib/map.js drawRescuer, drawRoute, drawSosPoint) */
+.rescuer-marker-face { display: grid; width: 40px; height: 40px; overflow: hidden; place-items: center; border: 3px solid rgb(var(--gray-100-line)); border-radius: 50%; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); box-shadow: 0 4px 12px rgb(var(--green-20) / 0.3); font: 800 14px Manrope, sans-serif; }
+.rescuer-marker-face img { width: 100%; height: 100%; object-fit: cover; }
+.rescuer-marker.is-stale .rescuer-marker-face { border-color: rgb(var(--amber-88-line)); opacity: 0.8; }
+.rescuer-marker.is-lost .rescuer-marker-face { filter: grayscale(1); opacity: 0.6; }
+.sos-point-marker span { display: block; width: 26px; height: 26px; border: 3px solid rgb(var(--gray-100-line)); border-radius: 50%; background: rgb(var(--red-53-bg)); box-shadow: 0 0 0 6px rgb(var(--red-53) / 0.25); }
+path.sos-route { fill: none; stroke: rgb(var(--green-50-line)); stroke-width: 6px; stroke-opacity: 0.85; stroke-linecap: round; stroke-linejoin: round; }
+.legend-sos { background: rgb(var(--red-53-bg)); }
+.legend-rescuer { background: var(--ui-green-bg); }
+
 /* Nearest centers */
 /* Evacuate now: navigation to the nearest safe center by road */
 .evacuate-now {

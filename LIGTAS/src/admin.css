@@ -115,6 +115,8 @@
 .admin-report-main { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .admin-report-main :is(h2, p, small, span) { overflow-wrap: anywhere; }
 .admin-report-head { display: flex; align-items: center; gap: 10px; }
+/* Marks an open SOS card as seen once on screen (ReportsPanel SeenOnScreen); out of the layout. */
+.seen-probe { position: absolute; width: 1px; height: 1px; overflow: hidden; pointer-events: none; }
 .admin-report-head > div { min-width: 0; }
 .admin-report-head h2 { margin: 0; }
 .admin-report-head small { margin: 0; }

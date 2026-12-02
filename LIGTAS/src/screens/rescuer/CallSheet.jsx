@@ -9,6 +9,7 @@ import { Icon, directionsUrl, reportTypeLabel, reportTypeStyle, timeAgo } from '
 import { centerLoad, centerTitle, hasPin, mayHaveRoom } from '../../lib/centers.js'
 import { priorityLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
+import { acknowledgeOnce } from '../../lib/useAcknowledgeOnView.js'
 
 // A call picked on the field map: where exactly it is and how sure that is,
 // how long it takes to get there by road, who is involved, and the same
@@ -55,6 +56,8 @@ export function CallSheet({ report, myPosition, points, reports, centers = [], i
   const target = [report.latitude, report.longitude]
   const position = positionLine(report, t, lang)
   const isGpsOnly = /^GPS\s/i.test(report.location ?? '')
+  // Opening an SOS here counts as a responder having seen it (SOS tracking).
+  useEffect(() => { acknowledgeOnce(report) }, [report.id])
 
   // The street and barangay, looked up again when the person has moved.
   useEffect(() => {

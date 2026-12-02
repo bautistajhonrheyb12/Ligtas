@@ -97,7 +97,13 @@ import { syncPush } from '../lib/push.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
 
-const nextStage = { Assigned: 'En route', 'En route': 'On scene' }
+const nextStage = { Assigned: 'En route', 'En route': 'On scene', 'On scene': 'In progress' }
+const stageButton = { Assigned: ['rxOnTheWay', 'navigate'], 'En route': ['rxOnScene', 'pin'], 'On scene': ['rxRescueStarted', 'heart'] }
+const stageDone = { 'En route': 'rxMarkedEnRoute', 'On scene': 'rxMarkedOnScene', 'In progress': 'rxMarkedInProgress' }
+// SOS tracking: while sharing on an open SOS, a fresh position is sent at
+// least every 30 seconds even when standing still (checked every 5 seconds).
+const HEARTBEAT_MS = 25000
+const HEARTBEAT_CHECK_MS = 5000
 const URGENCY_FILTERS = ['all', 'Critical', 'Urgent', 'Normal']
 const SEVERITY_KEYS = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
 
@@ -425,6 +431,39 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     }
   }, [])
 
+  // auto: switched on by "I'm on the way" on an SOS (SOS tracking), so the
+  // messages say why.
+  const startSharing = ({ auto = false } = {}) => {
+    if (!navigator.geolocation) {
+      pushToast(tr(auto ? 'rxAutoShareFailed' : 'rxCannotShare'), 'urgent')
+      return
+    }
+    setIsSharingLocation(true)
+    let announced = false
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy }
+        setSharedPosition(coords)
+        if (auto && !announced) {
+          announced = true
+          pushToast(tr('rxAutoShareOn'), 'info')
+        }
+        // Upload at most every 20 seconds to save battery and data.
+        if (Date.now() - lastSharedRef.current > 20000) {
+          lastSharedRef.current = Date.now()
+          shareRescuerLocation(coords).catch((error) => pushToast(error.message, 'urgent'))
+        }
+      },
+      () => {
+        if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
+        watchIdRef.current = null
+        pushToast(tr(auto ? 'rxAutoShareFailed' : 'rxNoLocation'), 'urgent')
+        setIsSharingLocation(false)
+      },
+      { enableHighAccuracy: true, maximumAge: 15000 },
+    )
+  }
+
   const toggleLocationSharing = async () => {
     if (isSharingLocation) {
       if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
@@ -434,28 +473,31 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       pushToast(tr('rxSharingStopped'), 'info')
       return
     }
-    if (!navigator.geolocation) {
-      pushToast(tr('rxCannotShare'), 'urgent')
-      return
-    }
-    setIsSharingLocation(true)
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (position) => {
+    startSharing()
+  }
+
+  // Going to an SOS turns sharing on, so the person can see help coming. The
+  // stage is saved first and never waits for this.
+  const shareForSos = (report) => {
+    if (report.report_type === 'SOS' && !isSharingLocation && watchIdRef.current == null) startSharing({ auto: true })
+  }
+
+  // While sharing and on an open SOS: a fresh position at least every 30 s,
+  // even standing still. A new fix is asked for, so an old one never looks live.
+  const onOpenSos = reports.some((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && report.assigned_to === myId)
+  useEffect(() => {
+    if (!isSharingLocation || !onOpenSos || !navigator.geolocation) return undefined
+    const timer = setInterval(() => {
+      if (Date.now() - lastSharedRef.current < HEARTBEAT_MS) return
+      lastSharedRef.current = Date.now()
+      navigator.geolocation.getCurrentPosition((position) => {
         const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy }
         setSharedPosition(coords)
-        // Upload at most every 20 seconds to save battery and data.
-        if (Date.now() - lastSharedRef.current > 20000) {
-          lastSharedRef.current = Date.now()
-          shareRescuerLocation(coords).catch((error) => pushToast(error.message, 'urgent'))
-        }
-      },
-      () => {
-        pushToast(tr('rxNoLocation'), 'urgent')
-        setIsSharingLocation(false)
-      },
-      { enableHighAccuracy: true, maximumAge: 15000 },
-    )
-  }
+        shareRescuerLocation(coords).catch(() => {})
+      }, () => {}, { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 })
+    }, HEARTBEAT_CHECK_MS)
+    return () => clearInterval(timer)
+  }, [isSharingLocation, onOpenSos])
 
   // Stop sharing first so operations never sees a team that has signed off.
   const signOut = async () => {
@@ -604,7 +646,11 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const startedNavigation = (report) => {
     if (isMyCall(report) && report.response_stage === 'Assigned') {
       applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: 'En route' }))
-        .then((ok) => ok && pushToast(tr('rxMarkedEnRoute'), 'success'))
+        .then((ok) => {
+          if (!ok) return
+          pushToast(tr('rxMarkedEnRoute'), 'success')
+          shareForSos(report)
+        })
     }
   }
   const markOnScene = async (report) => {
@@ -614,8 +660,15 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   }
   // The call being navigated to, with its latest stage.
   const navReport = navTarget && (reports.find((report) => report.id === navTarget.id) ?? navTarget)
-  const advance = (report) => applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: nextStage[report.response_stage ?? 'Assigned'] }))
-    .then((ok) => ok && pushToast(tr(nextStage[report.response_stage ?? 'Assigned'] === 'En route' ? 'rxMarkedEnRoute' : 'rxMarkedOnScene'), 'success'))
+  const advance = (report) => {
+    const next = nextStage[report.response_stage ?? 'Assigned']
+    return applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: next }))
+      .then((ok) => {
+        if (!ok) return
+        pushToast(tr(stageDone[next]), 'success')
+        if (next === 'En route') shareForSos(report)
+      })
+  }
   const openResolve = (report) => {
     setResolvingReport(report)
     setResolutionNote('')
@@ -707,14 +760,14 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       {navigate}
       {nextStage[stage]
         ? <button type="button" class="rx-btn rx-btn--stage" disabled={isBusy} onClick={() => advance(report)}>
-          {isBusy ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name={stage === 'Assigned' ? 'navigate' : 'pin'} size={18} />}
-          {stage === 'Assigned' ? t('rxOnTheWay') : t('rxOnScene')}
+          {isBusy ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name={stageButton[stage][1]} size={18} />}
+          {t(stageButton[stage][0])}
         </button>
         : <button type="button" class="rx-btn rx-btn--resolve" disabled={isBusy} onClick={() => openResolve(report)}>
           <Icon name="check" size={18} /> {t('rxMarkResolved')}
         </button>}
       <div class="rx-call-secondary">
-        {stage !== 'On scene' && <button type="button" class="rx-link-button" onClick={() => openResolve(report)}>{t('rxResolveNow')}</button>}
+        {stage !== 'In progress' && <button type="button" class="rx-link-button" onClick={() => openResolve(report)}>{t('rxResolveNow')}</button>}
         <button type="button" class="rx-link-button rx-link-button--muted" disabled={isBusy} onClick={() => release(report)}>
           {t('rxReturnCall')}
         </button>
@@ -994,7 +1047,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       initialPosition={myPosition}
       onStart={() => startedNavigation(navReport)}
       lang={lang}
-      arrivalAction={isMyCall(navReport) && navReport.response_stage !== 'On scene' ? { label: t('rxMarkOnScene'), run: () => markOnScene(navReport) } : null}
+      arrivalAction={isMyCall(navReport) && !['On scene', 'In progress'].includes(navReport.response_stage) ? { label: t('rxMarkOnScene'), run: () => markOnScene(navReport) } : null}
       onClose={() => setNavTarget(null)}
     />}
     {confirmDialog}

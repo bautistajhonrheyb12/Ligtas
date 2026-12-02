@@ -13,10 +13,11 @@ export const RESPONSE_STEPS = [
   { id: 'accepted', label: 'Accepted' },
   { id: 'enroute', label: 'En route' },
   { id: 'onscene', label: 'On scene' },
+  { id: 'inprogress', label: 'Rescuing' },
   { id: 'resolved', label: 'Resolved' },
 ]
 
-const STAGE_STEP = { Assigned: 'accepted', 'En route': 'enroute', 'On scene': 'onscene' }
+const STAGE_STEP = { Assigned: 'accepted', 'En route': 'enroute', 'On scene': 'onscene', 'In progress': 'inprogress' }
 
 export function responseStep(report) {
   if (report.status === 'Resolved') return 'resolved'

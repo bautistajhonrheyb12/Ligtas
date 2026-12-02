@@ -1,0 +1,122 @@
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { getMySosResponder, getTrackedRescuerPosition, isSosAcknowledged, onRealtimeRecovered, subscribeToTable } from './supabase.js'
+import { requestRoutes } from './routing.js'
+import { distanceM } from './navigation.js'
+import { citizenPoint, positionFreshness, resolvedSosToShow, routeDue, sosTimeline, trackedSos } from './sosTracking.js'
+import { useOnlineStatus } from './ui.jsx'
+
+// Redraws the freshness ("Last seen 3 min ago") while nothing else changes.
+const TICK_MS = 15000
+
+// Everything the citizen's SOS panel and map need about their own open SOS:
+// mode ('waiting' | 'tracking' | 'resolved' | null), the report, its timeline,
+// the rescuer (name, photo), their position and how fresh it is, the citizen's
+// point, the route (or straight-line distance) and whether the phone is offline.
+// The rescuer's position arrives through live updates, which the database only
+// sends to the person whose open SOS that rescuer is on.
+export function useSosTracking({ reports }) {
+  const isOnline = useOnlineStatus()
+  const [tick, setTick] = useState(0)
+  const [closedIds, setClosedIds] = useState([])
+  const [acknowledged, setAcknowledged] = useState(false)
+  const [responder, setResponder] = useState(null)
+  const [position, setPosition] = useState(null)
+  const [route, setRoute] = useState(null)
+  const lastRouteRef = useRef(null)
+  const routeRequestRef = useRef(0)
+  const routeAbortRef = useRef(null)
+
+  const now = Date.now()
+  const open = trackedSos(reports)
+  const report = open ?? resolvedSosToShow(reports, now, closedIds)
+  const openId = open?.id ?? null
+  const rescuerId = open?.assigned_to ?? null
+  const mode = !report ? null : !open ? 'resolved' : rescuerId ? 'tracking' : 'waiting'
+
+  useEffect(() => {
+    if (!report) return undefined
+    const timer = setInterval(() => setTick((count) => count + 1), TICK_MS)
+    return () => clearInterval(timer)
+  }, [Boolean(report)])
+
+  // Whether a responder has had the SOS on screen.
+  useEffect(() => {
+    setAcknowledged(false)
+    if (!openId) return undefined
+    let alive = true
+    const load = () => isSosAcknowledged(openId).then((yes) => { if (alive && yes) setAcknowledged(true) }, () => {})
+    load()
+    const stop = subscribeToTable('report_events', (change) => {
+      if (change.new?.report_id === openId && change.new?.action === 'Acknowledged') setAcknowledged(true)
+    })
+    const stopRecovered = onRealtimeRecovered(load)
+    return () => { alive = false; stop(); stopRecovered() }
+  }, [openId])
+
+  // The rescuer and their position, while the SOS is open and assigned.
+  useEffect(() => {
+    setResponder(null)
+    setPosition(null)
+    setRoute(null)
+    lastRouteRef.current = null
+    if (!openId || !rescuerId) return undefined
+    let alive = true
+    const abort = new AbortController()
+    routeAbortRef.current = abort
+    const loadResponder = () => getMySosResponder(openId).then((found) => { if (alive) setResponder(found) }, () => {})
+    const loadPosition = () => getTrackedRescuerPosition(rescuerId).then((found) => { if (alive) setPosition(found) }, () => {})
+    loadResponder()
+    loadPosition()
+    const stop = subscribeToTable('rescuer_locations', (change) => {
+      if (change.eventType === 'DELETE') {
+        if (change.old?.rescuer_id === rescuerId) setPosition(null)
+        return
+      }
+      const row = change.new
+      if (row?.rescuer_id === rescuerId) setPosition({ latitude: row.latitude, longitude: row.longitude, accuracy_m: row.accuracy_m, updated_at: row.updated_at })
+    })
+    const stopRecovered = onRealtimeRecovered(() => { loadResponder(); loadPosition() })
+    return () => { alive = false; abort.abort(); stop(); stopRecovered() }
+  }, [openId, rescuerId])
+
+  const citizen = open ? citizenPoint(open, now) : null
+  const freshness = positionFreshness(position?.updated_at, now)
+  const usable = mode === 'tracking' && position && citizen && (freshness.state === 'live' || freshness.state === 'stale')
+
+  // The route, asked for no more often than routeDue allows. A newer position
+  // does not cancel a request already on its way; only leaving the SOS does.
+  useEffect(() => {
+    if (!usable || !isOnline || !routeDue(lastRouteRef.current, position, Date.now())) return
+    lastRouteRef.current = { at: Date.now(), latitude: position.latitude, longitude: position.longitude }
+    const request = ++routeRequestRef.current
+    const signal = routeAbortRef.current?.signal
+    requestRoutes({ origin: [position.latitude, position.longitude], destination: [citizen.latitude, citizen.longitude], alternatives: 0, signal })
+      .then((routes) => {
+        if (request !== routeRequestRef.current || signal?.aborted) return
+        setRoute({ distanceM: routes[0].distanceM, durationS: routes[0].timeS, coords: routes[0].coords, straight: false })
+      })
+      .catch(() => {
+        if (request !== routeRequestRef.current || signal?.aborted) return
+        setRoute({ distanceM: null, durationS: null, coords: null, straight: true })
+      })
+  }, [usable, isOnline, position?.latitude, position?.longitude, position?.updated_at, citizen?.latitude, citizen?.longitude, tick])
+
+  // A straight-line distance follows the rescuer at once; a road route is
+  // only as new as its last request.
+  const shownRoute = !usable || !route ? null
+    : route.straight ? { ...route, distanceM: distanceM([position.latitude, position.longitude], [citizen.latitude, citizen.longitude]) }
+    : route
+
+  return {
+    mode,
+    report,
+    timeline: report ? sosTimeline(report, { acknowledged }) : [],
+    responder: mode === 'tracking' ? responder : null,
+    position: mode === 'tracking' ? position : null,
+    freshness,
+    citizen,
+    route: shownRoute,
+    offline: !isOnline,
+    close: () => report && setClosedIds((ids) => [...ids, report.id]),
+  }
+}

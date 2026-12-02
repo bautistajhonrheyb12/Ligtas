@@ -1369,6 +1369,56 @@ export async function getRescuerLocations() {
 }
 
 // ---------------------------------------------------------------------------
+// SOS tracking (docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md)
+// ---------------------------------------------------------------------------
+// The database lets the person who sent an open SOS see only the rescuer
+// assigned to it (20261203090000_sos_tracking.sql); anyone else gets nothing.
+
+// The rescuer on my open SOS: { rescuerId, name, photoUrl }, or null.
+export async function getMySosResponder(reportId) {
+  const { data, error } = await requireClient().rpc('my_sos_responder', { report: reportId })
+  if (error) throw new Error(`Could not load your rescuer: ${error.message}`)
+  const row = data?.[0]
+  if (!row) return null
+  let photoUrl = null
+  if (row.avatar_path) {
+    // Downloaded rather than linked, so it still shows if the signal drops.
+    const { data: photo } = await requireClient().storage.from(AVATAR_BUCKET).download(row.avatar_path)
+    photoUrl = photo ? await blobToDataUrl(photo).catch(() => null) : null
+  }
+  return { rescuerId: row.rescuer_id, name: (row.display_name ?? '').trim() || null, photoUrl }
+}
+
+// That rescuer's latest position, or null when they are not sharing it.
+export async function getTrackedRescuerPosition(rescuerId) {
+  const { data, error } = await requireClient()
+    .from('rescuer_locations')
+    .select('latitude, longitude, accuracy_m, updated_at')
+    .eq('rescuer_id', rescuerId)
+    .maybeSingle()
+  if (error) throw new Error(`Could not load the rescuer's location: ${error.message}`)
+  return data ?? null
+}
+
+// Whether a responder has already had my SOS on screen.
+export async function isSosAcknowledged(reportId) {
+  const { data, error } = await requireClient()
+    .from('report_events')
+    .select('id')
+    .eq('report_id', reportId)
+    .eq('action', 'Acknowledged')
+    .limit(1)
+  if (error) throw new Error(`Could not check your SOS: ${error.message}`)
+  return data.length > 0
+}
+
+// Records, once, that a rescuer or admin has had this SOS on screen.
+export async function acknowledgeReport(reportId) {
+  const { error } = await requireClient().rpc('acknowledge_report', { report: reportId })
+  if (error) throw new Error(`Could not record that the report was seen: ${error.message}`)
+}
+
+// ---------------------------------------------------------------------------
 // Priority rescue (persons with disability, pregnant, children, seniors)
 // ---------------------------------------------------------------------------
 // Proofs are sensitive personal information: kept in a private bucket that

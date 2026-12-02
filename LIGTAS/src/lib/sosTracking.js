@@ -1,0 +1,96 @@
+// SOS tracking: the rules behind the citizen's "help is on the way" panel.
+// Pure functions (no browser or map), so they can be tested on their own.
+// Thresholds come from docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md.
+import { distanceM } from './navigation.js'
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+// The rescuer's position: "Live" up to a minute old, "Last seen" up to ten.
+const LIVE_MS = MINUTE
+const STALE_MS = 10 * MINUTE
+// The citizen's own live position counts for two minutes.
+const CITIZEN_LIVE_MS = 2 * MINUTE
+// A new route after 150 m or 2 minutes, never more often than every 30 s.
+const ROUTE_MOVE_M = 150
+const ROUTE_EVERY_MS = 2 * MINUTE
+const ROUTE_GAP_MS = 30 * SECOND
+// A resolved SOS stays on the panel for at most ten minutes.
+const RESOLVED_SHOWN_MS = 10 * MINUTE
+
+const OPEN_STAGES = ['Assigned', 'En route', 'On scene', 'In progress']
+
+export const SOS_STEPS = ['submitted', 'acknowledged', 'assigned', 'enRoute', 'arrived', 'inProgress', 'resolved']
+
+const isOpenSos = (report) => report?.report_type === 'SOS' && report.status === 'Verified'
+const newestFirst = (a, b) => new Date(b.created_at) - new Date(a.created_at)
+
+// The seven steps for one SOS. Before a rescuer is assigned, "current" is the
+// step being waited for; afterwards it is the step reached.
+export function sosTimeline(report, { acknowledged = false } = {}) {
+  const resolved = report.status === 'Resolved'
+  const assigned = Boolean(report.assigned_to)
+  const stage = report.response_stage
+  const reached = {
+    submitted: true,
+    acknowledged: resolved || assigned || acknowledged,
+    assigned: resolved || assigned,
+    enRoute: resolved || ['En route', 'On scene', 'In progress'].includes(stage),
+    arrived: resolved || ['On scene', 'In progress'].includes(stage),
+    inProgress: resolved || stage === 'In progress',
+    resolved,
+  }
+  const done = SOS_STEPS.filter((key) => reached[key])
+  const current = assigned || resolved ? done[done.length - 1] : SOS_STEPS.find((key) => !reached[key])
+  return SOS_STEPS.map((key) => ({ key, done: reached[key], current: key === current }))
+}
+
+// How old the rescuer's position is: live, stale (with minutes), lost or none.
+export function positionFreshness(updatedAt, now = Date.now()) {
+  if (!updatedAt) return { state: 'none', minutes: null }
+  const age = Math.max(0, now - new Date(updatedAt).getTime())
+  const minutes = Math.floor(age / MINUTE)
+  if (age <= LIVE_MS) return { state: 'live', minutes: 0 }
+  if (age <= STALE_MS) return { state: 'stale', minutes: Math.max(1, minutes) }
+  return { state: 'lost', minutes }
+}
+
+// Where the person is: their live position while it is fresh, otherwise
+// where they sent the SOS from.
+export function citizenPoint(report, now = Date.now()) {
+  const liveAge = report.live_updated_at ? now - new Date(report.live_updated_at).getTime() : Infinity
+  if (report.live_latitude != null && report.live_longitude != null && liveAge <= CITIZEN_LIVE_MS) {
+    return { latitude: report.live_latitude, longitude: report.live_longitude, accuracy: report.live_accuracy ?? null, isLive: true }
+  }
+  if (report.latitude != null && report.longitude != null) {
+    return { latitude: report.latitude, longitude: report.longitude, accuracy: report.location_accuracy ?? null, isLive: false }
+  }
+  return null
+}
+
+// Whether to ask the route service again. last = { at, latitude, longitude } of
+// the rescuer when the previous route was asked for (null before the first).
+export function routeDue(last, rescuer, now = Date.now()) {
+  if (!last) return true
+  const elapsed = now - last.at
+  if (elapsed < ROUTE_GAP_MS) return false
+  if (elapsed >= ROUTE_EVERY_MS) return true
+  return distanceM([last.latitude, last.longitude], [rescuer.latitude, rescuer.longitude]) > ROUTE_MOVE_M
+}
+
+// The SOS the panel follows: the newest open one with a rescuer, else the
+// newest open one.
+export function trackedSos(reports) {
+  const open = reports.filter(isOpenSos).sort(newestFirst)
+  return open.find((report) => report.assigned_to) ?? open[0] ?? null
+}
+
+// A just-resolved SOS whose "Resolved" card is still shown: resolved within the
+// last ten minutes and not closed by the person.
+export function resolvedSosToShow(reports, now = Date.now(), closedIds = []) {
+  return reports
+    .filter((report) => report.report_type === 'SOS' && report.status === 'Resolved' && report.resolved_at && !closedIds.includes(report.id))
+    .filter((report) => now - new Date(report.resolved_at).getTime() <= RESOLVED_SHOWN_MS)
+    .sort((a, b) => new Date(b.resolved_at) - new Date(a.resolved_at))[0] ?? null
+}
+
+export const isTrackingStage = (stage) => OPEN_STAGES.includes(stage)

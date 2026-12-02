@@ -55,6 +55,8 @@ import { MyReports } from './citizen/MyReports.jsx'
 import { PreparePanel } from './citizen/PreparePanel.jsx'
 import { PriorityQuestion } from './citizen/Priority.jsx'
 import { useSosLiveShare } from '../lib/useSosLiveShare.js'
+import { useSosTracking } from '../lib/useSosTracking.js'
+import { SosTracking } from './citizen/SosTracking.jsx'
 import { ConfirmAction } from '../components/ConfirmDialog.jsx'
 import { TermsGate } from '../components/TermsGate.jsx'
 import { LEGAL_VERSION, needsTermsAcceptance } from '../lib/legal.js'
@@ -128,6 +130,8 @@ export function CitizenDashboard({ onSignOut }) {
   const isOutsideArea = Boolean(userPosition) && !isInsideSantaMaria(userPosition.latitude, userPosition.longitude)
   // After an SOS, the phone keeps sharing where the person is with rescuers.
   const sosLive = useSosLiveShare({ reports: myReports, position: userPosition, isOnline })
+  // The rescuer coming to the person's open SOS (panel below and on the map).
+  const sosTracking = useSosTracking({ reports: myReports })
   // Keeps this phone's notifications (if turned on) linked to this sign-in and language.
   useEffect(() => { syncPush(lang) }, [lang])
   const [focusTarget, setFocusTarget] = useState(null)
@@ -456,7 +460,7 @@ export function CitizenDashboard({ onSignOut }) {
     </header>
     <div class="map-section">
       <div class={`map-frame${isMapFullscreen ? ' is-fullscreen' : ''}`}>
-        <CitizenMap points={points} centers={centers} userPosition={isOutsideArea ? null : userPosition} focusTarget={focusTarget} locationError={livePosition.error} isLocating={isLocating} onLocate={locateMe} isFullscreen={isMapFullscreen} t={t} lang={lang} onNavigateCenter={(center) => setNavTarget(center)} onCenterDetails={(center) => { setCentersFocus(center.id); setDialog('centers') }} />
+        <CitizenMap points={points} centers={centers} userPosition={isOutsideArea ? null : userPosition} focusTarget={focusTarget} locationError={livePosition.error} isLocating={isLocating} onLocate={locateMe} isFullscreen={isMapFullscreen} t={t} lang={lang} onNavigateCenter={(center) => setNavTarget(center)} onCenterDetails={(center) => { setCentersFocus(center.id); setDialog('centers') }} tracking={sosTracking} />
       </div>
     </div>
 
@@ -510,6 +514,7 @@ export function CitizenDashboard({ onSignOut }) {
         <OfflineBanner isOnline={isOnline} label={t('offline')} />
 
         {activeTab === 'home' && <>
+          <SosTracking tracking={sosTracking} t={t} />
           {sosLive.sharing && <div class="sos-live-banner" role="status">
             <span class="sos-live-dot" aria-hidden="true" />
             <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt, lang).toLowerCase() })}</small></span>

@@ -594,7 +594,7 @@ export function AlertList({ alerts, loading, error, onEnd, onDelete, lang = 'en'
 // Activity log
 // ---------------------------------------------------------------------------
 
-const actionTone = { 'SOS sent': 'red', Rejected: 'red', Verified: 'blue', Assigned: 'amber', 'En route': 'amber', 'On scene': 'amber', Resolved: 'green', Submitted: 'violet', Cancelled: 'violet', Unassigned: 'amber' }
+const actionTone = { 'SOS sent': 'red', Rejected: 'red', Verified: 'blue', Assigned: 'amber', 'En route': 'amber', 'On scene': 'amber', 'In progress': 'amber', Acknowledged: 'blue', Resolved: 'green', Submitted: 'violet', Cancelled: 'violet', Unassigned: 'amber' }
 const citizenActions = ['Submitted', 'SOS sent', 'Cancelled']
 
 // One line per event. The actions are stored in English; each language has a

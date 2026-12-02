@@ -81,7 +81,7 @@ export function assignQuestion(report, nextTeamId, teamName, lang = 'en') {
   const t = (key, vars) => translate(lang, key, vars)
   if (!report.assigned_to || report.assigned_to === nextTeamId) return null
   // The stage as stored ("En route"), or in Filipino by its step.
-  const stage = lang === 'tl' ? translate(lang, 'steps')[{ 'En route': 'enroute', 'On scene': 'onscene' }[report.response_stage] ?? 'accepted'] : report.response_stage ?? 'Assigned'
+  const stage = lang === 'tl' ? translate(lang, 'steps')[{ 'En route': 'enroute', 'On scene': 'onscene', 'In progress': 'inprogress' }[report.response_stage] ?? 'accepted'] : report.response_stage ?? 'Assigned'
   return nextTeamId
     ? {
       ...common(lang),
