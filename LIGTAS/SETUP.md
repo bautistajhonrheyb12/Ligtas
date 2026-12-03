@@ -177,6 +177,13 @@ deploy `send-push` again (section 14) so updates are notified. Until it is run,
 pressing SOS again still opens the open SOS, but **Send update** says the database
 needs updating and offers the call; nothing else changes.
 
+`20261203120000_report_checks.sql` marks messages that look like a test, a prank,
+random typing, the same person repeating themselves, or a copy of someone else's
+report (`content_flags`, for staff; nothing is refused), and keeps where a report's
+photo came from (`photo_source`, `photo_taken_at`). See section 10, *Message checks
+and photo source*. Until it is run, reports are sent without these and staff see no
+"Check first" line.
+
 Apply every migration, in order. Screens built for a newer migration than the
 database has fail with a "column does not exist" error, except the last five
 above (the inventory and its locations need the details migration).
@@ -408,6 +415,44 @@ it relies on Supabase passing on Cloudflare's country header. IP location is nev
 used to block anyone. Mobile networks in the Philippines put thousands of people
 behind one IP address, and an IP block during a typhoon could cut off a barangay.
 Only a one-way hash of the IP is stored, to spot one person using several accounts.
+
+The database allows about 540 m of slack at the border for GPS error, and the app
+uses the same rule (`inServiceArea()` in `lib/santaMaria.js`) wherever a GPS position
+decides something, so someone just over the border is treated alike on both. Map
+pins stay strictly inside. When an SOS's position is outside, the confirmation and
+the "sent" screen tell the person their SOS is still sent but LIGTAS rescuers may
+not reach them, with a **Call 911** link (the national emergency hotline,
+Executive Order No. 56, 2018) next to the MDRRMO call.
+
+### Message checks and photo source
+
+Migration `20261203120000_report_checks.sql`. Before each report the database sets
+`content_flags`, which staff see on admin and rescuer cards as **Check first:** …
+Nothing is ever refused or hidden for them; the app cannot set or change them.
+
+| Flag | When |
+|---|---|
+| test | only test words ("test123", "testing lang po") or a test phrase ("this is a test", "pa-test") |
+| prank | "joke lang", "biro lang", "charot", "chos", "just kidding", "jk", "prank", "hahaha", "lol" |
+| gibberish | keyboard runs ("asdf", "qwerty"), six consonants in a row, or words of 4+ letters with almost no vowels |
+| repeated | the same person's third identical message within 24 hours |
+| copied | the same message (15+ characters) as another person's report within 24 hours |
+
+Short messages, spelling, text-speak ("pls hlp kmi d2") and missing words are never
+flagged, and the app's default SOS text never counts as repeated or copied. To try
+a message: `select public.message_flags('your text');` in the SQL Editor.
+
+Report photos are camera first: **Take photo** opens the camera and **Choose from
+gallery instead** is the smaller second option. A photo counts as taken live only
+if it came from Take photo and the file is from the last 10 minutes; anything else
+is saved as `gallery`. Staff see "Photo taken with the camera at 5:22 PM" or "Photo
+from the gallery (not taken live)". A photo stays optional (someone may not be able
+to take one safely) and SOS never asks for one.
+
+The SOS confirmation is the brief's **Emergency SOS Confirmation**: a short warning
+that false emergency requests divert rescuers and may lead to account restrictions
+or legal consequences, with **Cancel** and **Confirm and Send SOS**. It replaces the
+earlier confirmation, so sending an SOS still takes one tap after opening it.
 
 ### Tamper detection (signatures)
 

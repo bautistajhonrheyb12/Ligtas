@@ -539,6 +539,18 @@ path.sos-route { fill: none; stroke: rgb(var(--green-50-line)); stroke-width: 6p
 .photo-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .photo-button:focus-within { outline: 3px solid rgb(var(--green-50-line) / 0.3); }
 .photo-remove { border: 0; color: rgb(var(--red-51-text)); background: transparent; font-size: 12px; font-weight: 800; }
+/* Camera first: the gallery is a smaller second choice, labelled for staff. */
+.photo-actions { flex-wrap: wrap; }
+.photo-gallery-button { position: relative; display: inline-flex; min-height: 44px; align-items: center; padding: 0 4px; color: var(--ui-green-text); font-size: 13px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.photo-gallery-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.photo-gallery-button:focus-within { outline: 3px solid rgb(var(--green-50-line) / 0.3); border-radius: 6px; }
+.photo-source { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-green-text); font-size: 13px; font-weight: 700; }
+.photo-source.is-gallery { color: rgb(var(--amber-48-text)); }
+.photo-hint { margin: 0; color: var(--ui-muted); font-size: 12px; line-height: 1.45; }
+/* The SOS confirmation: outside the area LIGTAS serves. */
+p.sos-outside { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 9px 11px; border: 1px solid rgb(var(--amber-88-line)); border-radius: 10px; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); font-size: 13px; font-weight: 600; line-height: 1.45; }
+p.sos-outside .ui-icon { flex: 0 0 auto; margin-top: 2px; }
+p.sos-outside a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: inherit; font-weight: 800; }
 .report-extra {
   display: grid;
   gap: 8px;

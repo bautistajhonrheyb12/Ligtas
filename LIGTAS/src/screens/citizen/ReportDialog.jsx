@@ -13,6 +13,8 @@ import { rescueHotline } from '../../lib/hotlines.js'
 const OTHER_MAX = 60
 // Photos are resized before upload, so only reject files too big to process on a phone.
 const MAX_PHOTO_BYTES = 25 * 1024 * 1024
+// A photo from Take photo counts as taken live if the file is this recent.
+const LIVE_PHOTO_MS = 10 * 60 * 1000
 
 // limit: a report limit already reached (lib/limits.js); the form is replaced
 // by an explanation, with SOS and the hotline for emergencies.
@@ -30,6 +32,9 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
   const [locateStatus, setLocateStatus] = useState({ state: 'idle', message: '' })
   const [photoFile, setPhotoFile] = useState(null)
   const [photoPreview, setPhotoPreview] = useState('')
+  // Where the photo came from: 'camera' (Take photo, just taken) or 'gallery'.
+  const [photoSource, setPhotoSource] = useState(null)
+  const [photoTakenAt, setPhotoTakenAt] = useState(null)
   const [peopleAffected, setPeopleAffected] = useState('')
   const [vulnerablePeople, setVulnerablePeople] = useState(false)
   const [inDanger, setInDanger] = useState(false)
@@ -127,7 +132,10 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     }
   }
 
-  const choosePhoto = (event) => {
+  // Camera first: a photo counts as taken live only when it came from Take photo
+  // and the file is from the last few minutes; anything else is from the
+  // gallery, which is accepted and shown to staff as such.
+  const choosePhoto = (event, via) => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
     if (!file) return
@@ -136,8 +144,17 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
       return
     }
     setError('')
+    const isLive = via === 'camera' && Math.abs(Date.now() - file.lastModified) < LIVE_PHOTO_MS
     setPhotoFile(file)
+    setPhotoSource(isLive ? 'camera' : 'gallery')
+    setPhotoTakenAt(isLive ? new Date(file.lastModified).toISOString() : null)
     setPhotoPreview(URL.createObjectURL(file))
+  }
+  const removePhoto = () => {
+    setPhotoFile(null)
+    setPhotoPreview('')
+    setPhotoSource(null)
+    setPhotoTakenAt(null)
   }
 
   const chooseType = (type) => {
@@ -167,6 +184,8 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
       locationSource: position?.source ?? null,
       locationAccuracy: position?.source === 'gps' ? position.accuracy ?? null : null,
       photoFile,
+      photoSource,
+      photoTakenAt,
       priority: inDanger ? 'Urgent' : 'Normal',
       peopleAffected: peopleAffected === '' ? null : Number(peopleAffected),
       vulnerablePeople,
@@ -291,13 +310,19 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
         <div class="photo-field">
           <span class="photo-field-label">{t('photoLabel')}</span>
           {photoPreview && <img class="photo-preview" src={photoPreview} alt="" />}
+          {photoFile && <p class={`photo-source is-${photoSource}`}><Icon name={photoSource === 'camera' ? 'check' : 'info'} size={14} /> {t(photoSource === 'camera' ? 'photoTakenNow' : 'photoFromGallery')}</p>}
           <div class="photo-actions">
             <label class="secondary-action photo-button">
-              <Icon name="camera" size={18} /> {photoFile ? t('changePhoto') : t('addPhoto')}
-              <input type="file" accept="image/*" onChange={choosePhoto} />
+              <Icon name="camera" size={18} /> {photoFile ? t('retakePhoto') : t('takePhoto')}
+              <input class="photo-camera-input" type="file" accept="image/*" capture="environment" onChange={(event) => choosePhoto(event, 'camera')} />
             </label>
-            {photoFile && <button type="button" class="photo-remove" onClick={() => { setPhotoFile(null); setPhotoPreview('') }}>{t('removePhoto')}</button>}
+            <label class="photo-gallery-button">
+              {t('chooseFromGallery')}
+              <input class="photo-gallery-input" type="file" accept="image/*" onChange={(event) => choosePhoto(event, 'gallery')} />
+            </label>
+            {photoFile && <button type="button" class="photo-remove" onClick={removePhoto}>{t('removePhoto')}</button>}
           </div>
+          <p class="photo-hint">{t('photoHint')}</p>
         </div>
 
         <div class="report-extra">

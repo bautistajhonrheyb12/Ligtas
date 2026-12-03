@@ -1,3 +1,8 @@
+// For someone outside Santa Maria, where the town's teams may not reach: the
+// national Emergency 911 hotline (Executive Order No. 56, s. 2018). Kept apart
+// from the town's list below.
+export const nationalEmergency = { name: 'Emergency 911', number: '911', display: '911' }
+
 // Emergency numbers shown to citizens and on the About page: only the
 // Municipality of Santa Maria's verified hotlines, from its official
 // "Emergency Hotlines" poster. Check them against the LGU's latest list from

@@ -10,6 +10,7 @@ import { centerLoad, centerTitle, hasPin, mayHaveRoom } from '../../lib/centers.
 import { priorityLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
 import { acknowledgeOnce } from '../../lib/useAcknowledgeOnView.js'
+import { ContentFlagsNote } from '../../components/ReportChecks.jsx'
 
 // A call picked on the field map: where exactly it is and how sure that is,
 // how long it takes to get there by road, who is involved, and the same
@@ -128,6 +129,7 @@ export function CallSheet({ report, myPosition, points, reports, centers = [], i
     </div>
 
     {isTampered && <p class="integrity-warning" role="alert"><Icon name="alert" size={15} /><span><b>{t('rxTampered')}</b> {t('rxTamperedShort')}</span></p>}
+    <ContentFlagsNote report={report} lang={lang} />
     {report.location_flag && <p class="location-warning" role="note"><Icon name="alert" size={15} /><span><b>{t('rxCheckFirst')}</b> {report.location_flag}. {t('rxCheckFirstText')}</span></p>}
 
     {(report.priority_needs?.length || report.priority_pending?.length || report.people_affected > 0) ? <div class="rx-call-tags">

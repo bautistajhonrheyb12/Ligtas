@@ -9,6 +9,7 @@ import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
 import { availabilityLabel, availabilityOf, outcomeLabel, priorityLabel, responseStepLabel } from '../../lib/rescue.js'
 import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
+import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 
 // Placed in an open SOS card: once the card has been on screen for 2 s, the
 // person who sent the SOS is told a responder has seen it (SOS tracking).
@@ -234,6 +235,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         {report.location_flag && <p class="location-warning" role="note">
           <Icon name="alert" size={14} /><span><b>{t('adLocationCheck')}</b> {report.location_flag}</span>
         </p>}
+        <ContentFlagsNote report={report} lang={lang} />
         {report.repeat_of && report.status !== 'Resolved' && <p class="rx-sos-repeat" role="note">
           <Icon name="alert" size={14} /><span><b>{t('adRepeatSos')}</b> {t('adRepeatSosText')}</span>
         </p>}
@@ -247,6 +249,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           <PriorityTags needs={report.priority_needs} pending={report.priority_pending} lang={lang} />
           {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={13} /> {t('adVulnerable')}</span>}
           {report.photo_path && <ReportPhotoLink path={report.photo_path} lang={lang} />}
+          <PhotoSourceNote report={report} lang={lang} />
           {integrity[report.id] === 'valid' && <span class="is-signed" title={t('adSignedTitle')}><Icon name="shield" size={13} /> {t('adSigned')}</span>}
           {integrity[report.id] === 'unsigned' && <span class="is-unsigned" title={t('adUnsignedTitle')}>{t('adNotSigned')}</span>}
         </div>

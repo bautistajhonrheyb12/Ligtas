@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { distanceM } from './navigation.js'
-import { isInsideSantaMaria } from './santaMaria.js'
+import { inServiceArea } from './santaMaria.js'
 import { shareSosLocation } from './supabase.js'
 
 // After an SOS, while LIGTAS stays open, the phone keeps sending its position
@@ -51,7 +51,7 @@ export function useSosLiveShare({ reports, position, isOnline }) {
       Object.assign(state, { sosId: active.id, lastPoint: null, lastAt: 0 })
       setSavedAt(null)
     }
-    if (position.accuracy > MAX_ACCURACY_M || !isInsideSantaMaria(position.latitude, position.longitude)) return
+    if (position.accuracy > MAX_ACCURACY_M || !inServiceArea(position.latitude, position.longitude)) return
     const point = [position.latitude, position.longitude]
     const moved = state.lastPoint ? distanceM(state.lastPoint, point) : Infinity
     const due = moved >= Math.max(MIN_MOVE_M, Math.min(position.accuracy, 100) / 2) || Date.now() - state.lastAt >= HEARTBEAT_MS

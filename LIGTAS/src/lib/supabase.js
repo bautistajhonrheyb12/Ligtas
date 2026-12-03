@@ -18,8 +18,10 @@ const REPORT_COLUMNS_OTHER = `${REPORT_COLUMNS_LIVE}, report_type_other`
 const REPORT_COLUMNS_OUTCOME = `${REPORT_COLUMNS_OTHER}, resolution_outcome`
 // The same person's earlier SOS, when this one repeats it (one-open-SOS migration).
 const REPORT_COLUMNS_REPEAT = `${REPORT_COLUMNS_OUTCOME}, repeat_of`
-const REPORT_COLUMN_SETS = [REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
-let reportColumns = REPORT_COLUMNS_REPEAT
+// Flags for staff and where the photo came from (report checks migration).
+const REPORT_COLUMNS_CHECKS = `${REPORT_COLUMNS_REPEAT}, content_flags, photo_source, photo_taken_at`
+const REPORT_COLUMN_SETS = [REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
+let reportColumns = REPORT_COLUMNS_CHECKS
 
 const isMissingColumn = (error) => error?.code === '42703' || error?.code === 'PGRST204'
 
@@ -604,6 +606,8 @@ export async function submitIncidentReport({
   longitude = null,
   locationSource = null,
   photoFile = null,
+  photoSource = null,
+  photoTakenAt = null,
   priority = 'Normal',
   peopleAffected = null,
   vulnerablePeople = false,
@@ -630,7 +634,17 @@ export async function submitIncidentReport({
     location_accuracy: latitude != null && locationSource === 'gps' && Number.isFinite(locationAccuracy) ? Math.round(locationAccuracy) : null,
   }
   if (reportType === 'Other' && reportTypeOther) row.report_type_other = reportTypeOther
+  if (photoPath && photoSource) {
+    row.photo_source = photoSource
+    if (photoTakenAt) row.photo_taken_at = photoTakenAt
+  }
   let { data, error } = await client.from('incident_reports').insert(row).select('id')
+  // Before the report checks migration the photo's source is not kept.
+  if (isMissingColumn(error) && /photo_source|photo_taken_at/.test(error.message ?? '')) {
+    delete row.photo_source
+    delete row.photo_taken_at
+    ;({ data, error } = await client.from('incident_reports').insert(row).select('id'))
+  }
   // Before the report categories migration, what an "Others" report is about
   // goes at the start of the notes instead, so it is not lost.
   if (isMissingColumn(error) && row.report_type_other) {

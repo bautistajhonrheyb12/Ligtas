@@ -5,6 +5,7 @@ import { Icon, clockTime, distanceKm, formatDistance, reportTypeLabel, reportTyp
 import { PriorityTags, hasPriority } from '../../components/PriorityTags.jsx'
 import { RESPONSE_STEPS, outcomeLabel, priorityLabel, responseStep, stepLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
+import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 
 // One call as rescuers see it in the queues: what, where, who is involved,
 // how far, who has it and how far along it is, then the actions.
@@ -68,6 +69,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       {report.people_affected > 0 && <span><Icon name="users" size={14} /> {t(report.people_affected === 1 ? 'personCount' : 'peopleCount', { n: report.people_affected })}</span>}
       {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={14} /> {t('rxVulnerable')}</span>}
     </div>}
+    {!isResolved && <ContentFlagsNote report={report} lang={lang} />}
     {report.repeat_of && !isResolved && <p class="rx-sos-repeat" role="note">
       <Icon name="alert" size={15} /><span><b>{t('rxRepeatSos')}</b> {t('rxRepeatSosText')}</span>
     </p>}
@@ -88,6 +90,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
         : <small>{t('rxNoPhoneGiven')}</small>}
     </div>}
     {report.photo_path && <CallPhoto path={report.photo_path} lang={lang} />}
+    <PhotoSourceNote report={report} lang={lang} />
     {report.assigned_to && !isResolved && <p class={`rx-assignment${isMine ? ' is-mine' : ''}`}>
       <Icon name="user" size={14} /> {isMine ? t('you') : staffName(report.assigned_to)}{report.assigned_at ? ` · ${t('rxAcceptedAgo', { time: timeAgo(report.assigned_at, lang).toLowerCase() })}` : ''}
     </p>}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { addSosUpdate, isNetworkError, saveCheckin, shareSosLocation, submitIncidentReport } from '../../lib/supabase.js'
-import { rescueHotline } from '../../lib/hotlines.js'
-import { isInsideSantaMaria } from '../../lib/santaMaria.js'
+import { nationalEmergency, rescueHotline } from '../../lib/hotlines.js'
+import { inServiceArea } from '../../lib/santaMaria.js'
 import { Icon, getCurrentPosition, timeAgo, useDialogFocus } from '../../lib/ui.jsx'
 
 // The map's live location counts if it is this recent.
@@ -61,7 +61,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   // A fix found after an SOS went out without one is added to it straight away.
   useEffect(() => {
     if (!pendingSosId || !position || locationAdded || isAddingLocation.current) return
-    if (!isInsideSantaMaria(position.latitude, position.longitude)) return
+    if (!inServiceArea(position.latitude, position.longitude)) return
     isAddingLocation.current = true
     shareSosLocation({ sosId: pendingSosId, latitude: position.latitude, longitude: position.longitude, accuracy: position.accuracy })
       .then((saved) => { if (saved) setLocationAdded(true) })
@@ -127,7 +127,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       await addSosUpdate(openSos.id, text)
       setUpdate('')
       setUpdateStatus({ key: 'sosUpdateSent' })
-      if (position && isInsideSantaMaria(position.latitude, position.longitude)) {
+      if (position && inServiceArea(position.latitude, position.longitude)) {
         shareSosLocation({ sosId: openSos.id, latitude: position.latitude, longitude: position.longitude, accuracy: position.accuracy }).catch(() => {})
       }
     } catch (updateError) {
@@ -139,6 +139,12 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   }
 
   const needsLocationText = locationState === 'failed'
+  // Outside the area LIGTAS serves (with the database's slack for GPS error):
+  // the SOS still goes out, and the person is told and given 911 as well.
+  const isOutside = Boolean(position) && !inServiceArea(position.latitude, position.longitude)
+  const outsideNote = isOutside && <p class="sos-outside" role="note">
+    <Icon name="alert" size={16} /><span>{t('sosOutside')} <a href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={14} /> {t('sosCall911')}</a></span>
+  </p>
 
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
@@ -170,8 +176,9 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         <button type="button" class="sos-cancel sos-active-close" onClick={onClose}>{t('close')}</button>
       </form>}
       {(phase === 'confirm' || phase === 'sending') && <form onSubmit={send}>
-        <h2 id="sos-title">{t('sosTitle')}</h2>
-        <p id="sos-text">{t('sosText')}</p>
+        <h2 id="sos-title">{t('sosConfirmTitle')}</h2>
+        <p id="sos-text">{t('sosConfirmText')}</p>
+        {outsideNote}
         <div class={`sos-location sos-location--${locationState}`}>
           <Icon name={locationState === 'ready' ? 'check' : 'locate'} size={16} />
           {locationState === 'locating' && t('sosGettingLocation')}
@@ -195,7 +202,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
           <button type="button" class="sos-cancel" onClick={onClose} disabled={phase === 'sending'}>{t('cancel')}</button>
           <button type="submit" class="sos-send" disabled={phase === 'sending'}>
             {phase === 'sending' && <span class="btn-spinner" aria-hidden="true" />}
-            {phase === 'sending' ? t('sosSending') : t('sosSend')}
+            {phase === 'sending' ? t('sosSending') : t('sosConfirmSend')}
           </button>
         </div>
       </form>}
@@ -203,6 +210,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         <h2 id="sos-title">{t('sosButton')}</h2>
         <p id="sos-text">{pendingSosId && !locationAdded ? t(gpsFailedAtSend ? 'sosSentNoLocation' : 'sosSentFindingLocation') : t('sosSent')}</p>
         {locationAdded && <p class="sos-location-added" role="status"><Icon name="check" size={15} /> {t('sosLocationAdded')}</p>}
+        {outsideNote}
         <p class="sos-live-note"><Icon name="locate" size={15} /> {t('sosLiveNote')}</p>
         <div class="sos-actions">
           <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>

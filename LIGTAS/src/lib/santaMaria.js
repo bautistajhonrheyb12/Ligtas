@@ -212,6 +212,36 @@ export const santaMariaBoundary = [
   [14.814082, 120.942513],
 ]
 
+// The database's rule (public.inside_santa_maria): inside the border, or within
+// 0.005° of it (about 540 m) to allow for GPS error near the border. Used
+// wherever a GPS position decides something; map pins stay strictly inside.
+const BORDER_SLACK_DEG = 0.005
+
+function distanceToSegment(x, y, x1, y1, x2, y2) {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const t = dx || dy ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy))) : 0
+  return Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy))
+}
+
+// Degrees from the point to the border (0 inside), measured as the database
+// does: longitude and latitude as plain x and y.
+export function degreesOutsideSantaMaria(latitude, longitude) {
+  if (isInsideSantaMaria(latitude, longitude)) return 0
+  let nearest = Infinity
+  for (let i = 0, j = santaMariaBoundary.length - 1; i < santaMariaBoundary.length; j = i++) {
+    const [latI, lngI] = santaMariaBoundary[i]
+    const [latJ, lngJ] = santaMariaBoundary[j]
+    nearest = Math.min(nearest, distanceToSegment(longitude, latitude, lngJ, latJ, lngI, latI))
+  }
+  return nearest
+}
+
+// True when LIGTAS serves this GPS position (inside, or just over the border).
+export function inServiceArea(latitude, longitude) {
+  return degreesOutsideSantaMaria(latitude, longitude) < BORDER_SLACK_DEG
+}
+
 // Ray casting: true when the point falls inside the municipal boundary.
 export function isInsideSantaMaria(latitude, longitude) {
   let inside = false

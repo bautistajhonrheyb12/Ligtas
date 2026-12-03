@@ -370,6 +370,25 @@ p.location-warning {
 }
 p.location-warning .ui-icon { flex: 0 0 auto; margin-top: 2px; }
 
+/* Report checks: what to check first, and where the photo came from (staff cards) */
+p.content-flags-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid rgb(var(--amber-88-line));
+  border-radius: 10px;
+  color: rgb(var(--amber-48-text));
+  background: rgb(var(--amber-98-bg));
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+p.content-flags-note .ui-icon { flex: 0 0 auto; margin-top: 2px; }
+p.photo-source-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-muted); font-size: 12.5px; font-weight: 600; }
+p.photo-source-note.is-gallery { color: rgb(var(--amber-48-text)); }
+
 /* One open SOS: a repeat from the same person, and the person's updates (rescuer cards) */
 p.rx-sos-repeat {
   display: flex;
