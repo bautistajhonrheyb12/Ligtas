@@ -10,6 +10,8 @@ import { translate } from '../../lib/i18n.js'
 import { availabilityLabel, availabilityOf, outcomeLabel, priorityLabel, responseStepLabel } from '../../lib/rescue.js'
 import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
+import { ConfirmFalseReport } from './StandingPanel.jsx'
+import { SUGGEST_URGENT_AT, corroboration, incidentGroups } from '../../lib/clusters.js'
 
 // Placed in an open SOS card: once the card has been on screen for 2 s, the
 // person who sent the SOS is told a responder has seen it (SOS tracking).
@@ -56,7 +58,9 @@ function ReportPhotoLink({ path, lang }) {
 // Where the top of the page content starts: below the header while it shows.
 const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getBoundingClientRect().bottom ?? 0)
 
-export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', lang = 'en' }) {
+export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, lang = 'en' }) {
+  // Reports of the same incident by different people (lib/clusters.js).
+  const groups = incidentGroups(reports)
   const t = (key, vars) => translate(lang, key, vars)
   const filterLabels = t('adReportFilters')
   const sortLabels = t('adReportSorts')
@@ -236,6 +240,14 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           <Icon name="alert" size={14} /><span><b>{t('adLocationCheck')}</b> {report.location_flag}</span>
         </p>}
         <ContentFlagsNote report={report} lang={lang} />
+        {(() => {
+          const { people } = corroboration(report, groups)
+          if (people < 2) return null
+          const isOpen = report.status === 'Pending' || report.status === 'Verified'
+          return <p class="corroboration-note"><Icon name="users" size={14} /><span>{t('adReportedBy', { n: people })}</span>
+            {isOpen && people >= SUGGEST_URGENT_AT && report.priority === 'Normal' && <button type="button" class="corroboration-urgent" disabled={isBusy} onClick={() => onUpdate(report.id, { priority: 'Urgent' })}>{t('adMarkUrgent')}</button>}
+          </p>
+        })()}
         {report.repeat_of && report.status !== 'Resolved' && <p class="rx-sos-repeat" role="note">
           <Icon name="alert" size={14} /><span><b>{t('adRepeatSos')}</b> {t('adRepeatSosText')}</span>
         </p>}
@@ -276,6 +288,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           </select>
           {report.assigned_to && <small>{responseStepLabel(report, lang)}{report.assigned_at ? ` · ${timeAgo(report.assigned_at, lang)}` : ''}</small>}
         </label>}
+        <ConfirmFalseReport report={report} isConfirmed={falseReportIds.has(report.id)} onConfirm={onConfirmFalse} lang={lang} />
         {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">{t('adByName', { name: staffName(report.assigned_to) })}{report.resolved_at ? ` · ${timeAgo(report.resolved_at, lang)}` : ''}</small>}
         {report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
           <span>{t('adChangeStatus')}</span>

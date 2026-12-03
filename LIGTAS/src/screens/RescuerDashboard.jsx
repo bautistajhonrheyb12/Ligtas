@@ -97,6 +97,7 @@ import { AlertTypeField, alertTypeProblem } from '../components/AlertFields.jsx'
 import { syncPush } from '../lib/push.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
+import { corroboration, incidentGroups } from '../lib/clusters.js'
 
 const nextStage = { Assigned: 'En route', 'En route': 'On scene', 'On scene': 'In progress' }
 const stageButton = { Assigned: ['rxOnTheWay', 'navigate'], 'En route': ['rxOnScene', 'pin'], 'On scene': ['rxRescueStarted', 'heart'] }
@@ -523,6 +524,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   // even standing still. A new fix is asked for, so an old one never looks live.
   const onOpenSos = reports.some((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && report.assigned_to === myId)
   onOpenSosRef.current = onOpenSos
+  // Reports of the same incident by different people (lib/clusters.js).
+  const incidentGroupsNow = incidentGroups(reports)
   // The person's updates on every open SOS on screen, kept current.
   const openSosIds = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
   useEffect(() => {
@@ -938,6 +941,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             onShowOnMap={showOnMap}
             actions={renderActions(report)}
             sosUpdates={sosUpdates[report.id]}
+            corroboration={corroboration(report, incidentGroupsNow)}
             lang={lang}
           />)}
           {!reportsLoading && !reportsLoadError && visibleCalls.length === 0 && <EmptyState icon="shield" title={openReports.length ? t('rxNoMatch') : t('rxAllClear')}>
@@ -963,6 +967,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           staffName={staffName}
           notesFor={(id) => notes[id]}
           sosUpdatesFor={(id) => sosUpdates[id]}
+          corroborationFor={(call) => corroboration(call, incidentGroupsNow)}
           renderActions={renderActions}
           onAddNote={saveFieldNote}
           onShowOnMap={showOnMap}

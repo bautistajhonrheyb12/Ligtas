@@ -389,6 +389,71 @@ p.content-flags-note .ui-icon { flex: 0 0 auto; margin-top: 2px; }
 p.photo-source-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-muted); font-size: 12.5px; font-weight: 600; }
 p.photo-source-note.is-gallery { color: rgb(var(--amber-48-text)); }
 
+/* Same incident reported by several people (admin and rescuer cards) */
+p.corroboration-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; color: var(--ui-ink-text); font-size: 13px; font-weight: 700; }
+p.corroboration-note .ui-icon { color: var(--ui-green-text); }
+.corroboration-urgent { min-height: 36px; padding: 0 12px; border: 1px solid rgb(var(--amber-88-line)); border-radius: 999px; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+
+/* Account standing: the citizen's view (Profile) and banner */
+.standing { display: grid; gap: 14px; }
+.standing-status { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: rgb(var(--green-97-bg)); color: var(--ui-ink-text); }
+.standing-status.is-warning, .standing-status.is-paused { border-color: rgb(var(--amber-88-line)); background: rgb(var(--amber-98-bg)); }
+.standing-status .ui-icon { flex: none; margin-top: 2px; color: var(--ui-green-text); }
+.standing-status.is-warning .ui-icon, .standing-status.is-paused .ui-icon { color: rgb(var(--amber-48-text)); }
+.standing-status strong { display: block; font-size: 15px; }
+.standing-status p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.standing-sos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-weight: 700; }
+.standing-sos a { display: inline-flex; align-items: center; min-height: 44px; color: rgb(var(--red-56-2-text)); font-weight: 800; }
+.standing-group h3 { margin: 0 0 6px; font-size: 14px; }
+.standing-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.standing-list li { display: grid; gap: 2px; padding: 9px 11px; border: 1px solid var(--ui-border-line); border-radius: 10px; font-size: 13.5px; }
+.standing-list li.is-revoked { opacity: .75; text-decoration: line-through; }
+.standing-list li.is-revoked small { text-decoration: none; }
+.standing-note, .standing-loading { margin: 6px 0 0; color: var(--ui-muted); font-size: 13px; line-height: 1.45; }
+.standing-appeal-form { display: grid; gap: 8px; }
+.standing-appeal-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.standing-appeal-form textarea, .standing-appeal-form select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ui-border-line); border-radius: 10px; font: inherit; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); }
+.standing-appeal-send { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; }
+.standing-appeal-status { margin: 0; color: var(--ui-green-text); font-size: 13.5px; font-weight: 700; }
+.standing-appeal-status.is-error { color: rgb(var(--red-56-2-text)); }
+.standing-decided { margin: 6px 0 0; font-size: 13.5px; line-height: 1.45; }
+.standing-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px solid rgb(var(--amber-88-line)); border-radius: 12px; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); font-size: 13.5px; font-weight: 600; }
+.standing-banner span { flex: 1 1 200px; }
+.standing-banner button { min-height: 44px; padding: 0 12px; border: 1px solid currentColor; border-radius: 10px; color: inherit; background: transparent; font: inherit; font-weight: 800; cursor: pointer; }
+
+/* Account standing for admins (Security page) and on report cards */
+.standing-panel { margin-top: 18px; }
+.standing-accounts { display: grid; gap: 12px; }
+.standing-account { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: var(--ui-surface); }
+.standing-account-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.standing-account-head > div { flex: 1 1 200px; display: grid; }
+.standing-account-head small { color: var(--ui-muted); }
+.standing-account-head a { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; color: var(--ui-green-text); font-weight: 700; }
+.standing-level { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); border: 1px solid rgb(var(--amber-88-line)); }
+.standing-level.is-suspended, .standing-level.is-review { color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); border-color: rgb(var(--red-74-line)); }
+.standing-appeal { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: rgb(var(--gray-96-bg)); }
+.standing-appeal p { margin: 0; font-size: 13.5px; line-height: 1.45; }
+.standing-appeal > div, .standing-reason > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.standing-appeal textarea, .standing-reason textarea, .standing-restrict select, .standing-restrict input, .standing-settings input { min-height: 40px; padding: 6px 10px; border: 1px solid var(--ui-border-line); border-radius: 10px; font: inherit; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); }
+.standing-violations { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.standing-violations li { display: grid; gap: 4px; padding: 8px 10px; border-left: 3px solid rgb(var(--amber-88-line)); font-size: 13px; }
+.standing-violations li.is-revoked { opacity: .7; }
+.standing-restrict { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.standing-restrict label, .standing-settings label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 700; }
+.standing-reason { display: grid; gap: 6px; flex: 1 1 100%; }
+.standing-action { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--ui-border-line); border-radius: 10px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.standing-action.is-warning { color: rgb(var(--amber-48-text)); border-color: rgb(var(--amber-88-line)); background: rgb(var(--amber-98-bg)); }
+.standing-action.is-good { color: var(--ui-green-text); border-color: var(--ui-border-line); background: rgb(var(--green-97-bg)); }
+.standing-shared { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--amber-48-text)); font-size: 13px; font-weight: 700; }
+.standing-audit summary { cursor: pointer; font-size: 13px; font-weight: 700; min-height: 32px; }
+.standing-audit ol { display: grid; gap: 4px; margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
+.standing-settings { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 14px; padding: 12px 14px; border: 1px dashed var(--ui-border-line); border-radius: 14px; }
+.standing-settings h3 { flex: 1 1 100%; margin: 0; font-size: 14px; }
+.standing-settings input { width: 80px; }
+.false-report { display: grid; gap: 4px; }
+.false-report small { color: var(--ui-muted); font-size: 12px; }
+p.false-confirmed { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--amber-48-text)); font-size: 12.5px; font-weight: 800; }
+
 /* One open SOS: a repeat from the same person, and the person's updates (rescuer cards) */
 p.rx-sos-repeat {
   display: flex;

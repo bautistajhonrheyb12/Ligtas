@@ -3,6 +3,12 @@ import '../lib/i18n-admin.js'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import {
   clearSecurityFlags,
+  confirmFalseReport,
+  decideAppeal,
+  getAccountStanding,
+  revokeViolation,
+  setAccountRestriction,
+  updateTrustSettings,
   deactivateRescuer,
   endUserSessions,
   deleteAlert,
@@ -61,6 +67,7 @@ import { rejectQuestion } from './admin/reportDecisions.js'
 import { placeReport } from '../lib/callLocation.js'
 import { ReportsPanel, reportSignature } from './admin/ReportsPanel.jsx'
 import { SecurityPanel } from './admin/SecurityPanel.jsx'
+import { StandingPanel } from './admin/StandingPanel.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { syncPush } from '../lib/push.js'
@@ -126,6 +133,9 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [security, setSecurity] = useState({ flags: [], people: [] })
   const [securityLoading, setSecurityLoading] = useState(true)
   const [securityError, setSecurityError] = useState('')
+  // Account standing (trust migration): undefined while loading, null before the migration.
+  const [standing, setStanding] = useState(undefined)
+  const [standingError, setStandingError] = useState('')
   const [networkCountry, setNetworkCountry] = useState(null)
   const [priority, setPriority] = useState({ members: [], loading: true, error: '' })
   const [reviewingId, setReviewingId] = useState(null)
@@ -182,6 +192,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const reloadEvents = useCoalesced(loadEvents)
   const reloadCheckins = useCoalesced(loadCheckins, 1000)
   const reloadSecurity = useCoalesced(loadSecurity)
+  const loadStanding = () => getAccountStanding()
+    .then((data) => { setStanding(data); setStandingError('') })
+    .catch((error) => setStandingError(error))
+  const reloadStanding = useCoalesced(loadStanding)
   const reloadPriority = useCoalesced(loadPriority)
   const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); loadReports() }
   const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
@@ -200,6 +214,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadEvents()
     reloadCheckins()
     reloadSecurity()
+    reloadStanding()
     reloadPriority()
   }, onRealtimeRecovered)
 
@@ -218,6 +233,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadEvents()
     reloadCheckins()
     reloadSecurity()
+    reloadStanding()
     reloadPriority()
     getRequestCountry().then(setNetworkCountry).catch(() => {})
 
@@ -239,6 +255,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('rescuer_locations', () => reloadLocations()),
       subscribeToTable('rescuer_status', () => reloadStatuses()),
       subscribeToTable('security_flags', () => reloadSecurity()),
+      subscribeToTable('account_appeals', (change) => {
+        if (change.eventType === 'INSERT') pushToast(tr('adToastAppeal'), 'info')
+        reloadStanding()
+      }),
+      subscribeToTable('account_restrictions', () => reloadStanding()),
       subscribeToTable('priority_members', (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
         reloadPriority()
@@ -319,6 +340,20 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       reloadAlerts()
     }
   }
+
+  // Account standing: each action is checked and logged by the database.
+  const standingAction = async (run, doneKey) => {
+    await run()
+    showNotice(t(doneKey))
+    loadStanding()
+  }
+  const handleConfirmFalse = (reportId, reason) => standingAction(() => confirmFalseReport(reportId, reason), 'adFalseConfirmedNotice')
+  const handleRevoke = (violationId, reason) => standingAction(() => revokeViolation(violationId, reason), 'adRevokedNotice')
+  const handleRestrict = (userId, level, until, reason) => standingAction(() => setAccountRestriction(userId, level, until, reason), 'adRestrictionNotice')
+  const handleDecide = (appealId, accept, reply) => standingAction(() => decideAppeal(appealId, accept, reply), accept ? 'adAppealAcceptedNotice' : 'adAppealDeclinedNotice')
+  const handleSaveSettings = (values) => standingAction(() => updateTrustSettings(values), 'adSettingsSaved')
+  const falseReportIds = new Set((standing?.violations ?? []).filter((violation) => !violation.revoked_at).map((violation) => violation.report_id))
+  const openAppeals = (standing?.appeals ?? []).filter((appeal) => appeal.status === 'open').length
 
   const handleClearFlags = async (userId) => {
     try {
@@ -415,7 +450,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     { id: 'teams', icon: 'users' },
     { id: 'priority', icon: 'accessible', count: priority.members.filter((member) => member.status === 'pending').length },
     { id: 'analytics', icon: 'chart' },
-    { id: 'security', icon: 'shield', count: flaggedAccounts },
+    { id: 'security', icon: 'shield', count: flaggedAccounts + openAppeals },
   ]
 
   const noticeBanner = notice && <p class={`admin-notice${noticeIsError ? ' is-error' : ''}`} role={noticeIsError ? 'alert' : 'status'}>{notice}</p>
@@ -601,7 +636,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'reports' && <>
         {noticeBanner}
-        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} lang={lang} />
+        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} lang={lang} />
       </>}
 
       {activeTab === 'centers' && <>
@@ -630,6 +665,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'security' && <>
         {noticeBanner}
         <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
+        <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onSaveSettings={handleSaveSettings} lang={lang} />
       </>}
     </div>}
 

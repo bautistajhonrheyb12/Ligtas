@@ -57,6 +57,7 @@ import { PriorityQuestion } from './citizen/Priority.jsx'
 import { useSosLiveShare } from '../lib/useSosLiveShare.js'
 import { useSosTracking } from '../lib/useSosTracking.js'
 import { SOS_FALLBACK_MS } from '../lib/sosTracking.js'
+import { StandingBanner } from '../components/AccountStanding.jsx'
 import { SosTracking } from './citizen/SosTracking.jsx'
 import { ConfirmAction } from '../components/ConfirmDialog.jsx'
 import { TermsGate } from '../components/TermsGate.jsx'
@@ -545,6 +546,7 @@ export function CitizenDashboard({ onSignOut }) {
               icon: 'locate',
             }}>{t('sosLiveStop')}</ConfirmAction>
           </div>}
+          <StandingBanner lang={lang} onOpen={() => setProfileView('standing')} />
           <div class="safety-actions">
             <button type="button" class="sos-trigger" onClick={() => setDialog('sos')}>
               <span class="sos-trigger-icon"><Icon name="sos" size={26} /></span>

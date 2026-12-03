@@ -65,6 +65,11 @@ export const terms = {
           'To stop spam, you can have up to 3 reports waiting for review at a time, and send up to 3 reports every 10 minutes and 10 every 24 hours. SOS has its own limit of 3 every 10 minutes and is never blocked by the report limits. You can upload up to 10 report photos every 10 minutes.',
           'If an account gets three warnings in one day, its ordinary reports are paused until an administrator reviews them.',
           'Every report is digitally signed, so responders can tell if it was changed outside the app.',
+          'Messages that look like a test, a prank, random typing, the same message sent again and again, or text copied from someone else\'s report are marked for administrators to check. Nothing is refused or hidden for this.',
+          'For a report photo, LIGTAS notes whether it was taken with the camera just before sending or chosen from your gallery, so responders know how current it is.',
+          'Each install of LIGTAS keeps a random code on your phone and sends it with your reports. It is not a fingerprint: nothing about your phone is read, and clearing the app\'s data makes a new one. It is used only to notice accounts that misuse LIGTAS, and never blocks a report on its own.',
+          'Reports of the same incident sent by different people close together and at about the same time are grouped, so responders can see how many people reported it.',
+          'While your SOS is open, pressing SOS again opens it so you can add an update, instead of sending another.',
         ] },
         { callout: '**These checks never block an SOS.** If something about it looks wrong, it still goes through, marked so rescuers call you first.', tone: 'info' },
       ] },
@@ -81,6 +86,17 @@ export const terms = {
         ] },
         { p: 'Breaking these rules can lead to removed reports and a paused or closed account. False emergency reports and other unlawful acts may be referred to the proper authorities.' },
         { p: 'Found a security problem? Please tell us privately at {email} instead of testing it further. Thank you for helping keep LIGTAS safe.' },
+      ] },
+      { id: 'standing', title: 'False reports, restrictions and appeals', blocks: [
+        { p: 'Only an administrator can confirm that a report was deliberately false, and they must give a reason. Nothing counts on its own: not a cancelled SOS, an honest mistake, an unverified report or a resolved emergency.' },
+        { list: [
+          'First confirmed false report: a warning.',
+          'Second: your ordinary reports are paused for 7 days.',
+          'Third: your ordinary reports are paused until an administrator reviews your account.',
+          'After a review, an administrator may suspend an account that keeps sending false reports.',
+        ] },
+        { p: 'Administrators may adjust these numbers. You can see your standing, with each reason, and appeal in Profile → Account standing; an administrator replies there. Every decision is recorded.' },
+        { callout: '**SOS always works.** No restriction ever blocks or hides an SOS.', tone: 'info' },
       ] },
       { id: 'priority', title: 'Priority rescue', blocks: [
         { list: [
@@ -215,6 +231,11 @@ export const terms = {
           'Para mapigilan ang spam, hanggang 3 ulat ang puwedeng naghihintay ng pagsusuri nang sabay, at hanggang 3 ulat kada 10 minuto at 10 kada 24 na oras ang puwede mong ipadala. May sariling limitasyon ang SOS na 3 kada 10 minuto, at hindi ito kailanman hinaharangan ng mga limitasyon sa ulat. Hanggang 10 litrato ng ulat kada 10 minuto ang puwede mong i-upload.',
           'Kapag tatlong babala ang natanggap ng isang account sa loob ng isang araw, ipinapahinto muna ang mga karaniwang ulat nito hanggang suriin ng administrator.',
           'May digital signature ang bawat ulat, kaya malalaman ng mga tagatugon kung binago ito sa labas ng app.',
+          'Minamarkahan para suriin ng administrator ang mga mensaheng mukhang test, biro, random na pagta-type, paulit-ulit na mensahe, o kinopya mula sa ulat ng ibang tao. Hindi ito dahilan para tanggihan o itago ang ulat.',
+          'Sa litrato ng ulat, itinatala ng LIGTAS kung kinuha ito gamit ang camera bago ipadala o pinili mula sa gallery mo, para malaman ng mga tagatugon kung gaano ito kabago.',
+          'Bawat install ng LIGTAS ay may random na code na nakatago sa phone mo at ipinapadala kasama ng mga ulat mo. Hindi ito fingerprint: walang binabasa tungkol sa phone mo, at may bagong code kapag binura ang data ng app. Ginagamit lang ito para mapansin ang mga account na nang-aabuso sa LIGTAS, at hindi ito kailanman nagiging dahilan para harangin ang ulat.',
+          'Pinagsasama-sama ang mga ulat ng parehong insidente mula sa iba\'t ibang tao na magkakalapit at halos sabay, para makita ng mga tagatugon kung ilan ang nag-ulat.',
+          'Habang bukas ang SOS mo, kapag pinindot ulit ang SOS ay bubukas ito para makapagdagdag ka ng update, sa halip na magpadala ng isa pa.',
         ] },
         { callout: '**Hindi kailanman hinaharang ng mga pagsusuring ito ang SOS.** Kung may mukhang mali rito, dadaan pa rin ito, may marka para tawagan ka muna ng mga rescuer.', tone: 'info' },
       ] },
@@ -231,6 +252,17 @@ export const terms = {
         ] },
         { p: 'Ang paglabag sa mga patakarang ito ay puwedeng humantong sa pagtanggal ng mga ulat at pagpapahinto o pagsasara ng account. Ang pekeng ulat ng emergency at iba pang labag sa batas ay maaaring iulat sa kinauukulang awtoridad.' },
         { p: 'May nakitang problema sa seguridad? Pakisabi sa amin nang pribado sa {email} sa halip na subukan pa ito. Salamat sa pagtulong na panatilihing ligtas ang LIGTAS.' },
+      ] },
+      { id: 'standing', title: 'Pekeng ulat, paghihigpit at apela', blocks: [
+        { p: 'Tanging administrator ang makakapagkumpirma na sadyang peke ang isang ulat, at kailangan niyang magbigay ng dahilan. Walang binibilang nang kusa: hindi ang kinanselang SOS, tapat na pagkakamali, ulat na hindi pa na-verify, o natapos nang emergency.' },
+        { list: [
+          'Unang kumpirmadong pekeng ulat: babala.',
+          'Ikalawa: ihihinto ang mga ordinaryong ulat mo nang 7 araw.',
+          'Ikatlo: ihihinto ang mga ordinaryong ulat mo hanggang suriin ng administrator ang account mo.',
+          'Matapos suriin, maaaring suspindihin ng administrator ang account na patuloy na nagpapadala ng pekeng ulat.',
+        ] },
+        { p: 'Maaaring baguhin ng mga administrator ang mga bilang na ito. Makikita mo ang katayuan mo, kasama ang bawat dahilan, at makakapag-apela ka sa Profile → Katayuan ng account; doon sasagot ang administrator. Itinatala ang bawat desisyon.' },
+        { callout: '**Laging gumagana ang SOS.** Walang paghihigpit na humaharang o nagtatago ng SOS.', tone: 'info' },
       ] },
       { id: 'priority', title: 'Priority rescue', blocks: [
         { list: [

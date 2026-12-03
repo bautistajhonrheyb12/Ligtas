@@ -281,8 +281,8 @@ export const TOURS = {
       icon: 'grid',
       title: { en: 'Pages', tl: 'Mga pahina' },
       body: {
-        en: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority rescue proofs, Analytics and Security warnings. Red numbers show what needs attention.',
-        tl: 'Dashboard, Mga ulat na susuriin, Alerto, mga marka sa Mapa, Mga center (evacuation center), Mga team (rescue team), mga patunay para sa Priority rescue, Analytics at mga babala sa Seguridad. Ipinapakita ng pulang numero ang kailangang asikasuhin.',
+        en: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority rescue proofs, Analytics, and Security (warnings, confirmed false reports and appeals). Red numbers show what needs attention.',
+        tl: 'Dashboard, Mga ulat na susuriin, Alerto, mga marka sa Mapa, Mga center (evacuation center), Mga team (rescue team), mga patunay para sa Priority rescue, Analytics, at Seguridad (mga babala, kumpirmadong pekeng ulat at apela). Ipinapakita ng pulang numero ang kailangang asikasuhin.',
       },
     },
     {

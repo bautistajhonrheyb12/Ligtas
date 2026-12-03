@@ -184,6 +184,13 @@ photo came from (`photo_source`, `photo_taken_at`). See section 10, *Message che
 and photo source*. Until it is run, reports are sent without these and staff see no
 "Check first" line.
 
+`20261203130000_trust_and_clustering.sql` adds account standing (confirmed false
+reports, restrictions, appeals, the audit log and editable thresholds), the device
+code on reports and report grouping (section 10, *Account standing, device code and
+report grouping*). Until it is run, the Security page says it needs the update,
+Profile → Account standing says it is not available yet, and reports are sent
+without a device code or group; everything else works.
+
 Apply every migration, in order. Screens built for a newer migration than the
 database has fail with a "column does not exist" error, except the last five
 above (the inventory and its locations need the details migration).
@@ -454,6 +461,46 @@ that false emergency requests divert rescuers and may lead to account restrictio
 or legal consequences, with **Cancel** and **Confirm and Send SOS**. It replaces the
 earlier confirmation, so sending an SOS still takes one tap after opening it.
 
+### Account standing, device code and report grouping
+
+Migration `20261203130000_trust_and_clustering.sql`. Design:
+`docs/superpowers/specs/2026-12-03-trust-and-clustering-design.md`.
+
+**An SOS is never blocked or hidden by any of this.** Nothing counts on its own:
+only an admin's **Confirm as false report**, with a reason, on a rejected report or
+one resolved as a *False alarm* (not a cancelled SOS, an honest mistake, an
+unverified report or a resolved emergency).
+
+| Confirmed false reports | What happens (thresholds editable on the Security page) |
+|---|---|
+| 1 | a warning, shown to the person |
+| 2 | ordinary reports paused for 7 days |
+| 3 | ordinary reports paused until an admin reviews the account |
+| any, after review | an admin may suspend the account by hand |
+
+While paused, an ordinary report is refused with the reason, the date and the
+hotline; an SOS goes through, marked *this account has confirmed false reports* for
+staff. The person sees their standing in **Profile → Account standing** (each
+reason, the restriction, an **Appeal** form; one open appeal at a time) and a short
+banner on their home screen. On the **Security** page admins see every account with
+violations, a restriction or an open appeal: revoke a violation, accept or decline
+an appeal (accepting revokes it), set or lift a restriction by hand, see other
+accounts that used the same phone, and read the audit log. Every one of these
+asks for a reason and is logged in `account_audit`.
+
+**Device code:** each install of the app keeps a random code (`lib/device.js`),
+sent with every report as `device_id`. It is not a fingerprint; clearing the app's
+data makes a new one. A report from a phone that an account with confirmed false
+reports also used is marked *sent from a phone also used by…* for staff, never
+refused (families share phones). Ordinary reports already wait for an admin, so
+the mark is enough to catch someone who makes a new account.
+
+**Grouping:** a new report joins the nearest open report of the same kind within
+300 m from the last 2 hours sent by someone else (`cluster_id`; an SOS only with
+another SOS). Cards show **Reported by N people**; at 3 or more an admin gets a
+one-tap **Mark urgent** (nothing changes priority on its own, nothing lowers it).
+Rescuer cards say when another team is already on a report of the same incident.
+
 ### Tamper detection (signatures)
 
 Each new report is signed by the `report-integrity` Edge Function with an HMAC key
@@ -676,6 +723,8 @@ screen. Each acceptance is saved on the profile (`terms_version`,
 **Changing the documents.** Edit the text, then set `LEGAL_VERSION` in
 `src/lib/legal.js` to the new date (the pages show it as "Last updated").
 Everyone is asked to accept again. For typo fixes, leave the version as it is.
+Current version: **2026-12-04** (message checks and photo source, the device code,
+report grouping, SOS updates, and false reports, restrictions and appeals).
 
 **Requests the policy promises to handle** (by email):
 

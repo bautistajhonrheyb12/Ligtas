@@ -2,7 +2,7 @@
 // content/privacy.js, shown by screens/LegalPage.jsx). LEGAL_VERSION is the
 // date they were last changed in a way people should agree to again: change it
 // and everyone is asked to accept once more. Typo fixes keep the same version.
-export const LEGAL_VERSION = '2026-11-17'
+export const LEGAL_VERSION = '2026-12-04'
 
 // Where people send privacy requests and questions. Shown on both pages.
 export const CONTACT_EMAIL = 'ligtas1130@gmail.com'

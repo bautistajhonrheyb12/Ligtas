@@ -59,7 +59,7 @@ export function FieldNotes({ call, notes, staffName, myId, canAdd, onAdd, lang =
 
 // Ongoing assignments: each with its progress, the details that matter on the
 // way, the next step, and the field notes.
-export function ActiveOps({ calls, loading, myId, myPosition, integrity, staffName, notesFor, sosUpdatesFor = () => undefined, renderActions, onAddNote, onShowOnMap, onGoToCalls, lang = 'en' }) {
+export function ActiveOps({ calls, loading, myId, myPosition, integrity, staffName, notesFor, sosUpdatesFor = () => undefined, corroborationFor = () => null, renderActions, onAddNote, onShowOnMap, onGoToCalls, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   if (loading) return null
   if (!calls.length) {
@@ -81,6 +81,7 @@ export function ActiveOps({ calls, loading, myId, myPosition, integrity, staffNa
       actions={renderActions(call)}
       showSteps={false}
       sosUpdates={sosUpdatesFor(call.id)}
+      corroboration={corroborationFor(call)}
       lang={lang}
       footer={<FieldNotes call={call} notes={notesFor(call.id) ?? []} staffName={staffName} myId={myId} canAdd onAdd={onAddNote} lang={lang} />}
     >

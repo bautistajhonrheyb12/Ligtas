@@ -9,6 +9,8 @@ import { isValidMobile, toStoredMobile } from '../lib/phone.js'
 import { usePush } from '../lib/push.js'
 import { useTheme } from '../lib/theme.js'
 import { privacyUrl, termsUrl } from '../lib/legal.js'
+import { AccountStanding } from './AccountStanding.jsx'
+import { translate } from '../lib/i18n.js'
 
 // The profile: who is signed in, their photo (optional: initials by default),
 // details, password, notifications, language, installing the app, privacy and
@@ -554,7 +556,7 @@ function PasswordForm({ t, lang, account }) {
   </form>
 }
 
-// view: 'main', 'personal', 'photo', 'password' or 'notifications'. profile may be
+// view: 'main', 'personal', 'photo', 'password', 'notifications' or (citizens) 'standing'. profile may be
 // passed in (citizens already have it); otherwise it is loaded here.
 export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile, initialView = 'main', onProfileSaved, onClose, onSignOut, onStartTour }) {
   const t = textFor(lang)
@@ -622,7 +624,7 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
   const memberSince = account?.createdAt
     ? fill(t.memberSince, { date: new Date(account.createdAt).toLocaleDateString(lang === 'tl' ? 'fil-PH' : 'en-PH', { month: 'long', year: 'numeric' }) })
     : ''
-  const titles = { main: t.title, personal: t.personal, photo: t.photo, password: t.password, notifications: t.notifications }
+  const titles = { main: t.title, personal: t.personal, photo: t.photo, password: t.password, notifications: t.notifications, standing: translate(lang, 'standingTitle') }
 
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
@@ -661,6 +663,7 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
               <Row icon="user" title={t.personal} hint={isCitizen ? t.personalHintCitizen : t.personalHintStaff} onClick={() => setView('personal')} />
               {canHavePhoto && <Row icon="camera" title={t.photo} hint={profile.avatar_path ? t.photoHintHas : t.photoHintNone} onClick={() => setView('photo')} />}
               <Row icon="key" title={t.password} hint={account?.hasPassword ? t.passwordHint : t.passwordGoogleHint} onClick={() => setView('password')} />
+              {isCitizen && <Row icon="shield" title={translate(lang, 'standingTitle')} hint={translate(lang, 'standingHint')} onClick={() => setView('standing')} />}
             </div>
           </section>
 
@@ -715,6 +718,7 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
         {view === 'photo' && canHavePhoto && <PhotoForm t={t} role={role} profile={profile} email={account?.email} photo={photo} onSaved={saved} />}
         {view === 'password' && <PasswordForm t={t} lang={lang} account={account} />}
         {view === 'notifications' && <NotificationSettings role={role} lang={lang} />}
+        {view === 'standing' && isCitizen && <AccountStanding lang={lang} />}
       </div>
       {install.steps}
       {confirmDialog}

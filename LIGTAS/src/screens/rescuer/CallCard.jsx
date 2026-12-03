@@ -33,7 +33,8 @@ export function ResponseSteps({ report, compact = false, lang = 'en' }) {
 
 // children: shown above the actions; footer: below them (field notes).
 // sosUpdates: the person's updates to this open SOS (oldest first).
-export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, sosUpdates = [], lang = 'en' }) {
+// corroboration: { people, others } for the same incident (lib/clusters.js).
+export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, sosUpdates = [], corroboration = null, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const type = reportTypeStyle(report.report_type)
   const isResolved = report.status === 'Resolved'
@@ -70,6 +71,11 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={14} /> {t('rxVulnerable')}</span>}
     </div>}
     {!isResolved && <ContentFlagsNote report={report} lang={lang} />}
+    {!isResolved && corroboration?.people >= 2 && (() => {
+      // Another team already on a report of the same incident: avoid sending two.
+      const otherTeam = corroboration.others.find((other) => other.status === 'Verified' && other.assigned_to && other.assigned_to !== report.assigned_to)?.assigned_to
+      return <p class="corroboration-note"><Icon name="users" size={14} /><span>{t('rxReportedBy', { n: corroboration.people })}{otherTeam && <> · <b>{t('rxTeamOnOther', { name: otherTeam === myId ? t('you') : staffName(otherTeam) })}</b></>}</span></p>
+    })()}
     {report.repeat_of && !isResolved && <p class="rx-sos-repeat" role="note">
       <Icon name="alert" size={15} /><span><b>{t('rxRepeatSos')}</b> {t('rxRepeatSosText')}</span>
     </p>}

@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { compressPhoto } from './photo.js'
 import { rescueHotline } from './hotlines.js'
+import { deviceCode } from './device.js'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -20,8 +21,10 @@ const REPORT_COLUMNS_OUTCOME = `${REPORT_COLUMNS_OTHER}, resolution_outcome`
 const REPORT_COLUMNS_REPEAT = `${REPORT_COLUMNS_OUTCOME}, repeat_of`
 // Flags for staff and where the photo came from (report checks migration).
 const REPORT_COLUMNS_CHECKS = `${REPORT_COLUMNS_REPEAT}, content_flags, photo_source, photo_taken_at`
-const REPORT_COLUMN_SETS = [REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
-let reportColumns = REPORT_COLUMNS_CHECKS
+// Who sent it, the install's device code and the incident group (trust migration).
+const REPORT_COLUMNS_TRUST = `${REPORT_COLUMNS_CHECKS}, reporter_id, device_id, cluster_id`
+const REPORT_COLUMN_SETS = [REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
+let reportColumns = REPORT_COLUMNS_TRUST
 
 const isMissingColumn = (error) => error?.code === '42703' || error?.code === 'PGRST204'
 
@@ -634,15 +637,23 @@ export async function submitIncidentReport({
     location_accuracy: latitude != null && locationSource === 'gps' && Number.isFinite(locationAccuracy) ? Math.round(locationAccuracy) : null,
   }
   if (reportType === 'Other' && reportTypeOther) row.report_type_other = reportTypeOther
+  const device = deviceCode()
+  if (device) row.device_id = device
   if (photoPath && photoSource) {
     row.photo_source = photoSource
     if (photoTakenAt) row.photo_taken_at = photoTakenAt
   }
   let { data, error } = await client.from('incident_reports').insert(row).select('id')
-  // Before the report checks migration the photo's source is not kept.
-  if (isMissingColumn(error) && /photo_source|photo_taken_at/.test(error.message ?? '')) {
-    delete row.photo_source
-    delete row.photo_taken_at
+  // Before the trust migration the device code is not kept, and before the
+  // report checks migration neither is the photo's source: only the column the
+  // database does not have yet is left out.
+  for (let tries = 0; tries < 2 && isMissingColumn(error); tries += 1) {
+    const message = error.message ?? ''
+    if (/device_id/.test(message) && 'device_id' in row) delete row.device_id
+    else if (/photo_source|photo_taken_at/.test(message) && ('photo_source' in row || 'photo_taken_at' in row)) {
+      delete row.photo_source
+      delete row.photo_taken_at
+    } else break
     ;({ data, error } = await client.from('incident_reports').insert(row).select('id'))
   }
   // Before the report categories migration, what an "Others" report is about
@@ -878,6 +889,74 @@ export async function resolveIncidentReport(reportId, resolutionNote, outcome = 
 // Rescue operations: availability, field notes, activity for notifications
 // ---------------------------------------------------------------------------
 const isMissingTable = (error) => error?.code === '42P01' || error?.code === 'PGRST205'
+
+// ---------------------------------------------------------------------------
+// Account standing: confirmed false reports, restrictions, appeals (trust
+// migration). An SOS is never blocked by any of it. null when the migration
+// has not been applied yet.
+// ---------------------------------------------------------------------------
+async function callTrustRpc(name, args) {
+  const { data, error } = await requireClient().rpc(name, args)
+  if (error?.code === 'PGRST202') throw new Error('This needs the latest database update. Ask an admin to run it.')
+  if (error) {
+    await failIfSessionEnded(error)
+    throw new Error(error.message)
+  }
+  return data
+}
+
+export async function getMyStanding() {
+  const client = requireClient()
+  const me = await currentUserId()
+  const answers = await Promise.all([
+    client.from('account_restrictions').select('level, until, reason, manual, set_at').eq('user_id', me).maybeSingle(),
+    client.from('account_violations').select('id, report_id, reason, created_at, revoked_at, revoke_reason').eq('user_id', me).order('created_at', { ascending: false }),
+    client.from('account_appeals').select('id, violation_id, message, status, reply, created_at, decided_at').eq('user_id', me).order('created_at', { ascending: false }),
+    client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at').maybeSingle(),
+  ])
+  const failed = answers.find((answer) => answer.error)
+  if (failed) {
+    if (isMissingTable(failed.error)) return null
+    throw new Error(`Could not load your account standing: ${failed.error.message}`)
+  }
+  const [restriction, violations, appeals, settings] = answers.map((answer) => answer.data)
+  return { restriction, violations, appeals, settings }
+}
+
+export const submitAppeal = (message, violationId = null) => callTrustRpc('submit_appeal', { message, violation: violationId })
+
+// Admins: every account with violations, a restriction or an appeal, with the
+// people's names and the audit log.
+export async function getAccountStanding() {
+  const client = requireClient()
+  const answers = await Promise.all([
+    client.from('account_restrictions').select('user_id, level, until, reason, manual, set_by, set_at'),
+    client.from('account_violations').select('id, user_id, report_id, reason, created_by, created_at, revoked_at, revoked_by, revoke_reason').order('created_at', { ascending: false }).limit(500),
+    client.from('account_appeals').select('id, user_id, violation_id, message, status, reply, decided_by, decided_at, created_at').order('created_at', { ascending: false }).limit(300),
+    client.from('account_audit').select('id, user_id, actor_id, action, detail, created_at').order('created_at', { ascending: false }).limit(300),
+    client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at, updated_at').maybeSingle(),
+  ])
+  const failed = answers.find((answer) => answer.error)
+  if (failed) {
+    if (isMissingTable(failed.error)) return null
+    throw new Error(`Could not load account standing: ${failed.error.message}`)
+  }
+  const [restrictions, violations, appeals, audit, settings] = answers.map((answer) => answer.data)
+  const ids = [...new Set([...restrictions, ...violations, ...appeals].map((row) => row.user_id))]
+  let people = []
+  if (ids.length) {
+    const { data, error } = await client.from('profiles').select('id, display_name, role, barangay, phone').in('id', ids.slice(0, 300))
+    if (error) throw new Error(`Could not load account names: ${error.message}`)
+    people = data
+  }
+  return { restrictions, violations, appeals, audit, settings, people }
+}
+
+export const confirmFalseReport = (reportId, reason) => callTrustRpc('confirm_false_report', { report: reportId, reason })
+export const revokeViolation = (violationId, reason) => callTrustRpc('revoke_violation', { violation: violationId, reason })
+export const setAccountRestriction = (userId, level, until, reason) => callTrustRpc('set_account_restriction', { target: userId, new_level: level, new_until: until, reason })
+export const decideAppeal = (appealId, accept, reply) => callTrustRpc('decide_appeal', { appeal: appealId, accept, reply })
+export const updateTrustSettings = ({ warningAt, pauseAt, pauseDays, reviewAt }) => callTrustRpc('update_trust_settings', { warning_at: warningAt, pause_at: pauseAt, pause_days: pauseDays, review_at: reviewAt })
 
 // Every rescuer's availability ([] until the rescuer operations migration).
 export async function getRescuerStatuses() {
