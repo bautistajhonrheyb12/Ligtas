@@ -9,6 +9,7 @@ import {
   getAlerts,
   getEvacuationCenters,
   getFieldNotes,
+  getSosUpdates,
   getMapPoints,
   getMyProfile,
   getRescuerActivity,
@@ -104,6 +105,10 @@ const stageDone = { 'En route': 'rxMarkedEnRoute', 'On scene': 'rxMarkedOnScene'
 // least every 30 seconds even when standing still (checked every 5 seconds).
 const HEARTBEAT_MS = 25000
 const HEARTBEAT_CHECK_MS = 5000
+// How often a moving rescuer's position goes up: on an open SOS the person is
+// watching them come, so every 5 s; otherwise every 20 s for battery and data.
+const SOS_SHARE_MS = 5000
+const SHARE_MS = 20000
 const URGENCY_FILTERS = ['all', 'Critical', 'Urgent', 'Normal']
 const SEVERITY_KEYS = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
 
@@ -231,6 +236,13 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const [availabilityError, setAvailabilityError] = useState('')
   // Field notes by call id (undefined: not loaded yet).
   const [notes, setNotes] = useState({})
+  // The person's updates to their open SOS, by call id (one open SOS per person).
+  const [sosUpdates, setSosUpdates] = useState({})
+  // The calls on screen, for the live handlers set up once.
+  const reportsRef = useRef([])
+  reportsRef.current = reports
+  // Whether this rescuer is on an open SOS: positions then go up every 5 s.
+  const onOpenSosRef = useRef(false)
   // Recent assignments, notes and priority changes, for notifications.
   const [activity, setActivity] = useState([])
   const [notices, setNotices] = useState([])
@@ -341,6 +353,18 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         return next
       }))
   }
+  const loadSosUpdates = (ids) => {
+    const wanted = [...new Set(ids)].filter(Boolean)
+    if (!wanted.length) return Promise.resolve()
+    return getSosUpdates(wanted)
+      .then((rows) => setSosUpdates((current) => {
+        const next = { ...current }
+        wanted.forEach((id) => { next[id] = [] })
+        rows.forEach((row) => { next[row.report_id]?.push(row) })
+        return next
+      }))
+      .catch(() => {})
+  }
   // Catches up on anything missed while the phone had LIGTAS in the
   // background, was offline, or lost its live updates for a while.
   useRefreshOnReturn(() => {
@@ -420,6 +444,15 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('report_events', (change) => {
         reloadActivity()
         if (change.new?.action === 'Field note' && change.new.report_id) loadNotes([change.new.report_id])
+        // An update from the person on an SOS: on the card at once, and a toast
+        // for the team on it (or everyone while nobody has taken it).
+        if (change.new?.action === 'SOS update' && change.new.report_id) {
+          loadSosUpdates([change.new.report_id])
+          const call = reportsRef.current.find((report) => report.id === change.new.report_id)
+          if (call && call.status === 'Verified' && (!call.assigned_to || call.assigned_to === myIdRef.current)) {
+            pushToast(tr('rxSosUpdateToast', { text: (change.new.detail ?? '').slice(0, 120) }), 'urgent')
+          }
+        }
       }),
     ]
     // Safety net in case the realtime connection drops in the field.
@@ -448,19 +481,23 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           announced = true
           pushToast(tr('rxAutoShareOn'), 'info')
         }
-        // Upload at most every 20 seconds to save battery and data.
-        if (Date.now() - lastSharedRef.current > 20000) {
+        // Upload at most every 5 seconds on the way to an SOS (the person is
+        // watching), otherwise every 20 seconds to save battery and data.
+        if (Date.now() - lastSharedRef.current >= (onOpenSosRef.current ? SOS_SHARE_MS : SHARE_MS)) {
           lastSharedRef.current = Date.now()
           shareRescuerLocation(coords).catch((error) => pushToast(error.message, 'urgent'))
         }
       },
-      () => {
+      (error) => {
+        // Only a refused permission ends sharing. A lost signal or a slow fix
+        // (codes 2 and 3) is brief in the field: the watch keeps going.
+        if (error?.code !== 1) return
         if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
         watchIdRef.current = null
         pushToast(tr(auto ? 'rxAutoShareFailed' : 'rxNoLocation'), 'urgent')
         setIsSharingLocation(false)
       },
-      { enableHighAccuracy: true, maximumAge: 15000 },
+      { enableHighAccuracy: true, maximumAge: 5000 },
     )
   }
 
@@ -485,6 +522,12 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   // While sharing and on an open SOS: a fresh position at least every 30 s,
   // even standing still. A new fix is asked for, so an old one never looks live.
   const onOpenSos = reports.some((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && report.assigned_to === myId)
+  onOpenSosRef.current = onOpenSos
+  // The person's updates on every open SOS on screen, kept current.
+  const openSosIds = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
+  useEffect(() => {
+    if (openSosIds) loadSosUpdates(openSosIds.split(','))
+  }, [openSosIds])
   useEffect(() => {
     if (!isSharingLocation || !onOpenSos || !navigator.geolocation) return undefined
     const timer = setInterval(() => {
@@ -894,6 +937,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             staffName={staffName}
             onShowOnMap={showOnMap}
             actions={renderActions(report)}
+            sosUpdates={sosUpdates[report.id]}
             lang={lang}
           />)}
           {!reportsLoading && !reportsLoadError && visibleCalls.length === 0 && <EmptyState icon="shield" title={openReports.length ? t('rxNoMatch') : t('rxAllClear')}>
@@ -918,6 +962,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           integrity={integrity}
           staffName={staffName}
           notesFor={(id) => notes[id]}
+          sosUpdatesFor={(id) => sosUpdates[id]}
           renderActions={renderActions}
           onAddNote={saveFieldNote}
           onShowOnMap={showOnMap}

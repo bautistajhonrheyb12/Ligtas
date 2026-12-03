@@ -164,6 +164,19 @@ their SOS is seen and when their rescue starts. Until it is run, the tracking pa
 shows the timeline only, "Rescue started" is refused, and nothing is recorded as
 seen; everything else works as before.
 
+`20261203100000_sos_tracking_recent_positions.sql` shows the person a rescuer's
+position only if it was updated in the last 15 minutes, so a position left over
+from long ago (app closed at home yesterday) is never revealed.
+
+`20261203110000_one_open_sos.sql` makes one open SOS per person (section 22): a new
+SOS from someone who already has one open, or sent one in the last 10 minutes, is
+still saved, never refused, and marked `repeat_of` that earlier SOS so rescuers and
+admins see "Repeat SOS"; and `add_sos_update()` lets the person add a short update
+to their open SOS, which rescuers get live and as a notification. After running it,
+deploy `send-push` again (section 14) so updates are notified. Until it is run,
+pressing SOS again still opens the open SOS, but **Send update** says the database
+needs updating and offers the call; nothing else changes.
+
 Apply every migration, in order. Screens built for a newer migration than the
 database has fail with a "column does not exist" error, except the last five
 above (the inventory and its locations need the details migration).
@@ -248,9 +261,30 @@ Then, in *Authentication → Emails*, under *Templates*:
   `supabase/templates/reset-password.html` as the message body
 
 Save each one. The logo is the app's `icon-192.png` at the **Site URL** (above), so
-set that first. Send yourself one of each with a test account to check them. A link
-works once: an old or used link brings the person back to the sign-in screen with
-"That link did not work… Request a new one", and nothing else happens.
+set that first. Send yourself one of each with a test account to check them.
+
+**Confirm email must be on.** In *Authentication → Sign In / Providers → Email*, turn
+on **Confirm email** and save. While it is off, Supabase marks every new account as
+confirmed the moment it is made and sends no email, so anyone can sign up with an
+address that is not theirs and go straight to the dashboard (the auth logs then
+say `immediate_login_after_signup`). With it on, Supabase refuses to sign in an
+address until its link has been opened: that is the server-side check, and no app
+change can get around it. Accounts made earlier keep working (they were marked
+confirmed when made); Google sign-in is not affected.
+
+What people see (`components/EmailCheck.jsx`):
+
+- after signing up, **Check your email** with their address, a tip about Spam, and
+  **Resend email**, which waits 60 seconds after each email (also across a
+  reload); **Use a different email** goes back to the form with the details kept;
+- signing in before opening the link shows the same screen, with resend ready;
+- an old or already-used link opens the citizen sign-in on **This link has
+  expired**, with an email box and **Send a new link**;
+- every one of these screens keeps the MDRRMO Rescue call link: an account that
+  is not confirmed yet never stands between someone and help.
+
+Opening the link on the phone signs the person in. To test: sign up with an address
+you can read, open the email, tap the button.
 
 ## 4. Create-rescuer function
 
@@ -869,9 +903,24 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
 - **The rescuer's side:** "I'm on the way" on an SOS turns *Share location* on (the
   phone asks permission the first time). If location is refused, the stage is
   still saved and the rescuer is told the person cannot see them coming. While
-  sharing on an SOS, the phone sends a fresh position at least every 30 seconds,
-  even standing still. After "I'm on scene", an optional **Rescue started**; *Mark
-  resolved* stays available at every stage.
+  sharing on an SOS, a moving phone sends its position every 5 seconds (every 20
+  seconds when not on an SOS), and a fresh one at least every 30 seconds even
+  standing still. Only a refused permission switches sharing off; a moment
+  without GPS signal does not. After "I'm on scene", an optional **Rescue
+  started**; *Mark resolved* stays available at every stage.
+- **One open SOS per person:** pressing SOS while one's SOS is open opens it
+  ("Your SOS is active", when it was sent, its step) instead of sending another.
+  The person can **Send update** (a short text, which also adds the phone's
+  current position) or call. Updates appear on the rescuer's and admin's cards
+  ("Updates from the person"), arrive live with a toast, and are notified to the
+  team on the call, or every rescuer and admin while nobody has taken it. A repeat
+  SOS sent anyway (another phone, an old app) is saved and marked **Repeat SOS**.
+  The existing limit of 3 SOS in 10 minutes stays as the backstop. SOS cards also
+  show the clock time the SOS was sent, to tell calls apart.
+- **If the live connection drops:** while an SOS is open and LIGTAS is on screen,
+  the person's reports and the rescuer's position are also read every 20 seconds,
+  so a connection that dies without notice costs at most 20 seconds. The panel
+  follows the person's newest open SOS.
 - **What the person sees:** the rescuer's photo (or initials), name and stage;
   **Live** for a position up to a minute old, **Last seen N min ago** up to 10
   minutes, then **Location not updating** (no route or time); **Location not
@@ -888,7 +937,9 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
   as a rescuer on the other, take the call and tap "I'm on the way", then walk or
   drive a little. The citizen's phone should show the rescuer coming within a few
   seconds of each move. Each test makes a real SOS, so warn the team or resolve it
-  straight away.
+  straight away: an SOS left open from an earlier test stays on every rescuer's
+  list, looks like the new one, and is easy to take by mistake (on 2026-12-03 eight
+  were closed as test data for this reason).
 
 ## Working without signal
 

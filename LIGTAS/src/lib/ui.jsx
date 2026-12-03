@@ -140,6 +140,16 @@ export function timeAgo(value, lang = 'en') {
   return new Date(value).toLocaleDateString(lang === 'tl' ? 'fil-PH' : undefined)
 }
 
+// The clock time in Santa Maria ("5:22 PM"), with the date once it is not
+// from today, so rescuers can tell two SOS calls apart at a glance.
+export function clockTime(value, lang = 'en') {
+  const date = new Date(value)
+  const locale = lang === 'tl' ? 'fil-PH' : 'en-PH'
+  const day = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })
+  const today = day(date) === day(new Date())
+  return date.toLocaleString(locale, { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit', ...(today ? {} : { month: 'short', day: 'numeric' }) })
+}
+
 // The categories residents choose from when they report, in this order. The
 // value is what the database stores; 'Blocked road' and 'Medical' keep their
 // stored names (their meaning is unchanged), so older reports stay as they were.

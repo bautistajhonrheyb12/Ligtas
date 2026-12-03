@@ -49,8 +49,8 @@ export const TOURS = {
       icon: 'sos',
       title: { en: 'SOS: when your life is in danger', tl: 'SOS: kapag nasa panganib ang buhay mo' },
       body: {
-        en: 'Sends your location to rescuers right away, with no waiting for review. Keep LIGTAS open afterwards so they can follow you if you move; once a rescuer takes it, you will see them coming on the map. Still call the hotline if you can.',
-        tl: 'Agad na ipinapadala ang lokasyon mo sa mga rescuer, walang hintayang pagsusuri. Panatilihing bukas ang LIGTAS pagkatapos para masundan ka nila kung lumipat ka; kapag may rescuer nang tumanggap, makikita mo siyang paparating sa mapa. Tumawag pa rin sa hotline kung kaya mo.',
+        en: 'Sends your location to rescuers right away, with no waiting for review. Keep LIGTAS open afterwards so they can follow you if you move; once a rescuer takes it, you will see them coming on the map. Pressing SOS again opens the same SOS, to add an update. Still call the hotline if you can.',
+        tl: 'Agad na ipinapadala ang lokasyon mo sa mga rescuer, walang hintayang pagsusuri. Panatilihing bukas ang LIGTAS pagkatapos para masundan ka nila kung lumipat ka; kapag may rescuer nang tumanggap, makikita mo siyang paparating sa mapa. Kapag pinindot ulit ang SOS, bubukas ang parehong SOS para makapagdagdag ng update. Tumawag pa rin sa hotline kung kaya mo.',
       },
     },
     {
@@ -207,8 +207,8 @@ export const TOURS = {
       icon: 'navigate',
       title: { en: 'Active', tl: 'Aktibo' },
       body: {
-        en: "Your ongoing operations: the progress from Accepted to On scene, the details that matter on the way, and field notes operations sees at once. Tap I'm on the way, I'm on scene, then Mark resolved and choose the outcome. Can't respond? Return the call.",
-        tl: 'Ang mga kasalukuyang operasyon mo: ang progreso mula Tinanggap hanggang Nasa lugar, ang mahahalagang detalye habang papunta, at mga field note na agad nakikita ng operations. Pindutin ang Papunta na ako, Nasa lugar na ako, saka I-mark na naresolba at piliin ang kinalabasan. Hindi makaresponde? Ibalik ang tawag.',
+        en: "Your ongoing operations: the progress from Accepted to On scene, the details that matter on the way, and field notes operations sees at once. Tap I'm on the way, I'm on scene, then Rescue started if it takes a while (optional), then Mark resolved and choose the outcome. On an SOS, the person sees each step and, while you share your location, you coming. Can't respond? Return the call.",
+        tl: 'Ang mga kasalukuyang operasyon mo: ang progreso mula Tinanggap hanggang Nasa lugar, ang mahahalagang detalye habang papunta, at mga field note na agad nakikita ng operations. Pindutin ang Papunta na ako, Nasa lugar na ako, saka Nagsimula na ang pagsagip kung matatagalan (hindi kailangan), saka I-mark na naresolba at piliin ang kinalabasan. Sa SOS, nakikita ng tao ang bawat hakbang at, habang ibinabahagi mo ang lokasyon mo, ang pagdating mo. Hindi makaresponde? Ibalik ang tawag.',
       },
     },
     {

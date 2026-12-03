@@ -14,6 +14,9 @@ const CITIZEN_LIVE_MS = 2 * MINUTE
 const ROUTE_MOVE_M = 150
 const ROUTE_EVERY_MS = 2 * MINUTE
 const ROUTE_GAP_MS = 30 * SECOND
+// While an SOS is open, its reports and the rescuer's position are also read
+// every 20 s, in case the live connection dropped without notice.
+export const SOS_FALLBACK_MS = 20 * SECOND
 // A resolved SOS stays on the panel for at most ten minutes.
 const RESOLVED_SHOWN_MS = 10 * MINUTE
 
@@ -77,11 +80,11 @@ export function routeDue(last, rescuer, now = Date.now()) {
   return distanceM([last.latitude, last.longitude], [rescuer.latitude, rescuer.longitude]) > ROUTE_MOVE_M
 }
 
-// The SOS the panel follows: the newest open one with a rescuer, else the
-// newest open one.
+// The SOS the panel follows: the newest open one. A person has one open SOS
+// (pressing SOS again opens it); an older one still open, with or without a
+// rescuer, never hides the newest.
 export function trackedSos(reports) {
-  const open = reports.filter(isOpenSos).sort(newestFirst)
-  return open.find((report) => report.assigned_to) ?? open[0] ?? null
+  return reports.filter(isOpenSos).sort(newestFirst)[0] ?? null
 }
 
 // A just-resolved SOS whose "Resolved" card is still shown: resolved within the

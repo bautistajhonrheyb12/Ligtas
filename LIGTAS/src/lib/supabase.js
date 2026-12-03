@@ -16,8 +16,10 @@ const REPORT_COLUMNS_LIVE = `${REPORT_COLUMNS_BASE}, location_accuracy, live_lat
 const REPORT_COLUMNS_OTHER = `${REPORT_COLUMNS_LIVE}, report_type_other`
 // What came of a resolved call (rescuer operations migration).
 const REPORT_COLUMNS_OUTCOME = `${REPORT_COLUMNS_OTHER}, resolution_outcome`
-const REPORT_COLUMN_SETS = [REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
-let reportColumns = REPORT_COLUMNS_OUTCOME
+// The same person's earlier SOS, when this one repeats it (one-open-SOS migration).
+const REPORT_COLUMNS_REPEAT = `${REPORT_COLUMNS_OUTCOME}, repeat_of`
+const REPORT_COLUMN_SETS = [REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
+let reportColumns = REPORT_COLUMNS_REPEAT
 
 const isMissingColumn = (error) => error?.code === '42703' || error?.code === 'PGRST204'
 
@@ -389,6 +391,13 @@ export async function sendPasswordReset(email) {
   if (error) {
     throw new Error(`Could not send the reset email: ${error.message}`)
   }
+}
+
+// Sends the sign-up confirmation link again (Confirm email is on in Supabase).
+// The link brings the person back to this site, signed in.
+export async function resendSignupEmail(email) {
+  const { error } = await requireClient().auth.resend({ type: 'signup', email, options: { emailRedirectTo: window.location.origin } })
+  if (error) throw error
 }
 
 // Google sign-in is offered to citizens only. The flag tells the app, when
@@ -893,9 +902,34 @@ export async function getFieldNotes(reportIds) {
   return data
 }
 
+// The person's updates to their open SOS (oldest first), for the call cards.
+export async function getSosUpdates(reportIds) {
+  if (!reportIds.length) return []
+  const { data, error } = await requireClient()
+    .from('report_events')
+    .select('id, report_id, actor_id, action, detail, created_at')
+    .eq('action', 'SOS update')
+    .in('report_id', reportIds.slice(0, 200))
+    .order('created_at', { ascending: true })
+  if (error) throw new Error(`Could not load SOS updates: ${error.message}`)
+  // Only the person's updates ever show as theirs, whatever else comes back.
+  return data.filter((row) => row.action === 'SOS update')
+}
+
 export async function addFieldNote(reportId, note) {
   const { error } = await requireClient().rpc('add_field_note', { call_id: reportId, note })
   if (error?.code === 'PGRST202') throw new Error('Field notes need the latest database update. Ask an admin to run it.')
+  if (error) {
+    await failIfSessionEnded(error)
+    throw new Error(error.message)
+  }
+}
+
+// One open SOS per person: an update from the person to their open SOS
+// ("water is rising, we are on the roof"), read live by rescuers.
+export async function addSosUpdate(reportId, note) {
+  const { error } = await requireClient().rpc('add_sos_update', { sos: reportId, note })
+  if (error?.code === 'PGRST202') throw new Error('SOS updates need the latest database update. Call MDRRMO Rescue instead.')
   if (error) {
     await failIfSessionEnded(error)
     throw new Error(error.message)
@@ -909,7 +943,7 @@ export async function getRescuerActivity() {
   const { data, error } = await requireClient()
     .from('report_events')
     .select('id, report_id, actor_id, action, detail, created_at')
-    .in('action', ['Assigned', 'Field note', 'Priority changed'])
+    .in('action', ['Assigned', 'Field note', 'Priority changed', 'SOS update'])
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(200)
@@ -1560,19 +1594,21 @@ export function onRealtimeHealth(listener) {
 }
 const announceHealth = () => { const health = realtimeHealth(); healthListeners.forEach((listener) => listener(health)) }
 
+// Channels that have been subscribed at least once. Only these can drop: a
+// channel opened later (SOS tracking opens some mid-visit) is still joining,
+// which is not a lost connection.
+const everSubscribed = new Set()
+const hasDropped = () => [...channelStates].some(([name, status]) => everSubscribed.has(name) && status !== 'SUBSCRIBED')
+
 // Calls listener each time live updates come back after dropping (not on the
-// first connection): changes made while they were down were never sent.
+// first connection, nor when a new channel joins): changes made while they
+// were down were never sent.
 export function onRealtimeRecovered(listener) {
-  let wasLive = realtimeHealth() === 'live'
-  let dropped = false
-  return onRealtimeHealth((health) => {
-    if (health === 'live') {
-      if (dropped) listener()
-      wasLive = true
-      dropped = false
-    } else if (health === 'connecting' && wasLive) {
-      dropped = true
-    }
+  let dropped = hasDropped()
+  return onRealtimeHealth(() => {
+    const now = hasDropped()
+    if (dropped && !now) listener()
+    dropped = now
   })
 }
 
@@ -1588,10 +1624,12 @@ export function subscribeToTable(table, onChange) {
     .subscribe((status) => {
       if (!channelStates.has(name)) return
       channelStates.set(name, status)
+      if (status === 'SUBSCRIBED') everSubscribed.add(name)
       announceHealth()
     })
   return () => {
     channelStates.delete(name)
+    everSubscribed.delete(name)
     announceHealth()
     supabase.removeChannel(channel)
   }

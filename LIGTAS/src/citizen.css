@@ -324,6 +324,7 @@
 .sos-track-fresh.is-none { color: rgb(var(--red-45-text)); background: rgb(var(--red-96-bg)); }
 .sos-track-metrics { margin: 0; color: var(--ui-ink-text); font: 800 18px/1.3 Manrope, sans-serif; }
 .sos-track-offline { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--amber-48-text)); font-size: 12.5px; font-weight: 700; }
+.sos-track-call { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; border: 1px solid rgb(var(--red-86-line)); border-radius: 999px; color: rgb(var(--red-45-text)); background: rgb(var(--red-96-bg)); font: 800 13.5px 'DM Sans', sans-serif; text-decoration: none; }
 .sos-track-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .sos-track-steps li { display: flex; align-items: center; gap: 8px; color: var(--ui-muted); font-size: 13px; }
 .sos-track-steps li.is-done { color: var(--ui-ink-text); }
@@ -656,6 +657,28 @@ path.sos-route { fill: none; stroke: rgb(var(--green-50-line)); stroke-width: 6p
 .sos-call { border: 0; color: rgb(var(--gray-100-text)); background: linear-gradient(135deg, rgb(var(--red-53-bg)), rgb(var(--red-59-bg))); box-shadow: 0 8px 18px rgb(var(--red-56) / 0.3); }
 .sos-send:disabled { opacity: .7; }
 .sos-result .sos-actions { grid-template-columns: 1.6fr 1fr; }
+/* One open SOS: pressing SOS again opens it (an update, not a second SOS). */
+.sos-active { display: grid; gap: 10px; }
+.sos-active-step { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-ink-text); font-weight: 700; }
+.sos-active .sos-actions { grid-template-columns: 1fr 1fr; }
+.sos-update-send {
+  display: inline-flex;
+  min-height: 50px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 14px;
+  color: rgb(var(--gray-100-text));
+  background: var(--ui-green-bg);
+  font-size: 15px;
+  font-weight: 800;
+}
+.sos-update-send:disabled { opacity: .7; }
+.sos-update-status { min-height: 1.4em; margin: 0; color: var(--ui-green-text); font-size: 14px; font-weight: 700; }
+.sos-update-status.is-error { color: rgb(var(--red-45-text)); }
+.sos-update-status:empty { min-height: 0; }
+.sos-active-close { width: 100%; }
 p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
 
 /* My reports */

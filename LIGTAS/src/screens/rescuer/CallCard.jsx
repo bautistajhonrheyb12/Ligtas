@@ -1,7 +1,7 @@
 import { useRef, useState } from 'preact/hooks'
 import { getReportPhotoUrl } from '../../lib/supabase.js'
 import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
-import { Icon, distanceKm, formatDistance, reportTypeLabel, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
+import { Icon, clockTime, distanceKm, formatDistance, reportTypeLabel, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
 import { PriorityTags, hasPriority } from '../../components/PriorityTags.jsx'
 import { RESPONSE_STEPS, outcomeLabel, priorityLabel, responseStep, stepLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
@@ -31,7 +31,8 @@ export function ResponseSteps({ report, compact = false, lang = 'en' }) {
 }
 
 // children: shown above the actions; footer: below them (field notes).
-export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, lang = 'en' }) {
+// sosUpdates: the person's updates to this open SOS (oldest first).
+export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, sosUpdates = [], lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const type = reportTypeStyle(report.report_type)
   const isResolved = report.status === 'Resolved'
@@ -45,7 +46,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       <span class="rx-type-icon"><Icon name={type.icon} size={22} /></span>
       <div class="rx-call-title">
         <strong>{reportTypeLabel(report, lang)}</strong>
-        <span><Icon name="clock" size={13} /> {timeAgo(report.created_at, lang)}{distance != null && <> · <Icon name="navigate" size={12} /> {formatDistance(distance)}</>}</span>
+        <span><Icon name="clock" size={13} /> {timeAgo(report.created_at, lang)}{report.report_type === 'SOS' && <> ({clockTime(report.created_at, lang)})</>}{distance != null && <> · <Icon name="navigate" size={12} /> {formatDistance(distance)}</>}</span>
       </div>
       {isResolved
         ? <span class="rx-status rx-status--resolved">{stepLabel('resolved', lang)}</span>
@@ -67,7 +68,19 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       {report.people_affected > 0 && <span><Icon name="users" size={14} /> {t(report.people_affected === 1 ? 'personCount' : 'peopleCount', { n: report.people_affected })}</span>}
       {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={14} /> {t('rxVulnerable')}</span>}
     </div>}
+    {report.repeat_of && !isResolved && <p class="rx-sos-repeat" role="note">
+      <Icon name="alert" size={15} /><span><b>{t('rxRepeatSos')}</b> {t('rxRepeatSosText')}</span>
+    </p>}
     {report.notes && <p class="rx-call-notes">{report.notes}</p>}
+    {!isResolved && sosUpdates?.length > 0 && <section class="rx-sos-updates" aria-label={t('rxSosUpdates')}>
+      <h4><Icon name="user" size={14} /> {t('rxSosUpdates')}</h4>
+      <ol>
+        {[...sosUpdates].reverse().slice(0, 3).map((update) => <li key={update.id}>
+          <p>{update.detail}</p>
+          <small>{t('rxFromPerson')} · {timeAgo(update.created_at, lang).toLowerCase()}</small>
+        </li>)}
+      </ol>
+    </section>}
     {(report.contact_name || report.contact_phone) && !isResolved && <div class="rx-call-contact">
       <span><Icon name="user" size={14} /> {report.contact_name || t('reporter')}</span>
       {report.contact_phone

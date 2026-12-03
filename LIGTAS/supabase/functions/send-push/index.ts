@@ -25,7 +25,7 @@ const corsHeaders = {
 
 const RECENT_MS = 15 * 60 * 1000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress']
+const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress', 'SOS update']
 const REPORT_COLUMNS = 'id, report_type, location, status, reporter_id, assigned_to, people_affected, priority_needs'
 const ALERT_COLUMNS_BASE = 'id, created_by, alert_type, severity, title, message, location, target_roles, barangays, expires_at, created_at'
 // alert_type_other arrives with the alert-types migration; alerts still go out

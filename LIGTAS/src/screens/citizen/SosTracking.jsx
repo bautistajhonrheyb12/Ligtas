@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks'
 import { Icon } from '../../lib/ui.jsx'
+import { rescueHotline } from '../../lib/hotlines.js'
 import { formatMeters, formatMinutes } from '../../lib/navigation.js'
 
 // How fresh the rescuer's position is, in words (also used on the map).
@@ -57,6 +58,9 @@ export function SosTracking({ tracking, t }) {
     </p>}
 
     {offline && mode !== 'resolved' && <p class="sos-track-offline" role="status"><Icon name="wifiOff" size={14} /> {t('trackOffline')}</p>}
+
+    {/* The hotline stays one tap away while help is on its way. */}
+    {mode !== 'resolved' && <a class="sos-track-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={16} /> {t('sosCall')}</a>}
 
     <ol class="sos-track-steps">
       {timeline.map((step) => <li key={step.key} class={`${step.done ? 'is-done' : ''}${step.current ? ' is-current' : ''}`.trim()} aria-current={step.current ? 'step' : undefined}>

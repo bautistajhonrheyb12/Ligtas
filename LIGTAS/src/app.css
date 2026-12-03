@@ -1400,6 +1400,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .form-error { border-radius: 10px; }
 .form-notice { border-radius: 10px; }
 
+/* "Check your email" (components/EmailCheck.jsx) in place of the sign-in form. */
+.email-check { display: grid; gap: 12px; text-align: center; color: var(--ui-ink-text); }
+.email-check-icon { display: inline-grid; place-items: center; width: 56px; height: 56px; margin: 4px auto 0; border-radius: 50%; color: var(--ui-green-text); background: rgb(var(--green-97-bg)); border: 1px solid var(--ui-border-line); }
+.email-check h2 { margin: 0; font-size: 22px; outline: none; }
+.email-check p { margin: 0; font-size: 15px; line-height: 1.5; }
+.email-check-address { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.email-check-tip { display: flex; align-items: flex-start; justify-content: center; gap: 6px; color: var(--ui-muted); text-align: left; }
+.email-check-tip svg { flex: none; margin-top: 3px; }
+.email-check-field { text-align: left; }
+.email-check-resend { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
+.email-check-status { min-height: 1.5em; font-size: 14px; color: var(--ui-green-text); }
+.email-check-status.is-error { color: rgb(var(--red-56-2-text)); }
+.email-check-status:empty { min-height: 0; }
+.email-check-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; }
+.email-check-links button { min-height: 48px; padding: 0 6px; border: none; background: none; color: var(--ui-green-text); font: inherit; font-weight: 700; cursor: pointer; }
+.email-check-call { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 14px; border: 1px solid rgb(var(--red-74-line)); border-radius: 10px; color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); font-weight: 700; text-decoration: none; }
+
 .citizen-ui, .rescuer-ui {
   min-height: 100vh;
   padding: 0 max(24px, calc((100% - 1280px) / 2)) 32px;

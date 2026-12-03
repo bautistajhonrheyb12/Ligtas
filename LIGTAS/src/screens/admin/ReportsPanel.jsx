@@ -234,6 +234,9 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         {report.location_flag && <p class="location-warning" role="note">
           <Icon name="alert" size={14} /><span><b>{t('adLocationCheck')}</b> {report.location_flag}</span>
         </p>}
+        {report.repeat_of && report.status !== 'Resolved' && <p class="rx-sos-repeat" role="note">
+          <Icon name="alert" size={14} /><span><b>{t('adRepeatSos')}</b> {t('adRepeatSosText')}</span>
+        </p>}
         <p>{report.notes}</p>
         {(report.contact_name || report.contact_phone) && <p class="admin-report-contact">
           <Icon name="user" size={13} /> {report.contact_name || t('reporter')}

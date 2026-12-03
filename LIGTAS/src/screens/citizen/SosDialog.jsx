@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { isNetworkError, saveCheckin, shareSosLocation, submitIncidentReport } from '../../lib/supabase.js'
+import { addSosUpdate, isNetworkError, saveCheckin, shareSosLocation, submitIncidentReport } from '../../lib/supabase.js'
 import { rescueHotline } from '../../lib/hotlines.js'
 import { isInsideSantaMaria } from '../../lib/santaMaria.js'
-import { Icon, getCurrentPosition, useDialogFocus } from '../../lib/ui.jsx'
+import { Icon, getCurrentPosition, timeAgo, useDialogFocus } from '../../lib/ui.jsx'
 
 // The map's live location counts if it is this recent.
 const LIVE_POSITION_MAX_AGE_MS = 2 * 60 * 1000
@@ -12,13 +12,24 @@ const LIVE_POSITION_MAX_AGE_MS = 2 * 60 * 1000
 // held back waiting for GPS: Send works at once. Without a fix yet, the SOS
 // goes out straight away and the position is added the moment it is found
 // (the same live-location sharing that follows the person afterwards).
-export function SosDialog({ t, livePosition, onClose, onSent }) {
+//
+// One open SOS per person: while one is open (openSos), pressing SOS opens it
+// instead of sending another. The person can add an update for rescuers,
+// which also adds the phone's current position, or call. openStep is the step
+// the SOS has reached (lib/sosTracking.js).
+// The database's answers are in English; the ones people meet are translated.
+const UPDATE_ERRORS = [[/closed/i, 'sosUpdateClosed'], [/wait a few seconds/i, 'sosUpdateTooSoon'], [/30 updates/i, 'sosUpdateTooMany']]
+
+export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, onClose, onSent }) {
   const [requested, setRequested] = useState(null)
   const [requestFailure, setRequestFailure] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [locationText, setLocationText] = useState('')
   const [note, setNote] = useState('')
-  const [phase, setPhase] = useState('confirm')
+  const [phase, setPhase] = useState(openSos ? 'active' : 'confirm')
+  const [update, setUpdate] = useState('')
+  const [updating, setUpdating] = useState(false)
+  const [updateStatus, setUpdateStatus] = useState(null)
   const [error, setError] = useState('')
   // The SOS sent without a position, waiting for one to add.
   const [pendingSosId, setPendingSosId] = useState(null)
@@ -99,6 +110,34 @@ export function SosDialog({ t, livePosition, onClose, onSent }) {
     }
   }
 
+  const sendUpdate = async (event) => {
+    event.preventDefault()
+    const text = update.replace(/\s+/g, ' ').trim()
+    if (text.length < 2) {
+      setUpdateStatus({ key: 'sosUpdateFirst', isError: true })
+      return
+    }
+    if (!navigator.onLine) {
+      setUpdateStatus({ key: 'sosUpdateOffline', isError: true })
+      return
+    }
+    setUpdating(true)
+    setUpdateStatus(null)
+    try {
+      await addSosUpdate(openSos.id, text)
+      setUpdate('')
+      setUpdateStatus({ key: 'sosUpdateSent' })
+      if (position && isInsideSantaMaria(position.latitude, position.longitude)) {
+        shareSosLocation({ sosId: openSos.id, latitude: position.latitude, longitude: position.longitude, accuracy: position.accuracy }).catch(() => {})
+      }
+    } catch (updateError) {
+      const known = UPDATE_ERRORS.find(([pattern]) => pattern.test(updateError?.message ?? ''))
+      setUpdateStatus(isNetworkError(updateError) ? { key: 'sosUpdateOffline', isError: true } : known ? { key: known[1], isError: true } : { text: updateError.message, isError: true })
+    } finally {
+      setUpdating(false)
+    }
+  }
+
   const needsLocationText = locationState === 'failed'
 
   const dialogRef = useRef(null)
@@ -112,6 +151,24 @@ export function SosDialog({ t, livePosition, onClose, onSent }) {
   }}>
     <section ref={dialogRef} class="alert-modal sos-dialog" role="alertdialog" aria-modal="true" aria-labelledby="sos-title" aria-describedby="sos-text">
       <div class={`sos-badge${phase === 'sent' ? ' is-sent' : ''}`} aria-hidden="true"><Icon name={phase === 'sent' ? 'check' : 'sos'} size={34} /></div>
+      {phase === 'active' && <form class="sos-active" onSubmit={sendUpdate}>
+        <h2 id="sos-title">{t('sosActiveTitle')}</h2>
+        <p id="sos-text">{t('sosActiveText', { time: timeAgo(openSos.created_at, lang).toLowerCase() })}</p>
+        {openStep && <p class="sos-active-step"><Icon name="clock" size={15} /> {t('sosActiveStep', { step: t('sosSteps')[openStep] })}</p>}
+        <label class="sos-note">
+          {t('sosUpdateLabel')}
+          <textarea class="sos-update-input" rows="2" maxLength="300" value={update} onInput={(event) => { setUpdate(event.currentTarget.value); setUpdateStatus(null) }} placeholder={t('sosUpdatePlaceholder')} />
+        </label>
+        <p class={`sos-update-status${updateStatus?.isError ? ' is-error' : ''}`} role="status">{updateStatus ? (updateStatus.key ? t(updateStatus.key) : updateStatus.text) : ''}</p>
+        <div class="sos-actions">
+          <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
+          <button type="submit" class="sos-update-send" disabled={updating}>
+            {updating ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="send" size={17} />}
+            {t('sosUpdateSend')}
+          </button>
+        </div>
+        <button type="button" class="sos-cancel sos-active-close" onClick={onClose}>{t('close')}</button>
+      </form>}
       {(phase === 'confirm' || phase === 'sending') && <form onSubmit={send}>
         <h2 id="sos-title">{t('sosTitle')}</h2>
         <p id="sos-text">{t('sosText')}</p>

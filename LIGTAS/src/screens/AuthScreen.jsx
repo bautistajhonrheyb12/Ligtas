@@ -4,6 +4,7 @@ import { isValidMobile } from '../lib/phone.js'
 import { isNetworkError, sendPasswordReset, signInWithGoogle } from '../lib/supabase.js'
 import { AuthBrand, Icon, Logo, PasswordChecklist, passwordProblem } from '../lib/ui.jsx'
 import { LEGAL_VERSION, privacyUrl, termsUrl } from '../lib/legal.js'
+import { EmailCheck } from '../components/EmailCheck.jsx'
 import { GOOGLE_CLIENT_ID, loadGoogleButton, makeNonce } from '../lib/googleSignIn.js'
 import { isDarkLook } from '../lib/theme.js'
 
@@ -114,10 +115,22 @@ export function AuthScreen({
   onLogin,
   onGoogleCredential,
   authMessage,
+  expiredLink = false,
   lang,
   setLang,
   t,
 }) {
+  // "Check your email" in place of the form: { email, reason: 'sent' |
+  // 'unconfirmed' | 'expired' } (components/EmailCheck.jsx).
+  const [verify, setVerify] = useState(() => (expiredLink ? { email: '', reason: 'expired' } : null))
+  const emailInputRef = useRef(null)
+  const leaveVerify = (nextMode) => {
+    setVerify(null)
+    setError(null)
+    setNotice(null)
+    onModeChange(nextMode)
+    if (nextMode === 'signup') setTimeout(() => emailInputRef.current?.focus(), 0)
+  }
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -184,9 +197,14 @@ export function AuthScreen({
         termsVersion: LEGAL_VERSION,
       })
       if (result?.confirmationRequired) {
-        setNotice(keyed('confirmEmailNotice'))
+        setVerify({ email: email.trim(), reason: 'sent' })
       }
     } catch (submitError) {
+      // Signed up but never opened the link: the same screen, resend ready.
+      if (/email not confirmed/i.test(submitError?.message ?? '') || submitError?.code === 'email_not_confirmed') {
+        setVerify({ email: email.trim(), reason: 'unconfirmed' })
+        return
+      }
       setError(signInMessage(submitError, mode))
     } finally {
       setIsSubmitting(false)
@@ -312,6 +330,14 @@ export function AuthScreen({
 <div class={`login-card login-card--${selectedRole.id}`}>
 
 <AuthBrand />
+{verify ? <EmailCheck
+  key={`${verify.reason}-${verify.email}`}
+  t={t}
+  email={verify.email}
+  reason={verify.reason}
+  onDifferentEmail={() => leaveVerify('signup')}
+  onSignIn={() => leaveVerify('login')}
+/> : <>
 <h2 class="auth-title">{mode === 'signup' ? t('createAccountTitle') : t('signInAs', { role: t(selectedRole.name) })}</h2>
 <p class={`auth-tagline${selectedRole.id !== 'citizen' ? ' is-restricted' : ''}`}>
   {selectedRole.id !== 'citizen' && <Icon name="shield" size={15} />}
@@ -362,6 +388,7 @@ export function AuthScreen({
 </div>
 
 <input
+ref={emailInputRef}
 type="email"
 name="email"
 autoComplete={mode === 'signup' ? 'email' : 'username'}
@@ -528,10 +555,11 @@ onClick={() => { setError(null); setNotice(null); onModeChange(mode === 'signup'
 </>
 
 )}
+</>}
 
 <nav class="auth-switch" aria-label={t('leaveSignIn')}>
   <div class="auth-switch-boxes">
-    <button type="button" onClick={onBack}><Icon name="back" size={15} /> {t('changeRole')}</button>
+    <button type="button" onClick={() => { setVerify(null); onBack() }}><Icon name="back" size={15} /> {t('changeRole')}</button>
     <button type="button" onClick={onClose}>{t('backToHome')}</button>
   </div>
   {languageButton}

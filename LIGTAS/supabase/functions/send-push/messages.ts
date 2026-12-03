@@ -165,6 +165,20 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
       return notices
     }
 
+    // The person added an update to their open SOS (one open SOS per person):
+    // the team on it and admins, or every rescuer and admin while unassigned.
+    case 'SOS update': {
+      if (!isSos || report.status !== 'Verified' || !event.detail) return []
+      const message = staff(report, 'SOS update from the person', true, join(`"${clip(event.detail, 140)}"`, place(report)))
+      if (report.assigned_to) {
+        return [
+          { users: [report.assigned_to], skip: actor, message },
+          { roles: ['admin'], skip: actor, message },
+        ]
+      }
+      return [{ roles: ['rescuer', 'admin'], skip: actor, message }]
+    }
+
     case 'Unassigned':
       return [{ roles: ['admin'], skip: actor, message: staff(report, `Call returned: ${typeName(report, 'en')}`, isSos, join(place(report), 'needs a team')) }]
 
@@ -188,9 +202,11 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
         }, isSos),
       }]
 
-    // A rescuer or admin has had the SOS on screen (SOS tracking).
+    // A rescuer or admin has had the SOS on screen (SOS tracking). Only while
+    // it is open and nobody is assigned yet: later it would arrive after
+    // "assigned" and replace it (same tag), with older news.
     case 'Acknowledged':
-      if (!isSos) return []
+      if (!isSos || report.status !== 'Verified' || report.assigned_to) return []
       return [{
         users: reporter,
         skip: actor,
@@ -200,14 +216,18 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
         }, true),
       }]
 
-    // The rescuer tapped "Rescue started" after arriving.
+    // The rescuer tapped "Rescue started" after arriving. An ordinary report
+    // (a blocked road, an outage) gets neutral wording.
     case 'In progress':
       return [{
         users: reporter,
         skip: actor,
-        message: citizen(report, {
+        message: citizen(report, isSos ? {
           en: { title: 'Your rescue has started', body: 'Stay calm and follow the rescuers’ instructions.' },
           tl: { title: 'Nagsimula na ang pagsagip sa iyo', body: 'Manatiling kalmado at sundin ang mga rescuer.' },
+        } : {
+          en: { title: 'Responders are working on your report', body: summary('en') },
+          tl: { title: 'Inaasikaso na ng mga responder ang ulat mo', body: summary('tl') },
         }, isSos),
       }]
 

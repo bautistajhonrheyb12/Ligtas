@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { getMySosResponder, getTrackedRescuerPosition, isSosAcknowledged, onRealtimeRecovered, subscribeToTable } from './supabase.js'
 import { requestRoutes } from './routing.js'
 import { distanceM } from './navigation.js'
-import { citizenPoint, positionFreshness, resolvedSosToShow, routeDue, sosTimeline, trackedSos } from './sosTracking.js'
+import { SOS_FALLBACK_MS, citizenPoint, positionFreshness, resolvedSosToShow, routeDue, sosTimeline, trackedSos } from './sosTracking.js'
 import { useOnlineStatus } from './ui.jsx'
 
 // Redraws the freshness ("Last seen 3 min ago") while nothing else changes.
@@ -50,7 +50,9 @@ export function useSosTracking({ reports }) {
       if (change.new?.report_id === openId && change.new?.action === 'Acknowledged') setAcknowledged(true)
     })
     const stopRecovered = onRealtimeRecovered(load)
-    return () => { alive = false; stop(); stopRecovered() }
+    // Fallback in case the live connection dropped without notice.
+    const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, SOS_FALLBACK_MS)
+    return () => { alive = false; stop(); stopRecovered(); clearInterval(poll) }
   }, [openId])
 
   // The rescuer and their position, while the SOS is open and assigned.
@@ -76,7 +78,9 @@ export function useSosTracking({ reports }) {
       if (row?.rescuer_id === rescuerId) setPosition({ latitude: row.latitude, longitude: row.longitude, accuracy_m: row.accuracy_m, updated_at: row.updated_at })
     })
     const stopRecovered = onRealtimeRecovered(() => { loadResponder(); loadPosition() })
-    return () => { alive = false; abort.abort(); stop(); stopRecovered() }
+    // Fallback in case the live connection dropped without notice.
+    const poll = setInterval(() => { if (document.visibilityState === 'visible') loadPosition() }, SOS_FALLBACK_MS)
+    return () => { alive = false; abort.abort(); stop(); stopRecovered(); clearInterval(poll) }
   }, [openId, rescuerId])
 
   const citizen = open ? citizenPoint(open, now) : null
@@ -101,11 +105,11 @@ export function useSosTracking({ reports }) {
       })
   }, [usable, isOnline, position?.latitude, position?.longitude, position?.updated_at, citizen?.latitude, citizen?.longitude, tick])
 
-  // A straight-line distance follows the rescuer at once; a road route is
-  // only as new as its last request.
-  const shownRoute = !usable || !route ? null
-    : route.straight ? { ...route, distanceM: distanceM([position.latitude, position.longitude], [citizen.latitude, citizen.longitude]) }
-    : route
+  // The straight-line distance (labelled as such) is shown until the route
+  // service answers, and instead of it when it cannot; it follows the rescuer
+  // at once. A road route is only as new as its last request.
+  const straightLine = usable && { distanceM: distanceM([position.latitude, position.longitude], [citizen.latitude, citizen.longitude]), durationS: null, coords: null, straight: true }
+  const shownRoute = !usable ? null : !route || route.straight ? straightLine : route
 
   return {
     mode,

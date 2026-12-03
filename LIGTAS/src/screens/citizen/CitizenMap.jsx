@@ -169,7 +169,9 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     const { position, citizen, route, freshness, responder, report } = tracking
     if (route?.coords) drawRoute(layer, route.coords)
     drawSosPoint(layer, citizen, t('legendSosPoint'))
-    if (position && freshness.state !== 'none') {
+    // Only a recent position is drawn (and framed): an old one is labelled in
+    // the panel, never shown on the map.
+    if (position && (freshness.state === 'live' || freshness.state === 'stale')) {
       const name = responder?.name || t('trackRescuer')
       drawRescuer(layer, { position, initials: initialsOf(name), photoUrl: responder?.photoUrl, state: freshness.state, label: `${name} · ${freshnessText(freshness, t)}` })
       if (citizen && framedSosRef.current !== report.id && mapRef.current) {
@@ -203,7 +205,7 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
       <span><i class="legend-temporary" /> {t('legendTemporary')}</span>
       {userPosition && <span><i class="legend-blue" /> {t('legendYou')}</span>}
       {trackingMode && <span><i class="legend-sos" /> {t('legendSosPoint')}</span>}
-      {trackingMode && tracking.position && tracking.freshness.state !== 'none' && <span><i class="legend-rescuer" /> {t('legendRescuer')}</span>}
+      {trackingMode && tracking.position && (tracking.freshness.state === 'live' || tracking.freshness.state === 'stale') && <span><i class="legend-rescuer" /> {t('legendRescuer')}</span>}
       <small class="map-credit">© OpenStreetMap contributors</small>
     </div>
   </div>

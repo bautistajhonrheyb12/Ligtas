@@ -594,8 +594,8 @@ export function AlertList({ alerts, loading, error, onEnd, onDelete, lang = 'en'
 // Activity log
 // ---------------------------------------------------------------------------
 
-const actionTone = { 'SOS sent': 'red', Rejected: 'red', Verified: 'blue', Assigned: 'amber', 'En route': 'amber', 'On scene': 'amber', 'In progress': 'amber', Acknowledged: 'blue', Resolved: 'green', Submitted: 'violet', Cancelled: 'violet', Unassigned: 'amber' }
-const citizenActions = ['Submitted', 'SOS sent', 'Cancelled']
+const actionTone = { 'SOS sent': 'red', 'SOS update': 'red', Rejected: 'red', Verified: 'blue', Assigned: 'amber', 'En route': 'amber', 'On scene': 'amber', 'In progress': 'amber', Acknowledged: 'blue', Resolved: 'green', Submitted: 'violet', Cancelled: 'violet', Unassigned: 'amber' }
+const citizenActions = ['Submitted', 'SOS sent', 'Cancelled', 'SOS update']
 
 // One line per event. The actions are stored in English; each language has a
 // sentence for each, with slots for the person, the report and the team.
@@ -629,7 +629,7 @@ export function ActivityFeed({ events, reports, staff, loading, limit = 8, lang 
         <span class="activity-dot"><Icon name={type.icon} size={13} /></span>
         <div>
           <p>{sentence}</p>
-          {event.action === 'Field note' && event.detail && <blockquote class="activity-note">{event.detail}</blockquote>}
+          {(event.action === 'Field note' || event.action === 'SOS update') && event.detail && <blockquote class="activity-note">{event.detail}</blockquote>}
           <small>{timeAgo(event.created_at, lang)}</small>
         </div>
       </li>

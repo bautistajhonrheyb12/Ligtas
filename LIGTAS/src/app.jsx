@@ -111,6 +111,9 @@ const returnError = (() => {
   const reason = params.get('error_description') ?? params.get('error')
   if (!reason) return null
   window.history.replaceState(null, '', window.location.pathname)
+  // A confirmation (or reset) link opened late or twice: the citizen sign-in
+  // opens on "This link has expired" with a way to get a new one.
+  if (!wasGoogleSignIn && params.get('error_code') === 'otp_expired') return { expired: true }
   if (!wasGoogleSignIn) return message('linkFailed', { reason })
   return params.get('error') === 'access_denied' ? message('googleCancelled') : message('googleDidNotFinish', { reason })
 })()
@@ -123,7 +126,7 @@ export function App() {
   const [active, setActive] = useState(0)
   const [isStaffAccess, setIsStaffAccess] = useState(isStaffAddress)
   const [showAuth, setShowAuth] = useState(() => isStaffAddress() || Boolean(returnError))
-  const [authRole, setAuthRole] = useState(returnError && wasGoogleSignIn ? 'citizen' : null)
+  const [authRole, setAuthRole] = useState(returnError && (wasGoogleSignIn || returnError.expired) ? 'citizen' : null)
   const [authMode, setAuthMode] = useState('login')
   const [menuOpen, setMenuOpen] = useState(false)
   const [showAbout, setShowAbout] = useState(isAboutAddress)
@@ -133,7 +136,9 @@ export function App() {
   const [staffTerms, setStaffTerms] = useState('accepted')
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [userRole, setUserRole] = useState(null)
-  const [authMessage, setAuthMessage] = useState(returnError)
+  const [authMessage, setAuthMessage] = useState(returnError?.expired ? null : returnError)
+  // Back from an expired confirmation link: the sign-in opens on "This link has expired" once.
+  const [expiredLink, setExpiredLink] = useState(Boolean(returnError?.expired))
   // True until the saved session is checked, so signed-in people never see the landing page flash.
   const [isRestoring, setIsRestoring] = useState(Boolean(supabase))
   // Reset links land here with type=recovery in the address; Supabase removes it once read.
@@ -454,7 +459,7 @@ export function App() {
     </main>
   }
   if (isRestoring) return <main class="app-splash" aria-busy="true" aria-label={t('loadingApp')}><Logo /><span class="btn-spinner" aria-hidden="true" /></main>
-  if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); setAuthRole(role) }} onModeChange={setAuthMode} onBack={() => setAuthRole(null)} onClose={() => setShowAuth(false)} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} lang={lang} setLang={setLang} t={t} /></main>
+  if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); setAuthRole(role) }} onModeChange={setAuthMode} onBack={() => setAuthRole(null)} onClose={() => { setShowAuth(false); setExpiredLink(false) }} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} expiredLink={expiredLink} lang={lang} setLang={setLang} t={t} /></main>
   if (isAuthenticated && userRole) {
     if (dashboard.Dashboard) return <>
       <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} />

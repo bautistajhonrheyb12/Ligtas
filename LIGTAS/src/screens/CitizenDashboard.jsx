@@ -56,6 +56,7 @@ import { PreparePanel } from './citizen/PreparePanel.jsx'
 import { PriorityQuestion } from './citizen/Priority.jsx'
 import { useSosLiveShare } from '../lib/useSosLiveShare.js'
 import { useSosTracking } from '../lib/useSosTracking.js'
+import { SOS_FALLBACK_MS } from '../lib/sosTracking.js'
 import { SosTracking } from './citizen/SosTracking.jsx'
 import { ConfirmAction } from '../components/ConfirmDialog.jsx'
 import { TermsGate } from '../components/TermsGate.jsx'
@@ -132,6 +133,9 @@ export function CitizenDashboard({ onSignOut }) {
   const sosLive = useSosLiveShare({ reports: myReports, position: userPosition, isOnline })
   // The rescuer coming to the person's open SOS (panel below and on the map).
   const sosTracking = useSosTracking({ reports: myReports })
+  // One open SOS per person: pressing SOS again opens this one (SosDialog).
+  const openSos = sosTracking.mode === 'waiting' || sosTracking.mode === 'tracking' ? sosTracking.report : null
+  const openSosStep = openSos ? sosTracking.timeline.find((step) => step.current)?.key ?? null : null
   // Keeps this phone's notifications (if turned on) linked to this sign-in and language.
   useEffect(() => { syncPush(lang) }, [lang])
   const [focusTarget, setFocusTarget] = useState(null)
@@ -208,6 +212,15 @@ export function CitizenDashboard({ onSignOut }) {
     loadFamily()
     getMyCheckin().then(setCheckin).catch(() => {})
   }, onRealtimeRecovered)
+  // While an SOS is open its progress must not wait on the live connection: if
+  // that drops without notice (phones do), the reports are read again every
+  // 20 s while LIGTAS is on screen. Stops when the SOS closes.
+  const openSosId = openSos?.id ?? null
+  useEffect(() => {
+    if (!openSosId) return undefined
+    const timer = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) reloadMyReports() }, SOS_FALLBACK_MS)
+    return () => clearInterval(timer)
+  }, [openSosId])
   // Family members' safety changes on their phones, so it is checked every
   // minute while LIGTAS is open (notifications cover the time it is closed).
   useEffect(() => {
@@ -724,7 +737,7 @@ export function CitizenDashboard({ onSignOut }) {
       onQuickReport={quickReport}
       onClose={() => setNavTarget(null)}
     />}
-    {dialog === 'sos' && <SosDialog t={t} livePosition={userPosition} onClose={() => setDialog(null)} onSent={() => {
+    {dialog === 'sos' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={openSos} openStep={openSosStep} onClose={() => setDialog(null)} onSent={() => {
       setCheckin({ status: 'Need help', updated_at: new Date().toISOString() })
       loadMyReports()
       loadFamily()
