@@ -10,6 +10,8 @@ import {
   getEvacuationCenters,
   getFieldNotes,
   getSosUpdates,
+  getSosMessages,
+  sendSosMessage,
   getMapPoints,
   getMyProfile,
   getRescuerActivity,
@@ -18,6 +20,7 @@ import {
   getStaffProfiles,
   publishAlert,
   releaseIncidentReport,
+  touchRescuerPresence,
   resolveIncidentReport,
   setMyAvailability,
   shareRescuerLocation,
@@ -98,6 +101,8 @@ import { syncPush } from '../lib/push.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
 import { corroboration, incidentGroups } from '../lib/clusters.js'
+import { VERIFICATION_LABELS } from '../lib/verification.js'
+import { BARANGAYS } from '../lib/centers.js'
 
 const nextStage = { Assigned: 'En route', 'En route': 'On scene', 'On scene': 'In progress' }
 const stageButton = { Assigned: ['rxOnTheWay', 'navigate'], 'En route': ['rxOnScene', 'pin'], 'On scene': ['rxRescueStarted', 'heart'] }
@@ -110,6 +115,8 @@ const HEARTBEAT_CHECK_MS = 5000
 // watching them come, so every 5 s; otherwise every 20 s for battery and data.
 const SOS_SHARE_MS = 5000
 const SHARE_MS = 20000
+// How often the app tells admins it is open (Teams: Offline after 15 minutes).
+const PRESENCE_MS = 5 * 60 * 1000
 const URGENCY_FILTERS = ['all', 'Critical', 'Urgent', 'Normal']
 const SEVERITY_KEYS = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
 
@@ -239,6 +246,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const [notes, setNotes] = useState({})
   // The person's updates to their open SOS, by call id (one open SOS per person).
   const [sosUpdates, setSosUpdates] = useState({})
+  // The conversation on each open SOS, by call id; null before the messaging migration.
+  const [sosMessages, setSosMessages] = useState(null)
   // The calls on screen, for the live handlers set up once.
   const reportsRef = useRef([])
   reportsRef.current = reports
@@ -354,6 +363,13 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         return next
       }))
   }
+  const loadSosMessages = (ids) => {
+    const wanted = [...new Set(ids)].filter(Boolean)
+    if (!wanted.length) return Promise.resolve()
+    return getSosMessages(wanted)
+      .then((found) => setSosMessages((current) => (found === null ? null : { ...(current ?? {}), ...found })))
+      .catch(() => {})
+  }
   const loadSosUpdates = (ids) => {
     const wanted = [...new Set(ids)].filter(Boolean)
     if (!wanted.length) return Promise.resolve()
@@ -442,6 +458,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('evacuation_centers', () => reloadCenters()),
       subscribeToTable('rescuer_status', () => reloadStatuses()),
       // Field notes and assignments (rescuers can read the activity of the calls they see).
+      // SOS messaging: a new message on a call on screen.
+      subscribeToTable('sos_messages', (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) }),
       subscribeToTable('report_events', (change) => {
         reloadActivity()
         if (change.new?.action === 'Field note' && change.new.report_id) loadNotes([change.new.report_id])
@@ -526,10 +544,28 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   onOpenSosRef.current = onOpenSos
   // Reports of the same incident by different people (lib/clusters.js).
   const incidentGroupsNow = incidentGroups(reports)
+  // "Still here" for admins, now and every 5 minutes while LIGTAS is on screen.
+  useEffect(() => {
+    const ping = () => { if (document.visibilityState === 'visible' && navigator.onLine) touchRescuerPresence().catch(() => {}) }
+    ping()
+    const timer = setInterval(ping, PRESENCE_MS)
+    document.addEventListener('visibilitychange', ping)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', ping) }
+  }, [])
+  // The conversation on an open SOS: anyone may write while nobody has taken
+  // it, then only the team on it (the database checks the same).
+  const conversationFor = (report) => (sosMessages && report.report_type === 'SOS' && report.status === 'Verified' ? {
+    messages: sosMessages[report.id] ?? [],
+    canSend: !report.assigned_to || report.assigned_to === myId,
+    onSend: (kind, body) => sendSosMessage(report.id, kind, body).then(() => loadSosMessages([report.id])),
+  } : null)
   // The person's updates on every open SOS on screen, kept current.
   const openSosIds = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
   useEffect(() => {
-    if (openSosIds) loadSosUpdates(openSosIds.split(','))
+    if (openSosIds) {
+      loadSosUpdates(openSosIds.split(','))
+      loadSosMessages(openSosIds.split(','))
+    }
   }, [openSosIds])
   useEffect(() => {
     if (!isSharingLocation || !onOpenSos || !navigator.geolocation) return undefined
@@ -567,7 +603,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const resolvedReports = reports.filter((report) => report.status === 'Resolved')
   const visibleCalls = filterCalls(openReports, filters, { myPosition })
   const filtersChanged = JSON.stringify({ ...filters, sort: 'urgency' }) !== JSON.stringify(DEFAULT_CALL_FILTERS)
-  const moreFiltersSet = ['team', 'within', 'sort'].filter((key) => filters[key] !== DEFAULT_CALL_FILTERS[key]).length
+  const moreFiltersSet = ['team', 'within', 'sort', 'check', 'since', 'barangay'].filter((key) => filters[key] !== DEFAULT_CALL_FILTERS[key]).length
   // Only open calls with a position can be shown on the field map.
   const selectedCall = activeReports.find((report) => report.id === selectedCallId && report.latitude != null) ?? null
   const urgentAlerts = alerts.filter((alert) => alert.accent === 'red')
@@ -674,11 +710,17 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       cancelLabel: tr('cancel'),
       tone: 'warning',
       icon: 'refresh',
+      // Accountability: why the call goes back (admins see it in the activity log).
+      reasons: tr('rxReturnReasons'),
+      reasonLabel: tr('rxReturnReasonLabel'),
+      otherLabel: tr('rxReturnOther'),
+      otherPlaceholder: tr('rxReturnOtherHint'),
     })
     if (!sure) return
+    const reason = typeof sure === 'string' ? sure : null
     markSelfChange(report.id)
     const ok = await applyUpdate(report.id, async () => {
-      await releaseIncidentReport(report.id)
+      await releaseIncidentReport(report.id, reason)
       return { assigned_to: null, response_stage: null, assigned_at: null }
     })
     if (ok) {
@@ -921,6 +963,20 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
               <option value="urgency">{t('rxMostUrgent')}</option>
               <option value="nearest" disabled={!myPosition}>{t('rxNearest')}</option>
             </select>
+            <select value={filters.check} aria-label={t('rxCheckLabel')} onChange={(event) => setFilter('check', event.currentTarget.value)}>
+              <option value="all">{t('rxAnyLabel')}</option>
+              {VERIFICATION_LABELS.filter((label) => label !== 'false').map((label) => <option value={label} key={label}>{t('verifyLabels')[label]}</option>)}
+            </select>
+            <select value={filters.since} aria-label={t('rxSinceLabel')} onChange={(event) => setFilter('since', event.currentTarget.value)}>
+              <option value="any">{t('rxAnyTime')}</option>
+              <option value="1">{t('rxLastHour')}</option>
+              <option value="6">{t('rxLastHours', { n: 6 })}</option>
+              <option value="24">{t('rxLast24')}</option>
+            </select>
+            <select value={filters.barangay} aria-label={t('rxBarangayLabel')} onChange={(event) => setFilter('barangay', event.currentTarget.value)}>
+              <option value="">{t('rxAnyBarangay')}</option>
+              {BARANGAYS.map((name) => <option value={name} key={name}>{name}</option>)}
+            </select>
           </div>
         </div>
         <LoadError error={reportsLoadError} onRetry={retryReports} text={t} />
@@ -942,6 +998,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             actions={renderActions(report)}
             sosUpdates={sosUpdates[report.id]}
             corroboration={corroboration(report, incidentGroupsNow)}
+            conversation={conversationFor(report)}
             lang={lang}
           />)}
           {!reportsLoading && !reportsLoadError && visibleCalls.length === 0 && <EmptyState icon="shield" title={openReports.length ? t('rxNoMatch') : t('rxAllClear')}>
@@ -968,6 +1025,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           notesFor={(id) => notes[id]}
           sosUpdatesFor={(id) => sosUpdates[id]}
           corroborationFor={(call) => corroboration(call, incidentGroupsNow)}
+          conversationFor={conversationFor}
           renderActions={renderActions}
           onAddNote={saveFieldNote}
           onShowOnMap={showOnMap}

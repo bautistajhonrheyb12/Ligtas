@@ -11,6 +11,8 @@ import { availabilityLabel, availabilityOf, outcomeLabel, priorityLabel, respons
 import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 import { ConfirmFalseReport } from './StandingPanel.jsx'
+import { SosConversation } from '../../components/SosConversation.jsx'
+import { VERIFICATION_LABELS, verificationLabel } from '../../lib/verification.js'
 import { SUGGEST_URGENT_AT, corroboration, incidentGroups } from '../../lib/clusters.js'
 
 // Placed in an open SOS card: once the card has been on screen for 2 s, the
@@ -58,9 +60,20 @@ function ReportPhotoLink({ path, lang }) {
 // Where the top of the page content starts: below the header while it shows.
 const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getBoundingClientRect().bottom ?? 0)
 
-export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, lang = 'en' }) {
+export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, conversationFor = () => null, lang = 'en' }) {
   // Reports of the same incident by different people (lib/clusters.js).
   const groups = incidentGroups(reports)
+  // One verification label per report (lib/verification.js).
+  const labelOf = (report) => verificationLabel(report, { isFalse: falseReportIds.has(report.id), isTampered: integrity[report.id] === 'tampered' })
+  // The same person's other reports in the last 30 days (null when none).
+  const historyOf = (report) => {
+    if (!report.reporter_id) return null
+    const since = Date.now() - 30 * 86400000
+    const others = reports.filter((item) => item.reporter_id === report.reporter_id && item.id !== report.id && new Date(item.created_at).getTime() > since)
+    if (!others.length) return null
+    return { total: others.length, rejected: others.filter((item) => item.status === 'Rejected').length, false: others.filter((item) => falseReportIds.has(item.id)).length }
+  }
+  const [labelFilter, setLabelFilter] = useState('all')
   const t = (key, vars) => translate(lang, key, vars)
   const filterLabels = t('adReportFilters')
   const sortLabels = t('adReportSorts')
@@ -103,7 +116,8 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
     const matchesCategory = !category || report.report_type === category
     const query = search.trim().toLowerCase()
     const matchesSearch = !query || `${reportTypeLabel(report)} ${reportTypeLabel(report, lang)} ${report.report_type} ${report.location} ${report.notes} ${report.contact_name ?? ''} ${report.contact_phone ?? ''}`.toLowerCase().includes(query)
-    return matchesFilter && matchesCategory && matchesSearch
+    const matchesLabel = labelFilter === 'all' || labelOf(report) === labelFilter
+    return matchesFilter && matchesCategory && matchesSearch && matchesLabel
   })
   const pinned = filtered.filter(isPinnedReport).sort((a, b) => pinnedFirst(a, b) || SORTS[sort](a, b))
   const others = filtered.filter((report) => !isPinnedReport(report)).sort(SORTS[sort])
@@ -226,7 +240,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         <div class="admin-report-head">
           <span class="admin-review-icon"><Icon name={type.icon} size={18} /></span>
           <div>
-            <h2>{typeName}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{priorityLabel(report.priority, lang)}</span>}</h2>
+            <h2>{typeName}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{priorityLabel(report.priority, lang)}</span>}{(() => { const label = labelOf(report); return <span class={`verify-label is-${label}`}>{t('verifyLabels')[label]}</span> })()}</h2>
             <small>{timeAgo(report.created_at, lang)} · {new Date(report.created_at).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>
           </div>
         </div>
@@ -240,6 +254,15 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           <Icon name="alert" size={14} /><span><b>{t('adLocationCheck')}</b> {report.location_flag}</span>
         </p>}
         <ContentFlagsNote report={report} lang={lang} />
+        {(() => {
+          // What this person has sent before (staff only).
+          const history = historyOf(report)
+          return history && <p class="reporter-history"><Icon name="history" size={13} /> {t('adReporterHistory', { n: history.total, rejected: history.rejected, false: history.false })}</p>
+        })()}
+        {(() => {
+          const conversation = conversationFor(report)
+          return conversation && <SosConversation viewer="staff" messages={conversation.messages} canSend={conversation.canSend} myId={conversation.myId} nameOf={(id) => staffName(id)} onSend={conversation.onSend} lang={lang} />
+        })()}
         {(() => {
           const { people } = corroboration(report, groups)
           if (people < 2) return null
@@ -312,6 +335,10 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         <select class="admin-report-category" aria-label={t('adReportCategory')} value={category} onChange={(event) => { setCategory(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }}>
           <option value="">{t('adAllCategories')}</option>
           {categoryOptions.map((type) => <option value={type} key={type}>{reportTypeLabel(type, lang)} ({reports.filter((report) => report.report_type === type).length})</option>)}
+        </select>
+        <select class="admin-report-category admin-report-label" aria-label={t('adLabelFilter')} value={labelFilter} onChange={(event) => { setLabelFilter(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }}>
+          <option value="all">{t('adAllLabels')}</option>
+          {VERIFICATION_LABELS.map((label) => <option value={label} key={label}>{t('verifyLabels')[label]} ({reports.filter((report) => labelOf(report) === label).length})</option>)}
         </select>
         <select class="admin-report-category" aria-label={t('adSortLabel')} value={sort} onChange={(event) => { setSort(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }}>
           {Object.keys(SORTS).map((key) => <option value={key} key={key}>{sortLabels[key]}</option>)}

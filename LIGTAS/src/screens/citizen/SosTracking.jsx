@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
 import { Icon } from '../../lib/ui.jsx'
 import { rescueHotline } from '../../lib/hotlines.js'
+import { GettingWorseButton, SosConversation } from '../../components/SosConversation.jsx'
 import { formatMeters, formatMinutes } from '../../lib/navigation.js'
 
 // How fresh the rescuer's position is, in words (also used on the map).
@@ -19,7 +20,7 @@ export const initialsOf = (name) => name.split(/\s+/).filter(Boolean).map((word)
 // rescuer is assigned, who is coming, how far, roughly when, and how fresh the
 // position is. tracking comes from lib/useSosTracking.js. Never shows a time
 // the route service did not give, nor an old position as live.
-export function SosTracking({ tracking, t }) {
+export function SosTracking({ tracking, t, lang = 'en' }) {
   const [photoFailed, setPhotoFailed] = useState(false)
   const { mode, timeline, responder, freshness, route, offline, close } = tracking
   if (!mode) return null
@@ -68,6 +69,11 @@ export function SosTracking({ tracking, t }) {
         {labels[step.key]}
       </li>)}
     </ol>
+    {/* SOS messaging: say it is getting worse, and talk with responders (nothing is required). */}
+    {mode !== 'resolved' && tracking.messages && <div class="sos-track-chat">
+      <GettingWorseButton onSend={tracking.sendMessage} lang={lang} />
+      <SosConversation viewer="citizen" messages={tracking.messages} myId={tracking.report?.reporter_id ?? null} nameOf={(id) => (id && id === responder?.rescuerId ? responder?.name : null)} onSend={tracking.sendMessage} onShareLocation={tracking.shareLocationNow} lang={lang} />
+    </div>}
     <p class="sos-track-live sr-only" aria-live="polite">{current ? t('trackNow', { step: labels[current.key] }) : ''}</p>
   </section>
 }

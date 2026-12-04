@@ -5,6 +5,7 @@
 
 import { distanceKm } from './ui.jsx'
 import { translate } from './i18n.js'
+import { DEFAULT_CHECK_FILTERS, matchesCheckFilters } from './verification.js'
 
 // Pending (verified, no team yet) → Accepted → En route → On scene → Resolved.
 // The label here is English; stepLabel() gives it in the person's language.
@@ -67,8 +68,9 @@ export function byUrgency(a, b) {
 
 export const isPriorityHousehold = (report) => Boolean(report.priority_needs?.length || report.priority_pending?.length || report.vulnerable_people)
 
-// The open-call filters: urgency, who has it, how far, and words.
-export const DEFAULT_CALL_FILTERS = { urgency: 'all', team: 'waiting', within: 'any', vulnerable: false, search: '', sort: 'urgency' }
+// The open-call filters: urgency, who has it, how far, words, and (lib/verification.js)
+// the label, when it was sent and the barangay.
+export const DEFAULT_CALL_FILTERS = { urgency: 'all', team: 'waiting', within: 'any', vulnerable: false, search: '', sort: 'urgency', ...DEFAULT_CHECK_FILTERS }
 
 export function filterCalls(calls, filters, { myPosition }) {
   const words = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -79,6 +81,7 @@ export function filterCalls(calls, filters, { myPosition }) {
     .filter(({ call }) => filters.team === 'all' || (filters.team === 'waiting' ? !call.assigned_to : Boolean(call.assigned_to)))
     .filter(({ call }) => !filters.vulnerable || isPriorityHousehold(call))
     .filter(({ km }) => limitKm == null || (km != null && km <= limitKm))
+    .filter(({ call }) => matchesCheckFilters(call, filters))
     .filter(({ call }) => words.every((word) => `${call.report_type} ${call.report_type_other ?? ''} ${call.location} ${call.notes ?? ''}`.toLowerCase().includes(word)))
   list.sort((a, b) => (filters.sort === 'nearest' ? (a.km ?? Infinity) - (b.km ?? Infinity) || byUrgency(a.call, b.call) : byUrgency(a.call, b.call)))
   return list.map(({ call }) => call)

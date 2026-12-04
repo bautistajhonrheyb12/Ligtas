@@ -37,6 +37,9 @@ function signInMessage(error, mode) {
   if (/invalid login credentials/i.test(message)) return keyed('errWrongPassword')
   if (/email not confirmed/i.test(message)) return keyed('errEmailNotConfirmed')
   if (/already (been )?registered/i.test(message)) return keyed('errAlreadyRegistered')
+  // The email sender failed. Supabase answers 500 "Error sending … email",
+  // which the client files as a network error; the connection is fine.
+  if (/error sending .*email/i.test(message)) return keyed('errEmailSendFailed')
   if (isNetworkError(error)) return keyed('loadErrorNetwork')
   return message ? { text: message } : keyed('errSignInFailed')
 }
@@ -144,6 +147,19 @@ export function AuthScreen({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
+  // The message sits above the form; on the long sign-up form the button is far
+  // below it, so a new message is brought into view. Sent from the keyboard,
+  // the field keeps focus and the phone keeps that field in view (below the
+  // message), so the keyboard is closed first.
+  const errorRef = useRef(null)
+  useEffect(() => {
+    if (!error || !errorRef.current) return
+    if (mode === 'signup' && document.activeElement?.matches?.('input, textarea')) document.activeElement.blur()
+    const box = errorRef.current.getBoundingClientRect()
+    if (box.top >= 0 && box.bottom <= window.innerHeight) return
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    errorRef.current.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+  }, [error])
   const say = (message) => !message ? '' : typeof message === 'string' ? message : message.key ? t(message.key, message.vars) : message.text
   // A message shown in one language is cleared when the language changes.
   useEffect(() => { setError(null); setNotice(null) }, [lang])
@@ -346,7 +362,7 @@ export function AuthScreen({
 
 <form onSubmit={handleSubmit}>
 
-{error && <div class="form-error" role="alert" key={say(error)}>{say(error)}</div>}
+{error && <div class="form-error" role="alert" key={say(error)} ref={errorRef}>{say(error)}</div>}
 {authMessage && <div class="form-error" key={say(authMessage)}>{say(authMessage)}</div>}
 {notice && <div class="form-notice" role="status">{say(notice)}</div>}
 

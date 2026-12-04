@@ -179,6 +179,31 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
       return [{ roles: ['rescuer', 'admin'], skip: actor, message }]
     }
 
+    // SOS messaging: the person says it is getting worse (same people as an update).
+    case 'SOS escalated': {
+      if (!isSos || report.status !== 'Verified') return []
+      const message = staff(report, 'SOS getting worse', true, join(event.detail ? `"${clip(event.detail, 140)}"` : null, place(report)))
+      if (report.assigned_to) {
+        return [
+          { users: [report.assigned_to], skip: actor, message },
+          { roles: ['admin'], skip: actor, message },
+        ]
+      }
+      return [{ roles: ['rescuer', 'admin'], skip: actor, message }]
+    }
+
+    // A responder wrote to the person on their open SOS.
+    case 'Message to reporter':
+      if (!isSos || report.status !== 'Verified' || !event.detail) return []
+      return [{
+        users: reporter,
+        skip: actor,
+        message: citizen(report, {
+          en: { title: 'Message from your rescuer', body: clip(event.detail, 160) },
+          tl: { title: 'Mensahe mula sa rescuer mo', body: clip(event.detail, 160) },
+        }, true),
+      }]
+
     case 'Unassigned':
       return [{ roles: ['admin'], skip: actor, message: staff(report, `Call returned: ${typeName(report, 'en')}`, isSos, join(place(report), 'needs a team')) }]
 

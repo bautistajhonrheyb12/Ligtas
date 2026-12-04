@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { getMySosResponder, getTrackedRescuerPosition, isSosAcknowledged, onRealtimeRecovered, subscribeToTable } from './supabase.js'
+import { getMySosResponder, getSosMessages, getTrackedRescuerPosition, isSosAcknowledged, onRealtimeRecovered, sendSosMessage, shareSosLocation, subscribeToTable } from './supabase.js'
+import { inServiceArea } from './santaMaria.js'
+import { getCurrentPosition } from './ui.jsx'
 import { requestRoutes } from './routing.js'
 import { distanceM } from './navigation.js'
 import { SOS_FALLBACK_MS, citizenPoint, positionFreshness, resolvedSosToShow, routeDue, sosTimeline, trackedSos } from './sosTracking.js'
@@ -19,6 +21,8 @@ export function useSosTracking({ reports }) {
   const [tick, setTick] = useState(0)
   const [closedIds, setClosedIds] = useState([])
   const [acknowledged, setAcknowledged] = useState(false)
+  // The conversation on the open SOS; null before the messaging migration.
+  const [messages, setMessages] = useState(null)
   const [responder, setResponder] = useState(null)
   const [position, setPosition] = useState(null)
   const [route, setRoute] = useState(null)
@@ -51,6 +55,21 @@ export function useSosTracking({ reports }) {
     })
     const stopRecovered = onRealtimeRecovered(load)
     // Fallback in case the live connection dropped without notice.
+    const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, SOS_FALLBACK_MS)
+    return () => { alive = false; stop(); stopRecovered(); clearInterval(poll) }
+  }, [openId])
+
+  // The conversation with responders, kept current (live, and every 20 s).
+  const loadMessagesRef = useRef(() => {})
+  useEffect(() => {
+    setMessages(null)
+    if (!openId) return undefined
+    let alive = true
+    const load = () => getSosMessages([openId]).then((all) => { if (alive) setMessages(all ? all[openId] ?? [] : null) }, () => {})
+    loadMessagesRef.current = load
+    load()
+    const stop = subscribeToTable('sos_messages', (change) => { if (change.new?.report_id === openId) load() })
+    const stopRecovered = onRealtimeRecovered(load)
     const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, SOS_FALLBACK_MS)
     return () => { alive = false; stop(); stopRecovered(); clearInterval(poll) }
   }, [openId])
@@ -121,6 +140,17 @@ export function useSosTracking({ reports }) {
     citizen,
     route: shownRoute,
     offline: !isOnline,
+    messages: open ? messages : null,
+    sendMessage: async (kind, body, photoFile) => {
+      if (!openId) throw new Error('This SOS is closed.')
+      await sendSosMessage(openId, kind, body, photoFile)
+      loadMessagesRef.current()
+    },
+    // Asked for by a responder: send the phone's position now (if LIGTAS serves it).
+    shareLocationNow: async () => {
+      const here = await getCurrentPosition()
+      if (openId && inServiceArea(here.latitude, here.longitude)) await shareSosLocation({ sosId: openId, latitude: here.latitude, longitude: here.longitude, accuracy: here.accuracy })
+    },
     close: () => report && setClosedIds((ids) => [...ids, report.id]),
   }
 }

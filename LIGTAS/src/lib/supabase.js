@@ -439,6 +439,12 @@ export async function signInWithGoogleToken(token, nonce) {
 
 // The session token lists how the person signed in: Google shows as 'oauth'
 // (the redirect sign-in) or 'id_token' (Google's button).
+// Supabase's own record that the address is confirmed: the person opened the
+// emailed link, or Google vouched for it. Never a flag kept on the phone.
+export function hasConfirmedEmail(user) {
+  return Boolean(user?.email_confirmed_at)
+}
+
 export function isGoogleSession(session) {
   try {
     const payload = JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
@@ -960,12 +966,21 @@ export const updateTrustSettings = ({ warningAt, pauseAt, pauseDays, reviewAt })
 
 // Every rescuer's availability ([] until the rescuer operations migration).
 export async function getRescuerStatuses() {
-  const { data, error } = await requireClient()
+  let { data, error } = await requireClient()
     .from('rescuer_status')
-    .select('rescuer_id, availability, updated_at')
+    .select('rescuer_id, availability, updated_at, seen_at')
+  // Before the rescuer accountability migration there is no seen_at.
+  if (isMissingColumn(error)) ({ data, error } = await requireClient().from('rescuer_status').select('rescuer_id, availability, updated_at'))
   if (isMissingTable(error)) return []
   if (error) throw new Error(`Could not load team availability: ${error.message}`)
   return data
+}
+
+// The rescuer app says "still here" every few minutes while it is open, so
+// admins can tell Offline from Available. Quiet before the migration.
+export async function touchRescuerPresence() {
+  const { error } = await requireClient().rpc('touch_rescuer_presence')
+  if (error && error.code !== 'PGRST202') throw new Error(error.message)
 }
 
 export async function setMyAvailability(availability) {
@@ -1029,6 +1044,38 @@ export async function addSosUpdate(reportId, note) {
   }
 }
 
+// SOS messaging (sos-messages migration): the conversation on open SOS calls,
+// by call id (oldest first). null before the migration, so callers keep the
+// earlier "updates from the person" instead.
+export async function getSosMessages(reportIds) {
+  if (!reportIds.length) return {}
+  const { data, error } = await requireClient()
+    .from('sos_messages')
+    .select('id, report_id, sender_id, sender_role, kind, body, photo_path, created_at')
+    .in('report_id', reportIds.slice(0, 200))
+    .order('created_at', { ascending: true })
+  if (error) {
+    if (isMissingTable(error)) return null
+    throw new Error(`Could not load the messages: ${error.message}`)
+  }
+  const byReport = Object.fromEntries(reportIds.map((id) => [id, []]))
+  data.forEach((row) => { byReport[row.report_id]?.push(row) })
+  return byReport
+}
+
+// One message on an open SOS. kind: the person's 'text' | 'escalation' |
+// 'location' | 'photo' (photoFile is uploaded to their own folder first), or
+// staff's 'text' | 'quick' | 'location_request' | 'photo_request'.
+export async function sendSosMessage(reportId, kind, body, photoFile = null) {
+  const photo = photoFile ? await uploadReportPhoto(await currentUserId(), photoFile) : null
+  const { error } = await requireClient().rpc('send_sos_message', { sos: reportId, kind, body, photo })
+  if (error?.code === 'PGRST202') throw new Error('Messages need the latest database update. Call MDRRMO Rescue instead.')
+  if (error) {
+    await failIfSessionEnded(error)
+    throw new Error(error.message)
+  }
+}
+
 // Recent activity on the calls a rescuer can see: assignments, field notes
 // and priority changes, for the rescuer's notifications.
 export async function getRescuerActivity() {
@@ -1045,8 +1092,11 @@ export async function getRescuerActivity() {
 }
 
 // Puts a call the rescuer can no longer handle back in the open queue.
-export async function releaseIncidentReport(reportId) {
-  const { error } = await requireClient().rpc('release_incident_report', { report_id: reportId })
+// Handing a call back needs a reason (rescuer accountability migration); an
+// older database only has the one-argument version.
+export async function releaseIncidentReport(reportId, reason = null) {
+  let { error } = await requireClient().rpc('release_incident_report', reason ? { report_id: reportId, reason } : { report_id: reportId })
+  if (error?.code === 'PGRST202' && reason) ({ error } = await requireClient().rpc('release_incident_report', { report_id: reportId }))
 
   if (error) {
     throw new Error(`Could not hand back the call: ${error.message}`)

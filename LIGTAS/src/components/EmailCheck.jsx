@@ -86,7 +86,10 @@ export function EmailCheck({ t, email: givenEmail = '', reason = 'sent', onDiffe
         startWait()
         setStatus({ key: 'verifyWait', isError: true })
       } else {
-        setStatus(isNetworkError(error) ? { key: 'loadErrorNetwork', isError: true } : { key: 'verifyResendFailed', isError: true })
+        // A failed email sender comes back as a 500, which the client files as
+        // a network error; only a real network error says "check your connection".
+        const senderFailed = /error sending .*email/i.test(error?.message ?? '')
+        setStatus(isNetworkError(error) && !senderFailed ? { key: 'loadErrorNetwork', isError: true } : { key: 'verifyResendFailed', isError: true })
       }
     } finally {
       setSending(false)

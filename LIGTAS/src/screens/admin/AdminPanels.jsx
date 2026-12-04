@@ -20,6 +20,7 @@ import {
 } from '../../lib/centers.js'
 import { AlertTypeField, ExpiryField, alertTypeProblem, expiryFor } from '../../components/AlertFields.jsx'
 import { availabilityLabel, availabilityOf, responseStepLabel } from '../../lib/rescue.js'
+import { TEAM_STATUSES, teamStatus } from '../../lib/teamStatus.js'
 import { ConfirmAction, useConfirm } from '../../components/ConfirmDialog.jsx'
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
@@ -271,7 +272,7 @@ export function CentersPanel({ centers, loading, loadError, onRetry, onAdd, onEd
 // Teams
 // ---------------------------------------------------------------------------
 
-export function TeamsPanel({ staff, locations, statuses = [], reports, onCreated, onNotice, onDeactivate, onEndSessions, lang = 'en' }) {
+export function TeamsPanel({ staff, locations, statuses = [], reports, events = [], onCreated, onNotice, onDeactivate, onEndSessions, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -289,17 +290,15 @@ export function TeamsPanel({ staff, locations, statuses = [], reports, onCreated
     const active = reports.filter((report) => report.assigned_to === person.id && report.status === 'Verified')
     const resolved = reports.filter((report) => report.assigned_to === person.id && report.status === 'Resolved').length
     const isLive = Boolean(location && Date.now() - new Date(location.updated_at).getTime() < 10 * 60000)
-    return { id: person.id, person, location, status, active, resolved, isLive, availability: status?.availability ?? 'unset' }
+    // Available, Assigned, En route, Responding, Unavailable or Offline (lib/teamStatus.js).
+    const team = teamStatus({ availability: status?.availability, seenAt: status?.seen_at, lastPositionAt: location?.updated_at, activeCalls: active })
+    // What this rescuer did lately (the activity log), newest first.
+    const actions = events.filter((event) => event.actor_id === person.id).slice(0, 8)
+    return { id: person.id, person, location, status, active, resolved, isLive, team, actions, availability: status?.availability ?? 'unset' }
   })
-  const fresh = useFreshIds(rescuers, (row) => [row.availability, row.isLive, row.active.length, row.resolved].join('|'), { ready: staff.length > 0 })
+  const fresh = useFreshIds(rescuers, (row) => [row.team, row.isLive, row.active.length, row.resolved].join('|'), { ready: staff.length > 0 })
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const filterTests = {
-    all: () => true,
-    Available: (row) => row.availability === 'Available',
-    Responding: (row) => row.availability === 'Responding',
-    Unavailable: (row) => row.availability === 'Unavailable',
-    unset: (row) => row.availability === 'unset',
-  }
+  const filterTests = Object.fromEntries([['all', () => true], ...TEAM_STATUSES.map((key) => [key, (row) => row.team === key])])
   const byName = (a, b) => (a.person.display_name || '').localeCompare(b.person.display_name || '')
   const teamSorts = {
     name: byName,
@@ -366,7 +365,7 @@ export function TeamsPanel({ staff, locations, statuses = [], reports, onCreated
       </select>
     </div>}
     <div class="admin-team-list">
-      {visibleRescuers.map(({ person, location, isLive, active, resolved, status }) => {
+      {visibleRescuers.map(({ person, location, isLive, active, resolved, status, team, actions }) => {
         const labelName = person.display_name || t('adRescuerFallback')
         const titleName = person.display_name || t('adThisRescuer')
         return <article class={`admin-team-card${fresh.has(person.id) ? ' is-fresh' : ''}`} key={person.id}>
@@ -374,8 +373,8 @@ export function TeamsPanel({ staff, locations, statuses = [], reports, onCreated
           <div class="admin-team-info">
             <strong>{person.display_name || t('adUnnamedRescuer')}</strong>
             <small class={isLive ? 'is-live' : ''}><i /> {location ? `${isLive ? t('adSharingLocation') : t('adLastSeen')} · ${timeAgo(location.updated_at, lang).toLowerCase()}` : t('adLocationNotShared')}</small>
-            <span class={`admin-availability is-${(status?.availability ?? 'unset').toLowerCase()}`} title={status ? t('adSetAgo', { time: timeAgo(status.updated_at, lang).toLowerCase() }) : t('adNoAvailabilityTitle')}>
-              <i aria-hidden="true" /> {status?.availability ? availabilityLabel(status.availability, lang) : t('adAvailabilityNotSet')}{status ? <small> · {timeAgo(status.updated_at, lang).toLowerCase()}</small> : null}
+            <span class={`admin-availability admin-team-status is-${team}`} title={status ? `${availabilityLabel(status.availability, lang)} · ${t('adSetAgo', { time: timeAgo(status.updated_at, lang).toLowerCase() })}` : t('adNoAvailabilityTitle')}>
+              <i aria-hidden="true" /> {t('adTeamStatuses')[team]}{status?.seen_at && team !== 'offline' ? null : status?.seen_at ? <small> · {t('adSeenAgo', { time: timeAgo(status.seen_at, lang).toLowerCase() })}</small> : null}
             </span>
           </div>
           <div class="admin-team-stats">
@@ -383,6 +382,14 @@ export function TeamsPanel({ staff, locations, statuses = [], reports, onCreated
             <span><b>{resolved}</b> {t('adResolvedWord')}</span>
           </div>
           {active.map((call) => <p class="admin-team-current" key={call.id}><Icon name="navigate" size={13} /> {reportTypeLabel(call, lang)} · {call.location} · {responseStepLabel(call, lang)}</p>)}
+          {actions.length > 0 && <details class="admin-team-actions-log">
+            <summary>{t('adRecentActions', { n: actions.length })}</summary>
+            <ol>{actions.map((event) => {
+              const call = reports.find((item) => item.id === event.report_id)
+              const reason = event.action === 'Unassigned' && event.detail && !/^[0-9a-f-]{36}$/.test(event.detail) ? event.detail : null
+              return <li key={event.id}><b>{t('adActionNames')[event.action] ?? event.action}</b> {call ? `${reportTypeLabel(call, lang)} · ${call.location}` : ''}{reason && <q>{reason}</q>} <small>{timeAgo(event.created_at, lang)}</small></li>
+            })}</ol>
+          </details>}
           <div class="admin-team-actions">
             <ConfirmButton class="admin-team-signout" label={t('adSignOutEverywhereLabel', { name: labelName })} onConfirm={() => onEndSessions(person)} ask={{
               title: t('adSignOutEverywhereTitle', { name: titleName }),
@@ -629,7 +636,7 @@ export function ActivityFeed({ events, reports, staff, loading, limit = 8, lang 
         <span class="activity-dot"><Icon name={type.icon} size={13} /></span>
         <div>
           <p>{sentence}</p>
-          {(event.action === 'Field note' || event.action === 'SOS update') && event.detail && <blockquote class="activity-note">{event.detail}</blockquote>}
+          {(event.action === 'Field note' || event.action === 'SOS update' || event.action === 'Message to reporter' || event.action === 'SOS escalated' || (handedBack && event.detail && !/^[0-9a-f-]{36}$/.test(event.detail))) && event.detail && <blockquote class="activity-note">{event.detail}</blockquote>}
           <small>{timeAgo(event.created_at, lang)}</small>
         </div>
       </li>

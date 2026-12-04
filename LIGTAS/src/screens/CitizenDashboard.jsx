@@ -81,7 +81,7 @@ function alertMatchesArea(alert, barangay) {
   return Boolean(barangay) && alert.barangays.some((item) => item.trim().toLowerCase() === barangay.trim().toLowerCase())
 }
 
-export function CitizenDashboard({ onSignOut }) {
+export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   const { lang, setLang, t } = useLanguage()
   // Realtime callbacks are created once; read translations through a ref so they follow language changes.
   const tRef = useRef(t)
@@ -89,6 +89,13 @@ export function CitizenDashboard({ onSignOut }) {
   const tr = (...args) => tRef.current(...args)
   const isOnline = useOnlineStatus()
   const [toasts, pushToast, dismissToast] = useToasts()
+  // A message from the app shell, shown once (e.g. "Email confirmed" after
+  // the confirmation link).
+  useEffect(() => {
+    if (!notice) return
+    pushToast(tr(notice), 'success')
+    onNoticeShown?.()
+  }, [notice])
   const [activeTab, setActiveTab] = useState('home')
   const [isSheetExpanded, setIsSheetExpanded] = useState(false)
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
@@ -528,7 +535,7 @@ export function CitizenDashboard({ onSignOut }) {
         <OfflineBanner isOnline={isOnline} label={t('offline')} />
 
         {activeTab === 'home' && <>
-          <SosTracking tracking={sosTracking} t={t} />
+          <SosTracking tracking={sosTracking} t={t} lang={lang} />
           {sosLive.sharing && <div class="sos-live-banner" role="status">
             <span class="sos-live-dot" aria-hidden="true" />
             <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt, lang).toLowerCase() })}</small></span>

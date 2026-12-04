@@ -49,8 +49,8 @@ export const TOURS = {
       icon: 'sos',
       title: { en: 'SOS: when your life is in danger', tl: 'SOS: kapag nasa panganib ang buhay mo' },
       body: {
-        en: 'Sends your location to rescuers right away, with no waiting for review. Keep LIGTAS open afterwards so they can follow you if you move; once a rescuer takes it, you will see them coming on the map. Pressing SOS again opens the same SOS, to add an update. Still call the hotline if you can.',
-        tl: 'Agad na ipinapadala ang lokasyon mo sa mga rescuer, walang hintayang pagsusuri. Panatilihing bukas ang LIGTAS pagkatapos para masundan ka nila kung lumipat ka; kapag may rescuer nang tumanggap, makikita mo siyang paparating sa mapa. Kapag pinindot ulit ang SOS, bubukas ang parehong SOS para makapagdagdag ng update. Tumawag pa rin sa hotline kung kaya mo.',
+        en: 'Sends your location to rescuers right away, with no waiting for review. Keep LIGTAS open afterwards so they can follow you if you move; once a rescuer takes it, you will see them coming on the map. Pressing SOS again opens the same SOS, to add an update, and you can message the responders from the panel. Still call the hotline if you can.',
+        tl: 'Agad na ipinapadala ang lokasyon mo sa mga rescuer, walang hintayang pagsusuri. Panatilihing bukas ang LIGTAS pagkatapos para masundan ka nila kung lumipat ka; kapag may rescuer nang tumanggap, makikita mo siyang paparating sa mapa. Kapag pinindot ulit ang SOS, bubukas ang parehong SOS para makapagdagdag ng update, at makakapagmensahe ka sa mga tagatugon mula sa panel. Tumawag pa rin sa hotline kung kaya mo.',
       },
     },
     {

@@ -389,6 +389,53 @@ p.content-flags-note .ui-icon { flex: 0 0 auto; margin-top: 2px; }
 p.photo-source-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-muted); font-size: 12.5px; font-weight: 600; }
 p.photo-source-note.is-gallery { color: rgb(var(--amber-48-text)); }
 
+/* Team status on the admin Teams page (lib/teamStatus.js) */
+.admin-availability.is-assigned, .admin-availability.is-en_route { --dot-bg: rgb(var(--orange-69-bg)); color: rgb(var(--amber-51-text)); background: rgb(var(--amber-98-bg)); }
+.admin-availability.is-offline { --dot-bg: rgb(var(--gray-96-bg)); color: var(--ui-muted); background: rgb(var(--gray-96-bg)); font-weight: 700; }
+.admin-availability.is-offline i { border: 1px solid var(--ui-border-line); }
+.admin-team-actions-log { grid-column: 1 / -1; min-width: 0; }
+.admin-team-actions-log summary { padding: 12px 0; cursor: pointer; font-size: 13px; line-height: 20px; font-weight: 700; color: var(--ui-ink-text); }
+.admin-team-actions-log ol { display: grid; gap: 4px; margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--ui-ink-text); }
+.admin-team-actions-log q { display: block; margin-top: 2px; color: rgb(var(--amber-48-text)); font-weight: 600; }
+.admin-team-actions-log small { color: var(--ui-muted); }
+
+/* One verification label per call (lib/verification.js) */
+.verify-label { display: inline-flex; align-items: center; margin-left: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--ui-border-line); font-size: 11.5px; font-weight: 800; letter-spacing: 0; vertical-align: middle; white-space: nowrap; color: var(--ui-muted); background: rgb(var(--gray-96-bg)); }
+.verify-label.is-verified { color: var(--ui-green-text); background: rgb(var(--green-97-bg)); }
+.verify-label.is-duplicate { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); border-color: rgb(var(--amber-88-line)); }
+.verify-label.is-suspicious, .verify-label.is-false { color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); border-color: rgb(var(--red-74-line)); }
+p.reporter-history { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-muted); font-size: 12.5px; font-weight: 600; }
+
+/* SOS messaging (components/SosConversation.jsx): citizen panel and staff cards */
+.sos-chat { border: 1px solid var(--ui-border-line); border-radius: 12px; background: rgb(var(--gray-100-bg)); }
+.sos-chat > summary { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; cursor: pointer; font-size: 13.5px; font-weight: 800; color: var(--ui-ink-text); }
+.sos-chat[open] > summary { border-bottom: 1px solid var(--ui-border-line); }
+.sos-chat-worse-tag { margin-left: auto; padding: 2px 8px; border-radius: 999px; color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); font-size: 11.5px; }
+.sos-chat-list { display: grid; gap: 8px; max-height: 280px; margin: 0; padding: 10px 12px; overflow-y: auto; list-style: none; }
+.sos-chat-list li { display: grid; gap: 2px; max-width: 88%; padding: 8px 10px; border-radius: 12px; background: rgb(var(--gray-96-bg)); }
+.sos-chat-list li.is-mine { justify-self: end; background: rgb(var(--green-97-bg)); border: 1px solid var(--ui-border-line); }
+.sos-chat-list li.is-escalation { background: rgb(var(--red-96-bg)); border: 1px solid rgb(var(--red-74-line)); }
+.sos-chat-list li.is-location_request, .sos-chat-list li.is-photo_request { border: 1px solid rgb(var(--amber-88-line)); background: rgb(var(--amber-98-bg)); }
+.sos-chat-list small { color: var(--ui-muted); font-size: 11.5px; font-weight: 700; }
+.sos-chat-list p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ui-ink-text); overflow-wrap: anywhere; }
+.sos-chat-photo img { max-width: 100%; max-height: 180px; border-radius: 10px; }
+.sos-chat-photo-button, .sos-chat-quick button { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 10px; border: 1px solid var(--ui-border-line); border-radius: 999px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; text-align: left; }
+.sos-chat-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
+.sos-chat-asked { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px 0; }
+.sos-chat-share-location, .sos-chat-photo-input { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
+.sos-chat-photo-input input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.sos-chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 10px 12px 0; }
+.sos-chat-form textarea { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ui-border-line); border-radius: 10px; font: inherit; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); resize: vertical; }
+.sos-chat-send { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); font: inherit; font-weight: 800; cursor: pointer; }
+.sos-chat-status { min-height: 0; margin: 0; padding: 6px 12px 10px; color: var(--ui-green-text); font-size: 12.5px; font-weight: 700; }
+.sos-chat-status:empty { padding: 0 0 10px; }
+.sos-chat-status.is-error { color: rgb(var(--red-56-2-text)); }
+.sos-track-chat { display: grid; gap: 10px; margin-top: 10px; }
+.sos-worse { display: grid; gap: 4px; }
+.sos-chat-worse { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 14px; border: 1px solid rgb(var(--red-74-line)); border-radius: 12px; color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+.sos-worse small { color: var(--ui-green-text); font-size: 12.5px; font-weight: 700; }
+.sos-worse small.is-error { color: rgb(var(--red-56-2-text)); }
+
 /* Same incident reported by several people (admin and rescuer cards) */
 p.corroboration-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; color: var(--ui-ink-text); font-size: 13px; font-weight: 700; }
 p.corroboration-note .ui-icon { color: var(--ui-green-text); }
@@ -424,7 +471,7 @@ p.corroboration-note .ui-icon { color: var(--ui-green-text); }
 /* Account standing for admins (Security page) and on report cards */
 .standing-panel { margin-top: 18px; }
 .standing-accounts { display: grid; gap: 12px; }
-.standing-account { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: var(--ui-surface); }
+.standing-account { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: rgb(var(--gray-100-bg)); }
 .standing-account-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .standing-account-head > div { flex: 1 1 200px; display: grid; }
 .standing-account-head small { color: var(--ui-muted); }

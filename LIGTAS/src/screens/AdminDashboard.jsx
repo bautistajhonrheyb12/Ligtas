@@ -6,6 +6,9 @@ import {
   confirmFalseReport,
   decideAppeal,
   getAccountStanding,
+  getSosMessages,
+  sendSosMessage,
+  currentUserId,
   revokeViolation,
   setAccountRestriction,
   updateTrustSettings,
@@ -136,6 +139,9 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   // Account standing (trust migration): undefined while loading, null before the migration.
   const [standing, setStanding] = useState(undefined)
   const [standingError, setStandingError] = useState('')
+  // SOS messaging: the conversation on each open SOS (null before the migration).
+  const [sosMessages, setSosMessages] = useState(null)
+  const [adminId, setAdminId] = useState(null)
   const [networkCountry, setNetworkCountry] = useState(null)
   const [priority, setPriority] = useState({ members: [], loading: true, error: '' })
   const [reviewingId, setReviewingId] = useState(null)
@@ -196,6 +202,13 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     .then((data) => { setStanding(data); setStandingError('') })
     .catch((error) => setStandingError(error))
   const reloadStanding = useCoalesced(loadStanding)
+  const loadSosMessages = (ids) => {
+    const wanted = [...new Set(ids)].filter(Boolean)
+    if (!wanted.length) return Promise.resolve()
+    return getSosMessages(wanted)
+      .then((found) => setSosMessages((current) => (found === null ? null : { ...(current ?? {}), ...found })))
+      .catch(() => {})
+  }
   const reloadPriority = useCoalesced(loadPriority)
   const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); loadReports() }
   const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
@@ -235,6 +248,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadSecurity()
     reloadStanding()
     reloadPriority()
+    currentUserId().then(setAdminId).catch(() => {})
     getRequestCountry().then(setNetworkCountry).catch(() => {})
 
     const unsubscribers = [
@@ -260,6 +274,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         reloadStanding()
       }),
       subscribeToTable('account_restrictions', () => reloadStanding()),
+      subscribeToTable('sos_messages', (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) }),
       subscribeToTable('priority_members', (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
         reloadPriority()
@@ -352,6 +367,15 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const handleRestrict = (userId, level, until, reason) => standingAction(() => setAccountRestriction(userId, level, until, reason), 'adRestrictionNotice')
   const handleDecide = (appealId, accept, reply) => standingAction(() => decideAppeal(appealId, accept, reply), accept ? 'adAppealAcceptedNotice' : 'adAppealDeclinedNotice')
   const handleSaveSettings = (values) => standingAction(() => updateTrustSettings(values), 'adSettingsSaved')
+  // Open SOS calls: their conversations, kept current.
+  const openSosIds = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
+  useEffect(() => { if (openSosIds) loadSosMessages(openSosIds.split(',')) }, [openSosIds])
+  const conversationFor = (report) => (sosMessages && report.report_type === 'SOS' && report.status === 'Verified' ? {
+    messages: sosMessages[report.id] ?? [],
+    canSend: true,
+    myId: adminId,
+    onSend: (kind, body) => sendSosMessage(report.id, kind, body).then(() => loadSosMessages([report.id])),
+  } : null)
   const falseReportIds = new Set((standing?.violations ?? []).filter((violation) => !violation.revoked_at).map((violation) => violation.report_id))
   const openAppeals = (standing?.appeals ?? []).filter((appeal) => appeal.status === 'open').length
 
@@ -636,7 +660,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'reports' && <>
         {noticeBanner}
-        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} lang={lang} />
+        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} conversationFor={conversationFor} lang={lang} />
       </>}
 
       {activeTab === 'centers' && <>
@@ -647,7 +671,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'teams' && <div class="admin-teams-layout">
         <div>
           {noticeBanner}
-          <TeamsPanel staff={staff} locations={locations} statuses={rescuerStatuses} reports={reports} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} lang={lang} />
+          <TeamsPanel staff={staff} locations={locations} statuses={rescuerStatuses} reports={reports} events={events} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} lang={lang} />
         </div>
         <section class="admin-recent-alerts admin-activity-panel">
           <div class="admin-section-heading"><h2>{t('adActivityLog')}</h2><Icon name="history" size={16} /></div>

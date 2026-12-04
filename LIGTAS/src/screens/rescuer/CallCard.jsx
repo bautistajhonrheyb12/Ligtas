@@ -6,6 +6,8 @@ import { PriorityTags, hasPriority } from '../../components/PriorityTags.jsx'
 import { RESPONSE_STEPS, outcomeLabel, priorityLabel, responseStep, stepLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
+import { SosConversation } from '../../components/SosConversation.jsx'
+import { verificationLabel } from '../../lib/verification.js'
 
 // One call as rescuers see it in the queues: what, where, who is involved,
 // how far, who has it and how far along it is, then the actions.
@@ -34,7 +36,9 @@ export function ResponseSteps({ report, compact = false, lang = 'en' }) {
 // children: shown above the actions; footer: below them (field notes).
 // sosUpdates: the person's updates to this open SOS (oldest first).
 // corroboration: { people, others } for the same incident (lib/clusters.js).
-export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, sosUpdates = [], corroboration = null, lang = 'en' }) {
+// conversation: { messages, canSend, onSend } on an open SOS once the
+// messaging migration is applied (it then replaces the updates box).
+export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, sosUpdates = [], corroboration = null, conversation = null, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const type = reportTypeStyle(report.report_type)
   const isResolved = report.status === 'Resolved'
@@ -47,7 +51,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
     <div class="rx-call-top">
       <span class="rx-type-icon"><Icon name={type.icon} size={22} /></span>
       <div class="rx-call-title">
-        <strong>{reportTypeLabel(report, lang)}</strong>
+        <strong>{reportTypeLabel(report, lang)} {!isResolved && (() => { const label = verificationLabel(report, { isTampered }); return <span class={`verify-label is-${label}`}>{t('verifyLabels')[label]}</span> })()}</strong>
         <span><Icon name="clock" size={13} /> {timeAgo(report.created_at, lang)}{report.report_type === 'SOS' && <> ({clockTime(report.created_at, lang)})</>}{distance != null && <> · <Icon name="navigate" size={12} /> {formatDistance(distance)}</>}</span>
       </div>
       {isResolved
@@ -80,7 +84,8 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       <Icon name="alert" size={15} /><span><b>{t('rxRepeatSos')}</b> {t('rxRepeatSosText')}</span>
     </p>}
     {report.notes && <p class="rx-call-notes">{report.notes}</p>}
-    {!isResolved && sosUpdates?.length > 0 && <section class="rx-sos-updates" aria-label={t('rxSosUpdates')}>
+    {!isResolved && conversation && <SosConversation viewer="staff" messages={conversation.messages} canSend={conversation.canSend} myId={myId} nameOf={(id) => staffName(id)} onSend={conversation.onSend} lang={lang} />}
+    {!isResolved && !conversation && sosUpdates?.length > 0 && <section class="rx-sos-updates" aria-label={t('rxSosUpdates')}>
       <h4><Icon name="user" size={14} /> {t('rxSosUpdates')}</h4>
       <ol>
         {[...sosUpdates].reverse().slice(0, 3).map((update) => <li key={update.id}>

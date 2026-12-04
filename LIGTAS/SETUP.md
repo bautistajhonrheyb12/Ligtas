@@ -191,6 +191,17 @@ report grouping*). Until it is run, the Security page says it needs the update,
 Profile → Account standing says it is not available yet, and reports are sent
 without a device code or group; everything else works.
 
+`20261204090000_sos_messages.sql` adds SOS messaging (section 22): a short
+conversation on each open SOS between the person, rescuers and admins
+(`sos_messages`, written only through `send_sos_message()`), with "getting worse" as
+an escalation. Deploy `send-push` again after it so messages and escalations are
+notified. Until it is run, SOS cards keep the earlier "Updates from the person".
+
+`20261204100000_rescuer_accountability.sql` makes a rescuer give a reason to hand
+back an SOS (kept in the activity log), adds the rescuer app's "still here"
+(`rescuer_status.seen_at`, so the Teams page can show *Offline*), and states again
+that no one signed in can delete reports, their log or SOS conversations.
+
 Apply every migration, in order. Screens built for a newer migration than the
 database has fail with a "column does not exist" error, except the last five
 above (the inventory and its locations need the details migration).
@@ -295,10 +306,35 @@ What people see (`components/EmailCheck.jsx`):
 - an old or already-used link opens the citizen sign-in on **This link has
   expired**, with an email box and **Send a new link**;
 - every one of these screens keeps the MDRRMO Rescue call link: an account that
-  is not confirmed yet never stands between someone and help.
+  is not confirmed yet never stands between someone and help;
+- signing up with an address that **already has an account** (often one first
+  made with **Continue with Google**) sends no email: Supabase answers as if it
+  worked but sends nothing, so that sign-up cannot be used to find out who has an
+  account. LIGTAS notices (the answer has no sign-in methods) and says on the
+  sign-up form that the address already has an account, pointing to the Google
+  button and **Log in** below it (where **Forgot password** is).
 
-Opening the link on the phone signs the person in. To test: sign up with an address
-you can read, open the email, tap the button.
+Opening the link on the phone signs the person in, and the dashboard says **Email
+confirmed**. The app also checks Supabase's own record (`email_confirmed_at`) at
+every sign-in and when it reopens, and never opens a dashboard without it.
+
+To test: sign up with an address that has **never** been used with LIGTAS (not even
+through Google), open the email, tap the button. Gmail's plus addresses work
+(`yourname+ligtas1@gmail.com` arrives in `yourname@gmail.com`).
+
+**No confirmation email arrived?** Check, in this order:
+
+1. *Authentication → Users*: search the address. If it is already there, it was
+   registered before (look at the provider column: Google or email), and no new
+   email is sent. Sign in instead, or delete that test user and sign up again.
+2. *Authentication → Sign In / Providers → Email*: **Confirm email** is on.
+3. The Spam and Promotions folders.
+4. *Authentication → Emails → SMTP Settings*: the host, port, user and app
+   password are still right (a Gmail app password stops working if the Google
+   account's password is changed or 2-Step Verification is turned off).
+5. *Logs → Auth*: a sign-up shows `user_confirmation_requested` when an email
+   went out, `user_repeated_signup` when the address already had an account, and
+   an error such as `Error sending confirmation email` when the sender failed.
 
 ## 4. Create-rescuer function
 
@@ -430,6 +466,28 @@ pins stay strictly inside. When an SOS's position is outside, the confirmation a
 the "sent" screen tell the person their SOS is still sent but LIGTAS rescuers may
 not reach them, with a **Call 911** link (the national emergency hotline,
 Executive Order No. 56, 2018) next to the MDRRMO call.
+
+### Labels, filters and accountability
+
+Every call card shows one label (`lib/verification.js`): **Unverified** (waiting
+for review, or an SOS no team has taken), **Verified** (an admin verified it, or a
+team took the SOS), **Potential duplicate** (a repeat SOS, or repeated or copied
+text), **Suspicious** (a test, prank or random message, an account with confirmed
+false reports, a phone such an account used, a location problem, or a changed
+report) or **Confirmed false report**. A label never hides, rejects or lowers a
+call. Rescuers can filter Calls by label, by when the call was sent (last hour, 6
+hours, 24 hours) and by barangay (matched in the address, so a GPS-only SOS has
+none); the existing filters for urgency, team, distance and priority households
+stay. Admins can filter Reports by label, and each report shows what its sender
+sent in the last 30 days (how many, rejected, confirmed false).
+
+Handing back a call asks the rescuer why (a short list, or another reason); the
+reason is on the *Unassigned* line of the activity log and in the team's **Recent
+actions** on the Teams page. An SOS cannot be handed back without one. The Teams
+page shows each team as **Available**, **Assigned**, **En route**, **Responding**,
+**Unavailable** or **Offline** (`lib/teamStatus.js`): a call always wins, and
+*Offline* means no sign of the team's app for 15 minutes (the app says "still here"
+every 5 minutes while open, and a shared position counts too).
 
 ### Message checks and photo source
 
@@ -979,6 +1037,19 @@ Every screen shows these the same way, from `src/components/States.jsx`
   text and icons); SOS stays red, and the green buttons keep white text.
 
 ## 22. SOS tracking (help is on the way)
+
+**SOS messaging** (`components/SosConversation.jsx`, migration `20261204090000`):
+each open SOS has a short conversation. The person writes from the tracking panel
+(and has a one-tap **My situation is getting worse**); rescuers write from the SOS
+card: free text, ready-made lines ("We're on our way…", "How many people are with
+you?", "Is anyone injured?"), **Ask for location** (the person gets **Share my
+location now**) and **Ask for a photo** (the person gets **Send a photo**, taken
+with the camera). Any rescuer may write while nobody has taken the SOS, then only
+the team on it; admins always. Every message is also a line in the activity log
+and a notification: the person hears "Message from your rescuer"; responders hear
+the person's messages, and "SOS getting worse" urgently. Nothing in it is ever
+required before help comes. The conversation folds away on cards until it has a
+message.
 
 During an open SOS, the person who sent it sees a panel on the Map tab and the
 rescuer on the map, like following a ride, but for a rescue

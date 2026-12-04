@@ -4,6 +4,7 @@ import {
   getMyTermsVersion,
   getProfileRole,
   getTwoStepStatus,
+  hasConfirmedEmail,
   isGoogleSession,
   isNetworkError,
   offlineSignInUserId,
@@ -117,6 +118,10 @@ const returnError = (() => {
   if (!wasGoogleSignIn) return message('linkFailed', { reason })
   return params.get('error') === 'access_denied' ? message('googleCancelled') : message('googleDidNotFinish', { reason })
 })()
+// Back from the confirmation link: Supabase signs the person in from the
+// address, and the dashboard then says the email is confirmed. Read before
+// Supabase cleans the address.
+const cameFromConfirmLink = /access_token=/.test(window.location.hash) && /(?:^#|&)type=signup(?:&|$)/.test(window.location.hash)
 
 export function App() {
   // The landing page, About, sign-in, two-step and password reset share one
@@ -139,6 +144,8 @@ export function App() {
   const [authMessage, setAuthMessage] = useState(returnError?.expired ? null : returnError)
   // Back from an expired confirmation link: the sign-in opens on "This link has expired" once.
   const [expiredLink, setExpiredLink] = useState(Boolean(returnError?.expired))
+  // Back from a confirmation link that worked: "Email confirmed" once on the dashboard.
+  const [confirmedNotice, setConfirmedNotice] = useState(cameFromConfirmLink)
   // True until the saved session is checked, so signed-in people never see the landing page flash.
   const [isRestoring, setIsRestoring] = useState(Boolean(supabase))
   // Reset links land here with type=recovery in the address; Supabase removes it once read.
@@ -191,12 +198,24 @@ export function App() {
         },
       })
       if (error) throw error
+      // The address already has an account (often one first made with
+      // "Continue with Google"). Supabase then sends no email and answers with
+      // a user with no sign-in methods, so the person is told here instead of
+      // waiting for an email that never comes.
+      if (!data.session && data.user?.identities?.length === 0) throw keyedError('errAlreadyRegistered')
       if (!data.session) return { confirmationRequired: true }
       user = data.user
     } else {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password })
       if (error) throw error
       user = data.user
+    }
+
+    // Only an address Supabase has confirmed gets in. With Confirm email on,
+    // Supabase itself refuses an unconfirmed sign-in; this is the backstop.
+    if (!hasConfirmedEmail(user)) {
+      await supabase.auth.signOut({ scope: 'local' })
+      throw Object.assign(new Error('Email not confirmed'), { code: 'email_not_confirmed' })
     }
 
     let actualRole
@@ -303,6 +322,18 @@ export function App() {
         }
       }
       if (!userId) return
+
+      // A saved session for an address Supabase has not confirmed never opens
+      // a dashboard (Supabase does not hand these out while Confirm email is on).
+      if (data?.session && !hasConfirmedEmail(data.session.user)) {
+        await supabase.auth.signOut({ scope: 'local' })
+        if (isMounted) {
+          setAuthMessage(message('errEmailNotConfirmed'))
+          setAuthRole('citizen')
+          setShowAuth(true)
+        }
+        return
+      }
 
       try {
         const role = await getProfileRole(userId)
@@ -462,7 +493,7 @@ export function App() {
   if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); setAuthRole(role) }} onModeChange={setAuthMode} onBack={() => setAuthRole(null)} onClose={() => { setShowAuth(false); setExpiredLink(false) }} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} expiredLink={expiredLink} lang={lang} setLang={setLang} t={t} /></main>
   if (isAuthenticated && userRole) {
     if (dashboard.Dashboard) return <>
-      <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} />
+      <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} notice={confirmedNotice ? 'emailConfirmedToast' : null} onNoticeShown={() => setConfirmedNotice(false)} />
       {staffTerms !== 'accepted' && <TermsGate isStaff isUpdate={staffTerms === 'update'} onAccepted={() => setStaffTerms('accepted')} onSignOut={handleSignOut} />}
     </>
     return <main class="app-splash" aria-busy={!dashboard.error} aria-label={t('loadingApp')}>

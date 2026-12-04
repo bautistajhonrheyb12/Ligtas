@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { addSosUpdate, isNetworkError, saveCheckin, shareSosLocation, submitIncidentReport } from '../../lib/supabase.js'
+import { addSosUpdate, isNetworkError, saveCheckin, sendSosMessage, shareSosLocation, submitIncidentReport } from '../../lib/supabase.js'
+import { GettingWorseButton } from '../../components/SosConversation.jsx'
 import { nationalEmergency, rescueHotline } from '../../lib/hotlines.js'
 import { inServiceArea } from '../../lib/santaMaria.js'
 import { Icon, getCurrentPosition, timeAgo, useDialogFocus } from '../../lib/ui.jsx'
@@ -161,6 +162,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         <h2 id="sos-title">{t('sosActiveTitle')}</h2>
         <p id="sos-text">{t('sosActiveText', { time: timeAgo(openSos.created_at, lang).toLowerCase() })}</p>
         {openStep && <p class="sos-active-step"><Icon name="clock" size={15} /> {t('sosActiveStep', { step: t('sosSteps')[openStep] })}</p>}
+        <GettingWorseButton onSend={(kind, body) => sendSosMessage(openSos.id, kind, body)} lang={lang} />
         <label class="sos-note">
           {t('sosUpdateLabel')}
           <textarea class="sos-update-input" rows="2" maxLength="300" value={update} onInput={(event) => { setUpdate(event.currentTarget.value); setUpdateStatus(null) }} placeholder={t('sosUpdatePlaceholder')} />
