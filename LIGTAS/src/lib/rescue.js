@@ -28,6 +28,8 @@ export function responseStep(report) {
 
 export const stepLabel = (id, lang = 'en') => translate(lang, 'steps')[id] ?? id
 export const responseStepLabel = (report, lang = 'en') => stepLabel(responseStep(report), lang)
+// A backup team's own stage on an SOS (sos_backup_teams.stage).
+export const backupStageLabel = (stage, lang = 'en') => stepLabel(STAGE_STEP[stage] ?? 'accepted', lang)
 
 // The database keeps these values in English; people see them in their language.
 export const outcomeLabel = (outcome, lang = 'en') => translate(lang, 'outcomes')[outcome] ?? outcome
@@ -46,6 +48,10 @@ export const RESCUE_OUTCOMES = [
   'Could not locate',
   'False alarm',
 ]
+// Closing an SOS with one of these needs a reason (the database checks it
+// too), and admins review it on the Security page.
+export const REASON_OUTCOMES = ['False alarm', 'Could not locate', 'No action needed']
+export const needsClosingReason = (report, outcome) => report?.report_type === 'SOS' && REASON_OUTCOMES.includes(outcome)
 
 // Rescuer availability (rescuer_status.availability).
 export const AVAILABILITY = [

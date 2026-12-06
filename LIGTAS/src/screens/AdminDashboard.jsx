@@ -6,6 +6,11 @@ import {
   confirmFalseReport,
   decideAppeal,
   getAccountStanding,
+  getRescuerActions,
+  getBackupTeams,
+  addBackupTeam,
+  removeBackupTeam,
+  reviewRescuerAction,
   getSosMessages,
   sendSosMessage,
   currentUserId,
@@ -71,6 +76,7 @@ import { placeReport } from '../lib/callLocation.js'
 import { ReportsPanel, reportSignature } from './admin/ReportsPanel.jsx'
 import { SecurityPanel } from './admin/SecurityPanel.jsx'
 import { StandingPanel } from './admin/StandingPanel.jsx'
+import { RescuerReviewPanel } from './admin/RescuerReviewPanel.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { syncPush } from '../lib/push.js'
@@ -139,8 +145,15 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   // Account standing (trust migration): undefined while loading, null before the migration.
   const [standing, setStanding] = useState(undefined)
   const [standingError, setStandingError] = useState('')
+  // Rescuer actions to review: undefined while loading, null before the migration.
+  const [rescuerActions, setRescuerActions] = useState(undefined)
+  const [rescuerActionsError, setRescuerActionsError] = useState('')
   // SOS messaging: the conversation on each open SOS (null before the migration).
   const [sosMessages, setSosMessages] = useState(null)
+  // Several teams on one SOS: backup teams on the open SOS ({ report_id,
+  // rescuer_id, stage }); null before the backup teams migration.
+  const [backupRows, setBackupRows] = useState([])
+  const openSosIdsRef = useRef('')
   const [adminId, setAdminId] = useState(null)
   const [networkCountry, setNetworkCountry] = useState(null)
   const [priority, setPriority] = useState({ members: [], loading: true, error: '' })
@@ -202,6 +215,15 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     .then((data) => { setStanding(data); setStandingError('') })
     .catch((error) => setStandingError(error))
   const reloadStanding = useCoalesced(loadStanding)
+  const loadRescuerActions = () => getRescuerActions()
+    .then((data) => { setRescuerActions(data); setRescuerActionsError('') })
+    .catch((error) => setRescuerActionsError(error))
+  const reloadRescuerActions = useCoalesced(loadRescuerActions, 1500)
+  const loadBackups = () => {
+    const ids = openSosIdsRef.current ? openSosIdsRef.current.split(',') : []
+    return getBackupTeams(ids).then(setBackupRows, () => {})
+  }
+  const reloadBackups = useCoalesced(loadBackups)
   const loadSosMessages = (ids) => {
     const wanted = [...new Set(ids)].filter(Boolean)
     if (!wanted.length) return Promise.resolve()
@@ -228,6 +250,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadCheckins()
     reloadSecurity()
     reloadStanding()
+    reloadRescuerActions()
+    reloadBackups()
     reloadPriority()
   }, onRealtimeRecovered)
 
@@ -247,6 +271,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadCheckins()
     reloadSecurity()
     reloadStanding()
+    reloadRescuerActions()
     reloadPriority()
     currentUserId().then(setAdminId).catch(() => {})
     getRequestCountry().then(setNetworkCountry).catch(() => {})
@@ -261,7 +286,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         if (change.eventType === 'INSERT' && change.new.report_type === 'SOS') reloadReports.now()
         else reloadReports()
       }),
-      subscribeToTable('report_events', () => reloadEvents()),
+      subscribeToTable('report_events', (change) => {
+        reloadEvents()
+        if (['Unassigned', 'Resolved', 'Backup team left'].includes(change.new?.action)) reloadRescuerActions()
+      }),
       subscribeToTable('safety_checkins', () => reloadCheckins()),
       subscribeToTable('alerts', () => reloadAlerts()),
       subscribeToTable('map_points', () => reloadPoints()),
@@ -275,6 +303,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       }),
       subscribeToTable('account_restrictions', () => reloadStanding()),
       subscribeToTable('sos_messages', (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) }),
+      subscribeToTable('sos_backup_teams', () => reloadBackups()),
       subscribeToTable('priority_members', (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
         reloadPriority()
@@ -367,9 +396,29 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const handleRestrict = (userId, level, until, reason) => standingAction(() => setAccountRestriction(userId, level, until, reason), 'adRestrictionNotice')
   const handleDecide = (appealId, accept, reply) => standingAction(() => decideAppeal(appealId, accept, reply), accept ? 'adAppealAcceptedNotice' : 'adAppealDeclinedNotice')
   const handleSaveSettings = (values) => standingAction(() => updateTrustSettings(values), 'adSettingsSaved')
+  const handleReviewAction = async (eventId, decision, note) => {
+    await reviewRescuerAction(eventId, decision, note)
+    showNotice(t('adRescuerReviewedNotice'))
+    loadRescuerActions()
+  }
+  // Backup teams on an SOS (the database checks and logs each change).
+  const handleAddBackup = async (reportId, rescuerId) => {
+    await addBackupTeam(reportId, rescuerId)
+    showNotice(t('adBackupAddedNotice', { name: staff.find((person) => person.id === rescuerId)?.display_name || t('adUnnamedRescuer') }))
+    loadBackups()
+  }
+  const handleRemoveBackup = async (reportId, rescuerId) => {
+    await removeBackupTeam(reportId, rescuerId)
+    showNotice(t('adBackupRemovedNotice'))
+    loadBackups()
+  }
   // Open SOS calls: their conversations, kept current.
   const openSosIds = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
-  useEffect(() => { if (openSosIds) loadSosMessages(openSosIds.split(',')) }, [openSosIds])
+  openSosIdsRef.current = openSosIds
+  useEffect(() => {
+    reloadBackups()
+    if (openSosIds) loadSosMessages(openSosIds.split(','))
+  }, [openSosIds])
   const conversationFor = (report) => (sosMessages && report.report_type === 'SOS' && report.status === 'Verified' ? {
     messages: sosMessages[report.id] ?? [],
     canSend: true,
@@ -660,7 +709,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'reports' && <>
         {noticeBanner}
-        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} conversationFor={conversationFor} lang={lang} />
+        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} conversationFor={conversationFor} backups={backupRows} onAddBackup={handleAddBackup} onRemoveBackup={handleRemoveBackup} lang={lang} />
       </>}
 
       {activeTab === 'centers' && <>
@@ -671,7 +720,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'teams' && <div class="admin-teams-layout">
         <div>
           {noticeBanner}
-          <TeamsPanel staff={staff} locations={locations} statuses={rescuerStatuses} reports={reports} events={events} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} lang={lang} />
+          <TeamsPanel staff={staff} locations={locations} statuses={rescuerStatuses} reports={reports} backups={backupRows ?? []} events={events} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} lang={lang} />
         </div>
         <section class="admin-recent-alerts admin-activity-panel">
           <div class="admin-section-heading"><h2>{t('adActivityLog')}</h2><Icon name="history" size={16} /></div>
@@ -690,6 +739,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         {noticeBanner}
         <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
         <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onSaveSettings={handleSaveSettings} lang={lang} />
+        <RescuerReviewPanel actions={rescuerActions} loading={rescuerActions === undefined} error={rescuerActionsError} onRetry={() => { setRescuerActionsError(''); loadRescuerActions() }} onReview={handleReviewAction} lang={lang} />
       </>}
     </div>}
 

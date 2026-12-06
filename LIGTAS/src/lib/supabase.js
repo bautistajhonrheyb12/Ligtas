@@ -964,6 +964,22 @@ export const setAccountRestriction = (userId, level, until, reason) => callTrust
 export const decideAppeal = (appealId, accept, reply) => callTrustRpc('decide_appeal', { appeal: appealId, accept, reply })
 export const updateTrustSettings = ({ warningAt, pauseAt, pauseDays, reviewAt }) => callTrustRpc('update_trust_settings', { warning_at: warningAt, pause_at: pauseAt, pause_days: pauseDays, review_at: reviewAt })
 
+// Admins: SOS hand-backs and SOS closed as false alarm / not found / nothing
+// needed, by rescuers, with the reason and the latest review. null before the
+// rescuer review migration.
+export async function getRescuerActions(days = 30) {
+  const { data, error } = await requireClient().rpc('get_rescuer_actions', { since_days: days })
+  if (error?.code === 'PGRST202') return null
+  if (error) {
+    await failIfSessionEnded(error)
+    throw new Error(`Could not load rescuer actions: ${error.message}`)
+  }
+  return data ?? []
+}
+
+// decision: 'ok' (Looks fine) or 'follow_up' (needs a note).
+export const reviewRescuerAction = (eventId, decision, note = null) => callTrustRpc('review_rescuer_action', { action_id: eventId, decision, note })
+
 // Every rescuer's availability ([] until the rescuer operations migration).
 export async function getRescuerStatuses() {
   let { data, error } = await requireClient()
@@ -1552,30 +1568,65 @@ export async function getRescuerLocations() {
 // assigned to it (20261203090000_sos_tracking.sql); anyone else gets nothing.
 
 // The rescuer on my open SOS: { rescuerId, name, photoUrl }, or null.
-export async function getMySosResponder(reportId) {
+// Every team on my open SOS, the lead first, then any backup teams:
+// [{ rescuerId, name, photoUrl, role: 'lead' | 'backup', stage }].
+export async function getMySosTeams(reportId) {
   const { data, error } = await requireClient().rpc('my_sos_responder', { report: reportId })
   if (error) throw new Error(`Could not load your rescuer: ${error.message}`)
-  const row = data?.[0]
-  if (!row) return null
-  let photoUrl = null
-  if (row.avatar_path) {
-    // Downloaded rather than linked, so it still shows if the signal drops.
-    const { data: photo } = await requireClient().storage.from(AVATAR_BUCKET).download(row.avatar_path)
-    photoUrl = photo ? await blobToDataUrl(photo).catch(() => null) : null
-  }
-  return { rescuerId: row.rescuer_id, name: (row.display_name ?? '').trim() || null, photoUrl }
+  return Promise.all((data ?? []).map(async (row) => {
+    let photoUrl = null
+    if (row.avatar_path) {
+      // Downloaded rather than linked, so it still shows if the signal drops.
+      const { data: photo } = await requireClient().storage.from(AVATAR_BUCKET).download(row.avatar_path)
+      photoUrl = photo ? await blobToDataUrl(photo).catch(() => null) : null
+    }
+    // Before the backup teams migration there is only the lead.
+    return { rescuerId: row.rescuer_id, name: (row.display_name ?? '').trim() || null, photoUrl, role: row.team_role ?? 'lead', stage: row.stage ?? null }
+  }))
 }
 
-// That rescuer's latest position, or null when they are not sharing it.
-export async function getTrackedRescuerPosition(rescuerId) {
+// The latest position of each of these rescuers that I may see (my open
+// SOS's teams), by rescuer id; a rescuer not sharing is left out.
+export async function getTrackedRescuerPositions(rescuerIds) {
+  if (!rescuerIds.length) return {}
   const { data, error } = await requireClient()
     .from('rescuer_locations')
-    .select('latitude, longitude, accuracy_m, updated_at')
-    .eq('rescuer_id', rescuerId)
-    .maybeSingle()
+    .select('rescuer_id, latitude, longitude, accuracy_m, updated_at')
+    .in('rescuer_id', rescuerIds)
   if (error) throw new Error(`Could not load the rescuer's location: ${error.message}`)
-  return data ?? null
+  return Object.fromEntries((data ?? []).map(({ rescuer_id: id, ...position }) => [id, position]))
 }
+
+// ---------------------------------------------------------------------------
+// Several teams on one SOS: backup teams sent by admins. null / [] before the
+// backup teams migration.
+// ---------------------------------------------------------------------------
+export async function getBackupTeams(reportIds = null) {
+  let query = requireClient().from('sos_backup_teams').select('report_id, rescuer_id, stage, added_at').order('added_at')
+  if (reportIds) {
+    if (!reportIds.length) return []
+    query = query.in('report_id', reportIds.slice(0, 200))
+  }
+  const { data, error } = await query
+  if (isMissingTable(error)) return null
+  if (error) throw new Error(`Could not load backup teams: ${error.message}`)
+  return data
+}
+
+async function callTeamsRpc(name, args) {
+  const { error } = await requireClient().rpc(name, args)
+  if (error?.code === 'PGRST202') throw new Error('Backup teams need the latest database update. Ask an admin to run it.')
+  if (error) {
+    await failIfSessionEnded(error)
+    throw new Error(error.message)
+  }
+}
+
+export const addBackupTeam = (reportId, rescuerId) => callTeamsRpc('add_backup_team', { sos: reportId, rescuer: rescuerId })
+export const removeBackupTeam = (reportId, rescuerId) => callTeamsRpc('remove_backup_team', { sos: reportId, rescuer: rescuerId })
+export const leaveBackupTeam = (reportId, reason) => callTeamsRpc('leave_backup_team', { sos: reportId, reason })
+// stage: 'En route' (on the way) or 'On scene' (arrived).
+export const setBackupStage = (reportId, stage) => callTeamsRpc('set_backup_stage', { sos: reportId, new_stage: stage })
 
 // Whether a responder has already had my SOS on screen.
 export async function isSosAcknowledged(reportId) {

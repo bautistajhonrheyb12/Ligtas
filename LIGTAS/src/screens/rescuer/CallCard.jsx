@@ -3,7 +3,7 @@ import { getReportPhotoUrl } from '../../lib/supabase.js'
 import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
 import { Icon, clockTime, distanceKm, formatDistance, reportTypeLabel, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
 import { PriorityTags, hasPriority } from '../../components/PriorityTags.jsx'
-import { RESPONSE_STEPS, outcomeLabel, priorityLabel, responseStep, stepLabel } from '../../lib/rescue.js'
+import { RESPONSE_STEPS, backupStageLabel, outcomeLabel, priorityLabel, responseStep, stepLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 import { SosConversation } from '../../components/SosConversation.jsx'
@@ -38,7 +38,7 @@ export function ResponseSteps({ report, compact = false, lang = 'en' }) {
 // corroboration: { people, others } for the same incident (lib/clusters.js).
 // conversation: { messages, canSend, onSend } on an open SOS once the
 // messaging migration is applied (it then replaces the updates box).
-export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, sosUpdates = [], corroboration = null, conversation = null, lang = 'en' }) {
+export function CallCard({ report, myId, myPosition, isTampered, staffName, onShowOnMap, actions, showSteps = true, children, footer, sosUpdates = [], corroboration = null, conversation = null, backups = [], lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const type = reportTypeStyle(report.report_type)
   const isResolved = report.status === 'Resolved'
@@ -103,7 +103,11 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
     {report.photo_path && <CallPhoto path={report.photo_path} lang={lang} />}
     <PhotoSourceNote report={report} lang={lang} />
     {report.assigned_to && !isResolved && <p class={`rx-assignment${isMine ? ' is-mine' : ''}`}>
-      <Icon name="user" size={14} /> {isMine ? t('you') : staffName(report.assigned_to)}{report.assigned_at ? ` · ${t('rxAcceptedAgo', { time: timeAgo(report.assigned_at, lang).toLowerCase() })}` : ''}
+      <Icon name="user" size={14} /> {backups.length > 0 && <>{t('rxLeadLabel')} </>}{isMine ? t('you') : staffName(report.assigned_to)}{report.assigned_at ? ` · ${t('rxAcceptedAgo', { time: timeAgo(report.assigned_at, lang).toLowerCase() })}` : ''}
+    </p>}
+    {/* Several teams on one SOS: the backup teams an admin sent, with their own stage. */}
+    {backups.length > 0 && !isResolved && <p class={`rx-backups${backups.some((team) => team.rescuer_id === myId) ? ' is-mine' : ''}`}>
+      <Icon name="users" size={14} /> <span>{t('rxWithBackup')} {backups.map((team, index) => <span key={team.rescuer_id}>{index ? ', ' : ''}<b>{team.rescuer_id === myId ? t('rxYouBackup') : staffName(team.rescuer_id)}</b> ({backupStageLabel(team.stage, lang).toLowerCase()})</span>)}</span>
     </p>}
     {showSteps && !isResolved && report.assigned_to && <ResponseSteps report={report} compact lang={lang} />}
     {isResolved && (report.resolution_outcome || report.resolution_note) && <p class="rx-resolution">

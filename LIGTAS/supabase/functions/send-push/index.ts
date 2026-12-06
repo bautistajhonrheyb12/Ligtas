@@ -25,7 +25,9 @@ const corsHeaders = {
 
 const RECENT_MS = 15 * 60 * 1000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress', 'SOS update', 'SOS escalated', 'Message to reporter']
+const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress', 'SOS update', 'SOS escalated', 'Message to reporter', 'Backup team added']
+// Events whose notices also go to an SOS's backup teams.
+const BACKUP_ACTIONS = ['SOS update', 'SOS escalated', 'Backup team added']
 const REPORT_COLUMNS = 'id, report_type, location, status, reporter_id, assigned_to, people_affected, priority_needs'
 const ALERT_COLUMNS_BASE = 'id, created_by, alert_type, severity, title, message, location, target_roles, barangays, expires_at, created_at'
 // alert_type_other arrives with the alert-types migration; alerts still go out
@@ -138,7 +140,14 @@ Deno.serve(async (req) => {
     const { data: report, error } = await admin.from('incident_reports').select(REPORT_COLUMNS).eq('id', event.report_id).maybeSingle()
     if (error) throw error
     if (!report) return
-    const notices = reportNotices(event, report as ReportRow)
+    // Backup teams on an SOS ([] before the backup teams migration).
+    let backups: string[] = []
+    if (report.report_type === 'SOS' && BACKUP_ACTIONS.includes(event.action)) {
+      const { data: rows, error: backupError } = await admin.from('sos_backup_teams').select('rescuer_id').eq('report_id', report.id)
+      if (backupError && backupError.code !== '42P01' && backupError.code !== 'PGRST205') throw backupError
+      backups = (rows ?? []).map((row: { rescuer_id: string }) => row.rescuer_id)
+    }
+    const notices = reportNotices(event, report as ReportRow, backups)
     // An SOS is also told to the person's family.
     if (event.action === 'SOS sent' && report.reporter_id) {
       const { family, name } = await familyOf(report.reporter_id)

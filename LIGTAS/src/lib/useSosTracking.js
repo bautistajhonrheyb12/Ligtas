@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
-import { getMySosResponder, getSosMessages, getTrackedRescuerPosition, isSosAcknowledged, onRealtimeRecovered, sendSosMessage, shareSosLocation, subscribeToTable } from './supabase.js'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { getMySosTeams, getSosMessages, getTrackedRescuerPositions, isSosAcknowledged, onRealtimeRecovered, sendSosMessage, shareSosLocation, subscribeToTable } from './supabase.js'
 import { inServiceArea } from './santaMaria.js'
 import { getCurrentPosition } from './ui.jsx'
 import { requestRoutes } from './routing.js'
@@ -10,12 +10,16 @@ import { useOnlineStatus } from './ui.jsx'
 // Redraws the freshness ("Last seen 3 min ago") while nothing else changes.
 const TICK_MS = 15000
 
+// A backup team's own stage, as a step of the SOS timeline (for its label).
+const BACKUP_STEP = { Assigned: 'assigned', 'En route': 'enRoute', 'On scene': 'arrived' }
+
 // Everything the citizen's SOS panel and map need about their own open SOS:
 // mode ('waiting' | 'tracking' | 'resolved' | null), the report, its timeline,
-// the rescuer (name, photo), their position and how fresh it is, the citizen's
-// point, the route (or straight-line distance) and whether the phone is offline.
-// The rescuer's position arrives through live updates, which the database only
-// sends to the person whose open SOS that rescuer is on.
+// the main team coming (the lead, or a backup team while there is no lead:
+// name, photo), its position and how fresh it is, any other teams coming
+// (otherTeams), the citizen's point, the route (or straight-line distance) and
+// whether the phone is offline. Positions arrive through live updates, which
+// the database only sends to the person whose open SOS those teams are on.
 export function useSosTracking({ reports }) {
   const isOnline = useOnlineStatus()
   const [tick, setTick] = useState(0)
@@ -23,8 +27,10 @@ export function useSosTracking({ reports }) {
   const [acknowledged, setAcknowledged] = useState(false)
   // The conversation on the open SOS; null before the messaging migration.
   const [messages, setMessages] = useState(null)
-  const [responder, setResponder] = useState(null)
-  const [position, setPosition] = useState(null)
+  // Every team on the SOS, lead first: [{ rescuerId, name, photoUrl, role, stage }].
+  const [teams, setTeams] = useState([])
+  // Their latest positions, by rescuer id.
+  const [positions, setPositions] = useState({})
   const [route, setRoute] = useState(null)
   const lastRouteRef = useRef(null)
   const routeRequestRef = useRef(0)
@@ -35,7 +41,7 @@ export function useSosTracking({ reports }) {
   const report = open ?? resolvedSosToShow(reports, now, closedIds)
   const openId = open?.id ?? null
   const rescuerId = open?.assigned_to ?? null
-  const mode = !report ? null : !open ? 'resolved' : rescuerId ? 'tracking' : 'waiting'
+  const mode = !report ? null : !open ? 'resolved' : rescuerId || teams.length ? 'tracking' : 'waiting'
 
   useEffect(() => {
     if (!report) return undefined
@@ -74,33 +80,54 @@ export function useSosTracking({ reports }) {
     return () => { alive = false; stop(); stopRecovered(); clearInterval(poll) }
   }, [openId])
 
-  // The rescuer and their position, while the SOS is open and assigned.
+  // The teams and their positions, while the SOS is open. The lead's position
+  // is asked for at once; backup teams once the list of teams arrives, and
+  // again whenever a team joins, leaves or moves on (activity log).
   useEffect(() => {
-    setResponder(null)
-    setPosition(null)
+    setTeams([])
+    setPositions({})
     setRoute(null)
     lastRouteRef.current = null
-    if (!openId || !rescuerId) return undefined
+    if (!openId) return undefined
     let alive = true
+    let ids = rescuerId ? [rescuerId] : []
     const abort = new AbortController()
     routeAbortRef.current = abort
-    const loadResponder = () => getMySosResponder(openId).then((found) => { if (alive) setResponder(found) }, () => {})
-    const loadPosition = () => getTrackedRescuerPosition(rescuerId).then((found) => { if (alive) setPosition(found) }, () => {})
-    loadResponder()
-    loadPosition()
+    const loadPositions = () => getTrackedRescuerPositions(ids).then((found) => { if (alive) setPositions(found) }, () => {})
+    const loadTeams = () => getMySosTeams(openId).then((found) => {
+      if (!alive) return
+      setTeams(found)
+      ids = [...new Set([...(rescuerId ? [rescuerId] : []), ...found.map((team) => team.rescuerId)])]
+      loadPositions()
+    }, () => {})
+    if (rescuerId) loadPositions()
+    loadTeams()
     const stop = subscribeToTable('rescuer_locations', (change) => {
       if (change.eventType === 'DELETE') {
-        if (change.old?.rescuer_id === rescuerId) setPosition(null)
+        const gone = change.old?.rescuer_id
+        if (ids.includes(gone)) setPositions((current) => { const next = { ...current }; delete next[gone]; return next })
         return
       }
       const row = change.new
-      if (row?.rescuer_id === rescuerId) setPosition({ latitude: row.latitude, longitude: row.longitude, accuracy_m: row.accuracy_m, updated_at: row.updated_at })
+      if (ids.includes(row?.rescuer_id)) setPositions((current) => ({ ...current, [row.rescuer_id]: { latitude: row.latitude, longitude: row.longitude, accuracy_m: row.accuracy_m, updated_at: row.updated_at } }))
     })
-    const stopRecovered = onRealtimeRecovered(() => { loadResponder(); loadPosition() })
+    const stopEvents = subscribeToTable('report_events', (change) => {
+      if (change.new?.report_id === openId && /^Backup /.test(change.new?.action ?? '')) loadTeams()
+    })
+    const stopRecovered = onRealtimeRecovered(loadTeams)
     // Fallback in case the live connection dropped without notice.
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') loadPosition() }, SOS_FALLBACK_MS)
-    return () => { alive = false; abort.abort(); stop(); stopRecovered(); clearInterval(poll) }
+    const poll = setInterval(() => { if (document.visibilityState === 'visible') loadPositions() }, SOS_FALLBACK_MS)
+    return () => { alive = false; abort.abort(); stop(); stopEvents(); stopRecovered(); clearInterval(poll) }
   }, [openId, rescuerId])
+
+  // The main team: the lead, or the first backup team while there is no lead.
+  // Kept the same between renders while nothing changes (the map redraws on change).
+  const responder = useMemo(() => teams.find((team) => team.role === 'lead' && team.rescuerId === rescuerId)
+    ?? (rescuerId ? { rescuerId, name: null, photoUrl: null, role: 'lead' } : teams[0] ?? null), [teams, rescuerId])
+  const position = responder ? positions[responder.rescuerId] ?? null : null
+  const otherTeams = useMemo(() => teams
+    .filter((team) => team.rescuerId !== responder?.rescuerId)
+    .map((team) => ({ ...team, step: BACKUP_STEP[team.stage] ?? 'assigned', position: positions[team.rescuerId] ?? null, freshness: positionFreshness(positions[team.rescuerId]?.updated_at, Date.now()) })), [teams, positions, responder, tick])
 
   const citizen = open ? citizenPoint(open, now) : null
   const freshness = positionFreshness(position?.updated_at, now)
@@ -136,6 +163,9 @@ export function useSosTracking({ reports }) {
     timeline: report ? sosTimeline(report, { acknowledged }) : [],
     responder: mode === 'tracking' ? responder : null,
     position: mode === 'tracking' ? position : null,
+    otherTeams: mode === 'tracking' ? otherTeams : [],
+    // Every team's name by rescuer id (for the conversation).
+    teamName: (id) => (id ? teams.find((team) => team.rescuerId === id)?.name ?? null : null),
     freshness,
     citizen,
     route: shownRoute,

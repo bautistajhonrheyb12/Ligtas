@@ -202,8 +202,23 @@ back an SOS (kept in the activity log), adds the rescuer app's "still here"
 (`rescuer_status.seen_at`, so the Teams page can show *Offline*), and states again
 that no one signed in can delete reports, their log or SOS conversations.
 
+`20261206090000_rescuer_review_and_retention.sql` makes a rescuer say why when
+closing an SOS as *False alarm*, *Could not locate* or *No action needed*, adds
+the admin list **Rescuer actions to review** (section 10), and clears old
+positions every hour: a rescuer's last position after 12 hours without an
+update, and the moving position of the person who sent an SOS 7 days after it
+closed. The hourly job needs the `pg_cron` extension; the migration switches it
+on. If it cannot (a plan without it), the migration says so and nothing is
+cleared automatically: run `select public.clear_old_positions();` in the SQL
+Editor now and then instead.
+
+`20261206100000_sos_backup_teams.sql` lets admins send up to 3 **backup teams**
+to an open SOS besides the lead team (section 22). Deploy `send-push` again after
+it so backup teams and the person are notified. Until it is run, nothing about
+backup teams shows.
+
 Apply every migration, in order. Screens built for a newer migration than the
-database has fail with a "column does not exist" error, except the last five
+database has fail with a "column does not exist" error, except the last seven
 above (the inventory and its locations need the details migration).
 
 Apply each migration with either option:
@@ -488,6 +503,14 @@ page shows each team as **Available**, **Assigned**, **En route**, **Responding*
 **Unavailable** or **Offline** (`lib/teamStatus.js`): a call always wins, and
 *Offline* means no sign of the team's app for 15 minutes (the app says "still here"
 every 5 minutes while open, and a shared position counts too).
+
+Closing an SOS as **False alarm**, **Could not locate** or **No action needed**
+needs a reason of at least 3 characters (the database refuses it otherwise).
+Those closures, SOS hand-backs and backup teams leaving an SOS are listed on the
+Security page under **Rescuer actions to review** (the last 30 days, newest
+first), with the team, the reason and the SOS. An admin marks each **Looks fine**
+or **Follow up** (with a note); the list can show only those not yet reviewed,
+only those to follow up, or all. Reviews are kept and cannot be deleted.
 
 ### Message checks and photo source
 
@@ -1096,8 +1119,21 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
   time is never guessed. The person's point is their live position if it is under
   2 minutes old, otherwise where they sent the SOS from. Once resolved, a
   "Resolved" card stays until closed, for at most 10 minutes.
+- **Several teams on one SOS:** on an open SOS that has a lead team, an admin
+  can add up to 3 **backup teams** from the SOS card on Reports (*Add a backup
+  team…*) and take one off again (confirmed first). A backup team is notified
+  urgently and finds the SOS under *Active*, marked *Backup*; it has **I'm on the
+  way** (which turns location sharing on), **I'm on scene** and **Leave as
+  backup** (with a reason, which admins review). It can message the person and
+  add field notes, but only the lead team moves the SOS on or closes it. The
+  person sees every team coming: the lead as before, and the others under
+  **Also coming** with their own step and freshness, each on the map. If the lead
+  hands the SOS back, the person still sees the backup teams; a backup team that
+  takes the SOS becomes the lead. Every change is in the activity log.
 - **Location history:** none is kept; `rescuer_locations` holds only each rescuer's
-  latest position (how long anything is kept is part 5 of the plan).
+  latest position, cleared after 12 hours without an update. The person's moving
+  position on an SOS is cleared 7 days after the SOS closes; the place the SOS
+  was sent from stays with the report.
 - **Try it with two phones:** sign in as a citizen on one and send an SOS; sign in
   as a rescuer on the other, take the call and tap "I'm on the way", then walk or
   drive a little. The citizen's phone should show the rescuer coming within a few

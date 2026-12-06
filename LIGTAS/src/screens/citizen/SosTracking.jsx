@@ -52,6 +52,18 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
       <span class={`sos-track-fresh is-${freshness.state}`}>{freshness.state === 'live' && <i aria-hidden="true" />}{freshText}</span>
     </div>}
 
+    {/* Several teams on one SOS: the others coming, with their own step and freshness. */}
+    {mode === 'tracking' && tracking.otherTeams?.length > 0 && <div class="sos-track-others">
+      <span class="sos-track-others-title">{t('trackAlsoComing')}</span>
+      <ul>
+        {tracking.otherTeams.map((team) => <li key={team.rescuerId}>
+          <span class="sos-track-avatar is-small" aria-hidden="true">{initialsOf(team.name || t('trackRescuer'))}</span>
+          <span class="sos-track-who"><strong>{team.name || t('trackRescuer')}</strong><small>{labels[team.step]}</small></span>
+          <span class={`sos-track-fresh is-${team.freshness.state}`}>{team.freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(team.freshness, t)}</span>
+        </li>)}
+      </ul>
+    </div>}
+
     {mode === 'tracking' && route && <p class="sos-track-metrics">
       {route.straight
         ? t('trackStraight', { distance: formatMeters(route.distanceM) })
@@ -72,7 +84,7 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
     {/* SOS messaging: say it is getting worse, and talk with responders (nothing is required). */}
     {mode !== 'resolved' && tracking.messages && <div class="sos-track-chat">
       <GettingWorseButton onSend={tracking.sendMessage} lang={lang} />
-      <SosConversation viewer="citizen" messages={tracking.messages} myId={tracking.report?.reporter_id ?? null} nameOf={(id) => (id && id === responder?.rescuerId ? responder?.name : null)} onSend={tracking.sendMessage} onShareLocation={tracking.shareLocationNow} lang={lang} />
+      <SosConversation viewer="citizen" messages={tracking.messages} myId={tracking.report?.reporter_id ?? null} nameOf={(id) => (id && id === responder?.rescuerId ? responder?.name : tracking.teamName?.(id) ?? null)} onSend={tracking.sendMessage} onShareLocation={tracking.shareLocationNow} lang={lang} />
     </div>}
     <p class="sos-track-live sr-only" aria-live="polite">{current ? t('trackNow', { step: labels[current.key] }) : ''}</p>
   </section>

@@ -13,7 +13,8 @@ const SEVERITY = { suspended: 4, review: 3, reports_paused: 2, warning: 1 }
 const day = (value, lang) => new Date(value).toLocaleDateString(lang === 'tl' ? 'fil-PH' : 'en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric' })
 
 // A button that opens a reason box, then runs the action with that reason.
-function WithReason({ label, confirmLabel, placeholder, onConfirm, tone = 'warning', t, children }) {
+// Also used by the rescuer review list (RescuerReviewPanel.jsx).
+export function WithReason({ label, confirmLabel, placeholder, onConfirm, tone = 'warning', t, children }) {
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)

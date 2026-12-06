@@ -7,7 +7,7 @@ import { useConfirm } from '../../components/ConfirmDialog.jsx'
 import { assignQuestion, rejectQuestion, statusQuestion } from './reportDecisions.js'
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
-import { availabilityLabel, availabilityOf, outcomeLabel, priorityLabel, responseStepLabel } from '../../lib/rescue.js'
+import { availabilityLabel, availabilityOf, backupStageLabel, outcomeLabel, priorityLabel, responseStepLabel } from '../../lib/rescue.js'
 import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 import { ConfirmFalseReport } from './StandingPanel.jsx'
@@ -57,10 +57,57 @@ function ReportPhotoLink({ path, lang }) {
   </button>
 }
 
+// Several teams on one SOS: up to 3 backup teams an admin sends besides the
+// lead team. Each is listed with its own stage and can be taken off (after a
+// confirmation); the menu adds one. The database checks and logs every change.
+export const MAX_BACKUP_TEAMS = 3
+function BackupTeams({ report, rows, rescuers, teamLabel, staffName, confirm, onAdd, onRemove, lang }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const run = async (action) => {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+    } catch (actionError) {
+      setError(actionError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const add = (select) => {
+    const rescuerId = select.value
+    select.value = ''
+    if (rescuerId) run(() => onAdd(report.id, rescuerId))
+  }
+  const remove = async (row) => {
+    const name = staffName(row.rescuer_id)
+    const sure = await confirm({ title: t('adBackupRemoveTitle', { name }), message: t('adBackupRemoveText'), confirmLabel: t('adBackupRemoveConfirm'), cancelLabel: t('cancel'), tone: 'warning', icon: 'users' })
+    if (sure) run(() => onRemove(report.id, row.rescuer_id))
+  }
+  const choices = rescuers.filter((person) => person.id !== report.assigned_to && !rows.some((row) => row.rescuer_id === person.id))
+  return <div class="admin-backups">
+    <span class="admin-backups-title">{t('adBackupTeams')}</span>
+    {rows.length > 0 && <ul>
+      {rows.map((row) => <li key={row.rescuer_id}>
+        <span><b>{staffName(row.rescuer_id)}</b> <small>{backupStageLabel(row.stage, lang)}</small></span>
+        <button type="button" class="admin-backup-remove" disabled={busy} onClick={() => remove(row)} aria-label={t('adBackupRemoveLabel', { name: staffName(row.rescuer_id) })} title={t('adBackupRemoveLabel', { name: staffName(row.rescuer_id) })}><Icon name="x" size={14} /></button>
+      </li>)}
+    </ul>}
+    {rows.length < MAX_BACKUP_TEAMS && choices.length > 0 && <select class="admin-backup-add" disabled={busy} value="" aria-label={t('adBackupAdd')} onChange={(event) => add(event.currentTarget)}>
+      <option value="">{busy ? t('adBackupSaving') : t('adBackupAdd')}</option>
+      {choices.map((person) => <option value={person.id} key={person.id}>{teamLabel(person)}</option>)}
+    </select>}
+    {rows.length >= MAX_BACKUP_TEAMS && <small>{t('adBackupMax', { n: MAX_BACKUP_TEAMS })}</small>}
+    {error && <p class="admin-backup-error" role="alert">{error}</p>}
+  </div>
+}
+
 // Where the top of the page content starts: below the header while it shows.
 const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getBoundingClientRect().bottom ?? 0)
 
-export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, conversationFor = () => null, lang = 'en' }) {
+export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
   // Reports of the same incident by different people (lib/clusters.js).
   const groups = incidentGroups(reports)
   // One verification label per report (lib/verification.js).
@@ -231,6 +278,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
     const teamLabel = (person) => {
       const availability = availabilityOf(statuses, person.id)?.availability
       const busy = reports.filter((item) => item.assigned_to === person.id && item.status === 'Verified').length
+        + (backups ?? []).filter((row) => row.rescuer_id === person.id && reports.some((item) => item.id === row.report_id && item.status === 'Verified')).length
       return `${person.display_name || t('adUnnamedRescuer')}${availability ? ` · ${availabilityLabel(availability, lang)}` : ''}${busy ? ` · ${t('adBusyActive', { n: busy })}` : ''}`
     }
     const assignedPerson = report.assigned_to ? rescuers.find((person) => person.id === report.assigned_to) : null
@@ -311,6 +359,8 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           </select>
           {report.assigned_to && <small>{responseStepLabel(report, lang)}{report.assigned_at ? ` · ${timeAgo(report.assigned_at, lang)}` : ''}</small>}
         </label>}
+        {/* Backup teams: only on an open SOS that has a lead team (null before the migration). */}
+        {backups && report.report_type === 'SOS' && report.status === 'Verified' && report.assigned_to && <BackupTeams report={report} rows={backups.filter((row) => row.report_id === report.id)} rescuers={rescuers} teamLabel={teamLabel} staffName={staffName} confirm={confirm} onAdd={onAddBackup} onRemove={onRemoveBackup} lang={lang} />}
         <ConfirmFalseReport report={report} isConfirmed={falseReportIds.has(report.id)} onConfirm={onConfirmFalse} lang={lang} />
         {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">{t('adByName', { name: staffName(report.assigned_to) })}{report.resolved_at ? ` · ${timeAgo(report.resolved_at, lang)}` : ''}</small>}
         {report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">

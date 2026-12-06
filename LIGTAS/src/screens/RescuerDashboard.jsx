@@ -7,6 +7,9 @@ import {
   claimIncidentReport,
   currentUserId,
   getAlerts,
+  getBackupTeams,
+  leaveBackupTeam,
+  setBackupStage,
   getEvacuationCenters,
   getFieldNotes,
   getSosUpdates,
@@ -72,6 +75,7 @@ import { translate, useLanguage } from '../lib/i18n.js'
 import {
   DEFAULT_CALL_FILTERS,
   RESCUE_OUTCOMES,
+  needsClosingReason,
   availabilityLabel,
   availabilityOf,
   outcomeLabel,
@@ -248,6 +252,10 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const [sosUpdates, setSosUpdates] = useState({})
   // The conversation on each open SOS, by call id; null before the messaging migration.
   const [sosMessages, setSosMessages] = useState(null)
+  // Several teams on one SOS: the backup teams on the open SOS on screen
+  // ({ report_id, rescuer_id, stage }); [] before the backup teams migration.
+  const [backupRows, setBackupRows] = useState([])
+  const openSosIdsRef = useRef('')
   // The calls on screen, for the live handlers set up once.
   const reportsRef = useRef([])
   reportsRef.current = reports
@@ -370,6 +378,12 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       .then((found) => setSosMessages((current) => (found === null ? null : { ...(current ?? {}), ...found })))
       .catch(() => {})
   }
+  const loadBackups = () => {
+    const ids = openSosIdsRef.current ? openSosIdsRef.current.split(',') : []
+    if (!ids.length) { setBackupRows([]); return Promise.resolve() }
+    return getBackupTeams(ids).then((rows) => setBackupRows(rows ?? []), () => {})
+  }
+  const reloadBackups = useCoalesced(loadBackups)
   const loadSosUpdates = (ids) => {
     const wanted = [...new Set(ids)].filter(Boolean)
     if (!wanted.length) return Promise.resolve()
@@ -391,6 +405,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     reloadActivity()
     reloadPoints()
     reloadCenters()
+    reloadBackups()
   }, onRealtimeRecovered)
 
   // A change to one of your calls that the data no longer shows afterwards.
@@ -459,10 +474,27 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('rescuer_status', () => reloadStatuses()),
       // Field notes and assignments (rescuers can read the activity of the calls they see).
       // SOS messaging: a new message on a call on screen.
+      // Backup teams: a toast when an admin sends you as backup on an SOS.
+      subscribeToTable('sos_backup_teams', (change) => {
+        const me = myIdRef.current
+        if (me && change.eventType === 'INSERT' && change.new?.rescuer_id === me) {
+          const call = reportsRef.current.find((report) => report.id === change.new.report_id)
+          pushToast(tr('rxBackupAddedToast', { place: call?.location ?? '' }), 'urgent')
+          playAlertChime(true)
+          reloadBackups.now()
+          reloadReports.now()
+        } else {
+          reloadBackups()
+        }
+      }),
       subscribeToTable('sos_messages', (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) }),
       subscribeToTable('report_events', (change) => {
         reloadActivity()
         if (change.new?.action === 'Field note' && change.new.report_id) loadNotes([change.new.report_id])
+        if (/^Backup /.test(change.new?.action ?? '')) {
+          reloadBackups()
+          if (change.new.action === 'Backup team removed' && change.new.detail === myIdRef.current) pushToast(tr('rxBackupRemovedToast'), 'info')
+        }
         // An update from the person on an SOS: on the card at once, and a toast
         // for the team on it (or everyone while nobody has taken it).
         if (change.new?.action === 'SOS update' && change.new.report_id) {
@@ -540,7 +572,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
 
   // While sharing and on an open SOS: a fresh position at least every 30 s,
   // even standing still. A new fix is asked for, so an old one never looks live.
-  const onOpenSos = reports.some((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && report.assigned_to === myId)
+  const backupsOf = (reportId) => backupRows.filter((row) => row.report_id === reportId)
+  const myBackupOn = (report) => (myId && report.report_type === 'SOS' && report.status === 'Verified' ? backupRows.find((row) => row.report_id === report.id && row.rescuer_id === myId) ?? null : null)
+  const onOpenSos = reports.some((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && (report.assigned_to === myId || myBackupOn(report)))
   onOpenSosRef.current = onOpenSos
   // Reports of the same incident by different people (lib/clusters.js).
   const incidentGroupsNow = incidentGroups(reports)
@@ -553,15 +587,17 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', ping) }
   }, [])
   // The conversation on an open SOS: anyone may write while nobody has taken
-  // it, then only the team on it (the database checks the same).
+  // it, then only the teams on it, lead and backups (the database checks the same).
   const conversationFor = (report) => (sosMessages && report.report_type === 'SOS' && report.status === 'Verified' ? {
     messages: sosMessages[report.id] ?? [],
-    canSend: !report.assigned_to || report.assigned_to === myId,
+    canSend: !report.assigned_to || report.assigned_to === myId || Boolean(myBackupOn(report)),
     onSend: (kind, body) => sendSosMessage(report.id, kind, body).then(() => loadSosMessages([report.id])),
   } : null)
   // The person's updates on every open SOS on screen, kept current.
   const openSosIds = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
+  openSosIdsRef.current = openSosIds
   useEffect(() => {
+    reloadBackups()
     if (openSosIds) {
       loadSosUpdates(openSosIds.split(','))
       loadSosMessages(openSosIds.split(','))
@@ -597,9 +633,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
 
   const staffName = (id) => staff.find((person) => person.id === id)?.display_name || t('anotherTeam')
   const activeReports = reports.filter((report) => report.status === 'Verified')
-  const openReports = activeReports.filter((report) => report.assigned_to !== myId)
+  const openReports = activeReports.filter((report) => report.assigned_to !== myId && !myBackupOn(report))
   const unclaimedCount = activeReports.filter((report) => !report.assigned_to).length
-  const myReports = activeReports.filter((report) => myId && report.assigned_to === myId).sort(byUrgency)
+  const myReports = activeReports.filter((report) => myId && (report.assigned_to === myId || myBackupOn(report))).sort(byUrgency)
   const resolvedReports = reports.filter((report) => report.status === 'Resolved')
   const visibleCalls = filterCalls(openReports, filters, { myPosition })
   const filtersChanged = JSON.stringify({ ...filters, sort: 'urgency' }) !== JSON.stringify(DEFAULT_CALL_FILTERS)
@@ -660,7 +696,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       pushToast(tr('rxCallClosed'), 'info')
       return
     }
-    const tab = call.assigned_to === myId ? 'active' : 'calls'
+    const tab = call.assigned_to === myId || myBackupOn(call) ? 'active' : 'calls'
     if (tab === 'calls') setFilters({ ...DEFAULT_CALL_FILTERS, team: 'all' })
     setActiveTab(tab)
     setTimeout(() => document.querySelector(`[data-call-id="${call.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 120)
@@ -732,6 +768,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   // starting marks it "En route", and arrival offers "On scene".
   const isMyCall = (report) => report && myId && report.assigned_to === myId && report.status === 'Verified'
   const startedNavigation = (report) => {
+    const backup = report && myBackupOn(report)
+    if (backup?.stage === 'Assigned') advanceBackup(report, 'En route')
     if (isMyCall(report) && report.response_stage === 'Assigned') {
       applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: 'En route' }))
         .then((ok) => {
@@ -745,6 +783,53 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     const ok = await applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: 'On scene' }))
     if (!ok) throw new Error(tr('rxOnSceneFailed'))
     pushToast(tr('rxMarkedOnScene'), 'success')
+  }
+  // A backup team marks itself on the way / arrived (its own stage, which the
+  // person sees); only the lead moves the SOS itself on or closes it.
+  const advanceBackup = async (report, next) => {
+    setUpdatingReportId(report.id)
+    setReportsError('')
+    try {
+      await setBackupStage(report.id, next)
+      setBackupRows((rows) => rows.map((row) => (row.report_id === report.id && row.rescuer_id === myId ? { ...row, stage: next } : row)))
+      pushToast(tr(stageDone[next]), 'success')
+      respondingNow()
+      if (next === 'En route') shareForSos(report)
+      return true
+    } catch (error) {
+      setReportsError(error.message)
+      return false
+    } finally {
+      setUpdatingReportId(null)
+    }
+  }
+  const leaveBackup = async (report) => {
+    const reason = await confirm({
+      title: tr('rxBackupLeaveTitle'),
+      message: tr('rxBackupLeaveText'),
+      confirmLabel: tr('rxBackupLeaveConfirm'),
+      cancelLabel: tr('cancel'),
+      tone: 'warning',
+      icon: 'refresh',
+      // Accountability: admins review why a backup team left.
+      reasons: tr('rxReturnReasons'),
+      reasonLabel: tr('rxReturnReasonLabel'),
+      otherLabel: tr('rxReturnOther'),
+      otherPlaceholder: tr('rxReturnOtherHint'),
+    })
+    if (typeof reason !== 'string') return
+    setUpdatingReportId(report.id)
+    setReportsError('')
+    try {
+      await leaveBackupTeam(report.id, reason)
+      setBackupRows((rows) => rows.filter((row) => !(row.report_id === report.id && row.rescuer_id === myId)))
+      pushToast(tr('rxBackupLeft'), 'info')
+      maybeAvailable(report.id)
+    } catch (error) {
+      setReportsError(error.message)
+    } finally {
+      setUpdatingReportId(null)
+    }
   }
   // The call being navigated to, with its latest stage.
   const navReport = navTarget && (reports.find((report) => report.id === navTarget.id) ?? navTarget)
@@ -768,6 +853,10 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     const report = resolvingReport
     if (!resolutionOutcome) {
       setResolveError(tr('rxChooseOutcome'))
+      return
+    }
+    if (needsClosingReason(report, resolutionOutcome) && resolutionNote.trim().length < 3) {
+      setResolveError(tr('rxReasonNeeded'))
       return
     }
     setResolveError('')
@@ -832,6 +921,21 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       ? <button type="button" class="rx-btn rx-btn--ghost" onClick={() => setNavTarget(report)}><Icon name="navigate" size={18} /> {t('rxNavigate')}</button>
       : <a class="rx-btn rx-btn--ghost" href={directionsUrl(report)} target="_blank" rel="noreferrer"><Icon name="navigate" size={18} /> {t('rxNavigate')}</a>
     if (report.status === 'Resolved') return null
+    const backup = myBackupOn(report)
+    if (backup) {
+      const next = { Assigned: 'En route', 'En route': 'On scene' }[backup.stage]
+      return <div class={`rx-call-actions${next ? '' : ' rx-call-actions--single'}`}>
+        {navigate}
+        {next && <button type="button" class="rx-btn rx-btn--stage" disabled={isBusy} onClick={() => advanceBackup(report, next)}>
+          {isBusy ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name={stageButton[backup.stage][1]} size={18} />}
+          {t(stageButton[backup.stage][0])}
+        </button>}
+        <div class="rx-call-secondary">
+          <span class="rx-backup-note">{t('rxBackupNote')}</span>
+          <button type="button" class="rx-link-button rx-link-button--muted" disabled={isBusy} onClick={() => leaveBackup(report)}>{t('rxBackupLeave')}</button>
+        </div>
+      </div>
+    }
     if (report.assigned_to && !isMine) {
       return <div class="rx-call-actions rx-call-actions--single">{navigate}</div>
     }
@@ -999,6 +1103,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             sosUpdates={sosUpdates[report.id]}
             corroboration={corroboration(report, incidentGroupsNow)}
             conversation={conversationFor(report)}
+            backups={backupsOf(report.id)}
             lang={lang}
           />)}
           {!reportsLoading && !reportsLoadError && visibleCalls.length === 0 && <EmptyState icon="shield" title={openReports.length ? t('rxNoMatch') : t('rxAllClear')}>
@@ -1026,6 +1131,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           sosUpdatesFor={(id) => sosUpdates[id]}
           corroborationFor={(call) => corroboration(call, incidentGroupsNow)}
           conversationFor={conversationFor}
+          backupsFor={backupsOf}
           renderActions={renderActions}
           onAddNote={saveFieldNote}
           onShowOnMap={showOnMap}
@@ -1115,7 +1221,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
               </label>)}
             </div>
           </fieldset>
-          <label>{t('rxRemarks')}<textarea rows="3" maxLength="500" value={resolutionNote} onInput={(event) => setResolutionNote(event.currentTarget.value)} placeholder={t('rxRemarksExample')} /></label>
+          {needsClosingReason(resolvingReport, resolutionOutcome)
+            ? <label>{t('rxReasonRequired')}<textarea rows="3" maxLength="500" aria-required="true" aria-describedby="resolve-reason-hint" value={resolutionNote} onInput={(event) => { setResolutionNote(event.currentTarget.value); setResolveError('') }} placeholder={t('rxReasonExample')} /><small id="resolve-reason-hint" class="rx-reason-hint">{t('rxReasonHint')}</small></label>
+            : <label>{t('rxRemarks')}<textarea rows="3" maxLength="500" value={resolutionNote} onInput={(event) => setResolutionNote(event.currentTarget.value)} placeholder={t('rxRemarksExample')} /></label>}
           <div class="rx-quick-notes">
             {t('rxResolveQuick').map((text) => <button type="button" key={text} onClick={() => setResolutionNote((current) => current ? `${current}. ${text}` : text)}>{text}</button>)}
           </div>
@@ -1155,7 +1263,11 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       initialPosition={myPosition}
       onStart={() => startedNavigation(navReport)}
       lang={lang}
-      arrivalAction={isMyCall(navReport) && !['On scene', 'In progress'].includes(navReport.response_stage) ? { label: t('rxMarkOnScene'), run: () => markOnScene(navReport) } : null}
+      arrivalAction={isMyCall(navReport) && !['On scene', 'In progress'].includes(navReport.response_stage)
+        ? { label: t('rxMarkOnScene'), run: () => markOnScene(navReport) }
+        : navReport && myBackupOn(navReport) && myBackupOn(navReport).stage !== 'On scene'
+          ? { label: t('rxMarkOnScene'), run: async () => { if (!(await advanceBackup(navReport, 'On scene'))) throw new Error(tr('rxOnSceneFailed')) } }
+          : null}
       onClose={() => setNavTarget(null)}
     />}
     {confirmDialog}

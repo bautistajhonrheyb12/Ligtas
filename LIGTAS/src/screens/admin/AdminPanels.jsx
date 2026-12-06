@@ -272,7 +272,7 @@ export function CentersPanel({ centers, loading, loadError, onRetry, onAdd, onEd
 // Teams
 // ---------------------------------------------------------------------------
 
-export function TeamsPanel({ staff, locations, statuses = [], reports, events = [], onCreated, onNotice, onDeactivate, onEndSessions, lang = 'en' }) {
+export function TeamsPanel({ staff, locations, statuses = [], reports, backups = [], events = [], onCreated, onNotice, onDeactivate, onEndSessions, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -287,7 +287,12 @@ export function TeamsPanel({ staff, locations, statuses = [], reports, events = 
   const rescuers = staff.filter((person) => person.role === 'rescuer').map((person) => {
     const location = locations.find((item) => item.rescuer_id === person.id)
     const status = availabilityOf(statuses, person.id)
-    const active = reports.filter((report) => report.assigned_to === person.id && report.status === 'Verified')
+    // Active calls: those it leads, and any SOS it is backup on (with its own stage).
+    const backupOn = backups.filter((row) => row.rescuer_id === person.id)
+    const active = [
+      ...reports.filter((report) => report.assigned_to === person.id && report.status === 'Verified'),
+      ...backupOn.map((row) => reports.find((report) => report.id === row.report_id && report.status === 'Verified') && { ...reports.find((report) => report.id === row.report_id), response_stage: row.stage }).filter(Boolean),
+    ]
     const resolved = reports.filter((report) => report.assigned_to === person.id && report.status === 'Resolved').length
     const isLive = Boolean(location && Date.now() - new Date(location.updated_at).getTime() < 10 * 60000)
     // Available, Assigned, En route, Responding, Unavailable or Offline (lib/teamStatus.js).
@@ -386,7 +391,7 @@ export function TeamsPanel({ staff, locations, statuses = [], reports, events = 
             <summary>{t('adRecentActions', { n: actions.length })}</summary>
             <ol>{actions.map((event) => {
               const call = reports.find((item) => item.id === event.report_id)
-              const reason = event.action === 'Unassigned' && event.detail && !/^[0-9a-f-]{36}$/.test(event.detail) ? event.detail : null
+              const reason = (event.action === 'Unassigned' || event.action === 'Backup team left') && event.detail && !/^[0-9a-f-]{36}$/.test(event.detail) ? event.detail : null
               return <li key={event.id}><b>{t('adActionNames')[event.action] ?? event.action}</b> {call ? `${reportTypeLabel(call, lang)} · ${call.location}` : ''}{reason && <q>{reason}</q>} <small>{timeAgo(event.created_at, lang)}</small></li>
             })}</ol>
           </details>}
@@ -601,7 +606,7 @@ export function AlertList({ alerts, loading, error, onEnd, onDelete, lang = 'en'
 // Activity log
 // ---------------------------------------------------------------------------
 
-const actionTone = { 'SOS sent': 'red', 'SOS update': 'red', Rejected: 'red', Verified: 'blue', Assigned: 'amber', 'En route': 'amber', 'On scene': 'amber', 'In progress': 'amber', Acknowledged: 'blue', Resolved: 'green', Submitted: 'violet', Cancelled: 'violet', Unassigned: 'amber' }
+const actionTone = { 'SOS sent': 'red', 'SOS update': 'red', Rejected: 'red', Verified: 'blue', Assigned: 'amber', 'En route': 'amber', 'On scene': 'amber', 'In progress': 'amber', Acknowledged: 'blue', Resolved: 'green', Submitted: 'violet', Cancelled: 'violet', Unassigned: 'amber', 'Backup team added': 'amber', 'Backup team removed': 'amber', 'Backup team left': 'amber', 'Backup en route': 'amber', 'Backup on scene': 'amber' }
 const citizenActions = ['Submitted', 'SOS sent', 'Cancelled', 'SOS update']
 
 // One line per event. The actions are stored in English; each language has a
@@ -620,6 +625,8 @@ export function ActivityFeed({ events, reports, staff, loading, limit = 8, lang 
       const actor = <b>{name(event.actor_id) || (citizenActions.includes(event.action) ? t('adActCitizen') : t('adActStaff'))}</b>
       const handedBack = event.action === 'Unassigned' && person(event.actor_id)?.role === 'rescuer'
       const assignee = event.action === 'Assigned' ? name(event.detail) : null
+      // The backup team an admin sent or took off (its id is the detail).
+      const backupTeam = event.action === 'Backup team added' || event.action === 'Backup team removed' ? name(event.detail) : null
       const target = report
         ? fillSlots(t('adActTarget'), { type: <b>{report.report_type === 'SOS' ? 'SOS' : reportTypeLabel(report, lang).toLowerCase()}</b>, place: report.location })
         : t('adActTargetNone')
@@ -631,12 +638,12 @@ export function ActivityFeed({ events, reports, staff, loading, limit = 8, lang 
             : fillSlots(sentences.assigned, { actor, team: assignee ?? t('adActATeam'), target }))
           : handedBack
             ? fillSlots(sentences.handedBack, { actor, target })
-            : fillSlots(sentences[event.action] ?? sentences.other, { actor, action: event.action.toLowerCase(), target })
+            : fillSlots(sentences[event.action] ?? sentences.other, { actor, action: event.action.toLowerCase(), target, team: <b>{backupTeam ?? t('adActATeam')}</b> })
       return <li class={`activity-item rx-tone--${actionTone[event.action] ?? 'blue'}${fresh.has(event.id) ? ' is-fresh' : ''}`} key={event.id}>
         <span class="activity-dot"><Icon name={type.icon} size={13} /></span>
         <div>
           <p>{sentence}</p>
-          {(event.action === 'Field note' || event.action === 'SOS update' || event.action === 'Message to reporter' || event.action === 'SOS escalated' || (handedBack && event.detail && !/^[0-9a-f-]{36}$/.test(event.detail))) && event.detail && <blockquote class="activity-note">{event.detail}</blockquote>}
+          {(event.action === 'Field note' || event.action === 'SOS update' || event.action === 'Message to reporter' || event.action === 'SOS escalated' || event.action === 'Backup team left' || (handedBack && event.detail && !/^[0-9a-f-]{36}$/.test(event.detail))) && event.detail && <blockquote class="activity-note">{event.detail}</blockquote>}
           <small>{timeAgo(event.created_at, lang)}</small>
         </div>
       </li>

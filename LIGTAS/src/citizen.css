@@ -335,6 +335,16 @@
   .sos-track-rescuer { grid-template-columns: auto minmax(0, 1fr); }
   .sos-track-fresh { grid-column: 2; justify-self: start; }
 }
+/* Several teams on one SOS: the other teams coming */
+.sos-track-others { display: grid; gap: 6px; }
+.sos-track-others-title { color: var(--ui-muted); font-size: 12.5px; font-weight: 800; }
+.sos-track-others ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sos-track-others li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.sos-track-avatar.is-small { width: 34px; height: 34px; font-size: 12.5px; }
+@media (max-width: 360px) {
+  .sos-track-others li { grid-template-columns: auto minmax(0, 1fr); }
+  .sos-track-others li .sos-track-fresh { grid-column: 2; justify-self: start; }
+}
 /* On the map (lib/map.js drawRescuer, drawRoute, drawSosPoint) */
 .rescuer-marker-face { display: grid; width: 40px; height: 40px; overflow: hidden; place-items: center; border: 3px solid rgb(var(--gray-100-line)); border-radius: 50%; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); box-shadow: 0 4px 12px rgb(var(--green-20) / 0.3); font: 800 14px Manrope, sans-serif; }
 .rescuer-marker-face img { width: 100%; height: 100%; object-fit: cover; }

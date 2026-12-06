@@ -501,6 +501,17 @@ p.corroboration-note .ui-icon { color: var(--ui-green-text); }
 .false-report small { color: var(--ui-muted); font-size: 12px; }
 p.false-confirmed { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--amber-48-text)); font-size: 12.5px; font-weight: 800; }
 
+/* Rescuer actions to review (admin Security page) and the closing reason (rescuer) */
+.review-filters { margin: 0 0 10px; }
+.review-reason { margin: 0; font-size: 14px; line-height: 1.45; }
+.review-reason em { color: var(--ui-muted); }
+.review-decided { margin: 0; color: var(--ui-muted); font-size: 13px; line-height: 1.45; }
+.review-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.review-change { justify-self: start; }
+.review-verdict { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; color: var(--ui-green-text); background: rgb(var(--green-97-bg)); border: 1px solid var(--ui-border-line); }
+.review-verdict.is-follow_up { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); border-color: rgb(var(--amber-88-line)); }
+.rx-reason-hint { display: block; margin-top: 4px; color: var(--ui-muted); font-size: 12.5px; font-weight: 600; }
+
 /* One open SOS: a repeat from the same person, and the person's updates (rescuer cards) */
 p.rx-sos-repeat {
   display: flex;
@@ -662,4 +673,39 @@ button.google-button .btn-spinner { margin: 0; color: rgb(var(--green-50-text));
 @media (max-width: 600px) {
   /* Above the bottom sheet's collapsed bar on phones. */
   .citizen-map-shell .map-legend { bottom: calc(140px + env(safe-area-inset-bottom)); left: 12px; }
+}
+
+/* Several teams on one SOS: the backup teams on a rescuer's call card. */
+.rx-backups {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  color: rgb(var(--blue-40-text));
+  background: rgb(var(--blue-95-bg));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.rx-backups svg { flex: none; margin-top: 2px; }
+.rx-backups b { font-weight: 800; }
+.rx-backup-note { margin-right: auto; align-self: center; color: var(--ui-muted); font-size: 12px; font-weight: 600; }
+
+/* Several teams on one SOS: backup teams on an admin's SOS card. */
+.admin-backups { display: grid; min-width: 0; gap: 4px; color: var(--ui-muted); font-size: var(--text-xs); font-weight: 800; }
+.admin-backups ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.admin-backups li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 4px 4px 4px 9px; border-radius: 9px; color: rgb(var(--blue-40-text)); background: rgb(var(--blue-95-bg)); font-weight: 600; }
+.admin-backups li span { min-width: 0; overflow-wrap: anywhere; }
+.admin-backups li b { font-weight: 800; }
+.admin-backups li small { color: var(--ui-muted); font-weight: 700; }
+.admin-backup-remove { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; color: var(--ui-muted); background: transparent; }
+.admin-backup-remove:hover:not(:disabled) { color: rgb(var(--red-51-text)); background: rgb(var(--gray-100-bg)); }
+.admin-backup-remove:disabled { opacity: .5; }
+.admin-backup-add { width: 100%; min-width: 0; min-height: 36px; padding: 0 8px; border: 1px dashed rgb(var(--green-91-line)); border-radius: 9px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 600 12px 'DM Sans', sans-serif; text-overflow: ellipsis; }
+.admin-backup-error { margin: 0; color: rgb(var(--red-51-text)); font-weight: 700; }
+@media (pointer: coarse) {
+  .admin-backup-add { min-height: 44px; }
+  .admin-backup-remove { width: 44px; height: 44px; }
 }

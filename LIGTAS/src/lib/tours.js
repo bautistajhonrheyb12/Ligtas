@@ -207,8 +207,8 @@ export const TOURS = {
       icon: 'navigate',
       title: { en: 'Active', tl: 'Aktibo' },
       body: {
-        en: "Your ongoing operations: the progress from Accepted to On scene, the details that matter on the way, and field notes operations sees at once. Tap I'm on the way, I'm on scene, then Rescue started if it takes a while (optional), then Mark resolved and choose the outcome. On an SOS, the person sees each step and, while you share your location, you coming. Can't respond? Return the call.",
-        tl: 'Ang mga kasalukuyang operasyon mo: ang progreso mula Tinanggap hanggang Nasa lugar, ang mahahalagang detalye habang papunta, at mga field note na agad nakikita ng operations. Pindutin ang Papunta na ako, Nasa lugar na ako, saka Nagsimula na ang pagsagip kung matatagalan (hindi kailangan), saka I-mark na naresolba at piliin ang kinalabasan. Sa SOS, nakikita ng tao ang bawat hakbang at, habang ibinabahagi mo ang lokasyon mo, ang pagdating mo. Hindi makaresponde? Ibalik ang tawag.',
+        en: "Your ongoing operations: the progress from Accepted to On scene, the details that matter on the way, and field notes operations sees at once. Tap I'm on the way, I'm on scene, then Rescue started if it takes a while (optional), then Mark resolved and choose the outcome. On an SOS, the person sees each step and, while you share your location, you coming. Can't respond? Return the call. Sent as backup on an SOS? It is here too, with I'm on the way and I'm on scene; the lead team closes it.",
+        tl: 'Ang mga kasalukuyang operasyon mo: ang progreso mula Tinanggap hanggang Nasa lugar, ang mahahalagang detalye habang papunta, at mga field note na agad nakikita ng operations. Pindutin ang Papunta na ako, Nasa lugar na ako, saka Nagsimula na ang pagsagip kung matatagalan (hindi kailangan), saka I-mark na naresolba at piliin ang kinalabasan. Sa SOS, nakikita ng tao ang bawat hakbang at, habang ibinabahagi mo ang lokasyon mo, ang pagdating mo. Hindi makaresponde? Ibalik ang tawag. Ipinadala bilang backup sa isang SOS? Nandito rin ito, may Papunta na ako at Nasa lugar na ako; ang pangunahing team ang magsasara nito.',
       },
     },
     {
@@ -281,8 +281,8 @@ export const TOURS = {
       icon: 'grid',
       title: { en: 'Pages', tl: 'Mga pahina' },
       body: {
-        en: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority rescue proofs, Analytics, and Security (warnings, confirmed false reports and appeals). Red numbers show what needs attention.',
-        tl: 'Dashboard, Mga ulat na susuriin, Alerto, mga marka sa Mapa, Mga center (evacuation center), Mga team (rescue team), mga patunay para sa Priority rescue, Analytics, at Seguridad (mga babala, kumpirmadong pekeng ulat at apela). Ipinapakita ng pulang numero ang kailangang asikasuhin.',
+        en: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority rescue proofs, Analytics, and Security (warnings, confirmed false reports, appeals and rescuer actions to review). Red numbers show what needs attention.',
+        tl: 'Dashboard, Mga ulat na susuriin, Alerto, mga marka sa Mapa, Mga center (evacuation center), Mga team (rescue team), mga patunay para sa Priority rescue, Analytics, at Seguridad (mga babala, kumpirmadong pekeng ulat, apela at mga aksyon ng rescuer na susuriin). Ipinapakita ng pulang numero ang kailangang asikasuhin.',
       },
     },
     {

@@ -106,10 +106,13 @@ function citizen(report: ReportRow, text: Record<Lang, { title: string; body: st
 }
 
 // The notices for one change to a report (one row of report_events).
-export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
+// backups: the backup teams on an SOS (sos_backup_teams), besides the lead.
+export function reportNotices(event: EventRow, report: ReportRow, backups: string[] = []): Notice[] {
   const isSos = report.report_type === 'SOS'
   const actor = event.actor_id
   const reporter = report.reporter_id ? [report.reporter_id] : []
+  // The lead team and the backup teams on an SOS.
+  const teams = report.assigned_to ? [report.assigned_to, ...backups.filter((id) => id !== report.assigned_to)] : []
   const summary = (lang: Lang) => join(typeName(report, lang), place(report))
 
   switch (event.action) {
@@ -172,7 +175,7 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
       const message = staff(report, 'SOS update from the person', true, join(`"${clip(event.detail, 140)}"`, place(report)))
       if (report.assigned_to) {
         return [
-          { users: [report.assigned_to], skip: actor, message },
+          { users: teams, skip: actor, message },
           { roles: ['admin'], skip: actor, message },
         ]
       }
@@ -185,7 +188,7 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
       const message = staff(report, 'SOS getting worse', true, join(event.detail ? `"${clip(event.detail, 140)}"` : null, place(report)))
       if (report.assigned_to) {
         return [
-          { users: [report.assigned_to], skip: actor, message },
+          { users: teams, skip: actor, message },
           { roles: ['admin'], skip: actor, message },
         ]
       }
@@ -203,6 +206,23 @@ export function reportNotices(event: EventRow, report: ReportRow): Notice[] {
           tl: { title: 'Mensahe mula sa rescuer mo', body: clip(event.detail, 160) },
         }, true),
       }]
+
+    // An admin sent another team to help on an open SOS.
+    case 'Backup team added': {
+      const backup = event.detail && /^[0-9a-f-]{36}$/i.test(event.detail) ? event.detail : null
+      if (!isSos || report.status !== 'Verified') return []
+      const notices: Notice[] = []
+      if (backup) notices.push({ users: [backup], message: staff(report, 'Backup on an SOS', true, join('Another team leads it; you help', staffDetails(report))) })
+      notices.push({
+        users: reporter,
+        skip: actor,
+        message: citizen(report, {
+          en: { title: 'Another rescue team is coming', body: 'More help is on the way. Keep LIGTAS open so they can find you.' },
+          tl: { title: 'May isa pang rescue team na papunta', body: 'May dagdag na tulong na papunta. Panatilihing bukas ang LIGTAS para mahanap ka nila.' },
+        }, true),
+      })
+      return notices
+    }
 
     case 'Unassigned':
       return [{ roles: ['admin'], skip: actor, message: staff(report, `Call returned: ${typeName(report, 'en')}`, isSos, join(place(report), 'needs a team')) }]

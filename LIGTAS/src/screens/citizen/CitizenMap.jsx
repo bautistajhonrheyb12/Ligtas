@@ -171,6 +171,12 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     drawSosPoint(layer, citizen, t('legendSosPoint'))
     // Only a recent position is drawn (and framed): an old one is labelled in
     // the panel, never shown on the map.
+    // Several teams on one SOS: the others coming, when their position is recent.
+    for (const team of tracking.otherTeams ?? []) {
+      if (!team.position || (team.freshness.state !== 'live' && team.freshness.state !== 'stale')) continue
+      const name = team.name || t('trackRescuer')
+      drawRescuer(layer, { position: team.position, initials: initialsOf(name), photoUrl: team.photoUrl, state: team.freshness.state, label: `${name} · ${freshnessText(team.freshness, t)}` })
+    }
     if (position && (freshness.state === 'live' || freshness.state === 'stale')) {
       const name = responder?.name || t('trackRescuer')
       drawRescuer(layer, { position, initials: initialsOf(name), photoUrl: responder?.photoUrl, state: freshness.state, label: `${name} · ${freshnessText(freshness, t)}` })
@@ -179,7 +185,7 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
         map.fitBounds(L.latLngBounds([[position.latitude, position.longitude], [citizen.latitude, citizen.longitude]]), { ...overlayPadding(mapRef.current), maxZoom: 16 })
       }
     }
-  }, [trackingMode, tracking?.report?.id, tracking?.position, tracking?.route, tracking?.citizen?.latitude, tracking?.citizen?.longitude, tracking?.freshness?.state, tracking?.freshness?.minutes, tracking?.responder, lang])
+  }, [trackingMode, tracking?.report?.id, tracking?.position, tracking?.route, tracking?.citizen?.latitude, tracking?.citizen?.longitude, tracking?.freshness?.state, tracking?.freshness?.minutes, tracking?.responder, tracking?.otherTeams, lang])
 
   useEffect(() => {
     if (focusTarget && mapInstanceRef.current) {
