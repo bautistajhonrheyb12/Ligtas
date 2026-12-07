@@ -6,15 +6,18 @@ import { freshnessText, initialsOf } from './SosTracking.jsx'
 import {
   AREA_EDGE,
   createLigtasMap,
+  createRescuerMarker,
   drawEvacuationCenters,
   drawMapPoints,
-  drawRescuer,
   drawRoute,
   drawSosPoint,
   drawUserPosition,
   frameArea,
   refitArea,
   removeLigtasMap,
+  removeRescuerMarker,
+  updateRescuerMarker,
+  updateRoute,
   watchMapSize,
   zoomForAccuracy,
 } from '../../lib/map.js'
@@ -85,6 +88,9 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
   const userLayerRef = useRef(null)
   const trackLayerRef = useRef(null)
   const framedSosRef = useRef(null)
+  // What the tracking layer shows, kept between updates so nothing is redrawn
+  // from scratch: the route line, the SOS point and one marker per team.
+  const trackPartsRef = useRef({ route: null, sos: null, teams: new Map() })
   const hasShownUserRef = useRef(false)
   const userMovedRef = useRef(false)
   const wasFullscreenRef = useRef(isFullscreen)
@@ -110,6 +116,8 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
       layerRef.current = null
       userLayerRef.current = null
       trackLayerRef.current = null
+      trackPartsRef.current.teams.forEach((marker) => cancelAnimationFrame(marker.ligtas?.frame ?? 0))
+      trackPartsRef.current = { route: null, sos: null, teams: new Map() }
       mapInstanceRef.current = null
       removeLigtasMap(map)
     }
@@ -156,36 +164,83 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     }
   }, [userPosition])
 
-  // SOS tracking: drawn while the SOS is open; gone the moment it ends. The
-  // rescuer and the person are framed once per SOS, when its tracking starts;
-  // after that the person can move the map freely.
+  // SOS tracking: drawn while the SOS is open; gone the moment it ends. Each
+  // part is updated in place (markers glide to new positions, the route line is
+  // reshaped), so nothing flickers or disappears between updates. The teams and
+  // the person are framed once per SOS, when its tracking starts; after that
+  // the person can move the map freely ("Show the rescuer" frames them again).
   const trackingMode = tracking?.mode === 'tracking' || tracking?.mode === 'waiting' ? tracking.mode : null
+  const isShown = (freshness) => freshness?.state === 'live' || freshness?.state === 'stale'
   useEffect(() => {
     const map = mapInstanceRef.current
     const layer = trackLayerRef.current
     if (!map || !layer) return
-    layer.clearLayers()
-    if (!trackingMode) return
-    const { position, citizen, route, freshness, responder, report } = tracking
-    if (route?.coords) drawRoute(layer, route.coords)
-    drawSosPoint(layer, citizen, t('legendSosPoint'))
-    // Only a recent position is drawn (and framed): an old one is labelled in
-    // the panel, never shown on the map.
-    // Several teams on one SOS: the others coming, when their position is recent.
-    for (const team of tracking.otherTeams ?? []) {
-      if (!team.position || (team.freshness.state !== 'live' && team.freshness.state !== 'stale')) continue
-      const name = team.name || t('trackRescuer')
-      drawRescuer(layer, { position: team.position, initials: initialsOf(name), photoUrl: team.photoUrl, state: team.freshness.state, label: `${name} · ${freshnessText(team.freshness, t)}` })
+    const parts = trackPartsRef.current
+    if (!trackingMode) {
+      parts.teams.forEach((marker) => removeRescuerMarker(layer, marker))
+      layer.clearLayers()
+      trackPartsRef.current = { route: null, sos: null, teams: new Map() }
+      return
     }
-    if (position && (freshness.state === 'live' || freshness.state === 'stale')) {
-      const name = responder?.name || t('trackRescuer')
-      drawRescuer(layer, { position, initials: initialsOf(name), photoUrl: responder?.photoUrl, state: freshness.state, label: `${name} · ${freshnessText(freshness, t)}` })
-      if (citizen && framedSosRef.current !== report.id && mapRef.current) {
-        framedSosRef.current = report.id
-        map.fitBounds(L.latLngBounds([[position.latitude, position.longitude], [citizen.latitude, citizen.longitude]]), { ...overlayPadding(mapRef.current), maxZoom: 16 })
-      }
+    const { position, citizen, route, freshness, responder, report } = tracking
+
+    // The road route (kept, faded, while the rescuer's location is old).
+    if (route?.coords?.length > 1) {
+      if (parts.route) updateRoute(parts.route, route.coords, { old: Boolean(route.old) })
+      else parts.route = drawRoute(layer, route.coords, { old: Boolean(route.old) })
+    } else if (parts.route) {
+      layer.removeLayer(parts.route)
+      parts.route = null
+    }
+
+    // Where the person is.
+    if (citizen) {
+      if (parts.sos) parts.sos.setLatLng([citizen.latitude, citizen.longitude])
+      else parts.sos = drawSosPoint(layer, citizen, t('legendSosPoint'))
+    } else if (parts.sos) {
+      layer.removeLayer(parts.sos)
+      parts.sos = null
+    }
+
+    // The teams with a recent position: the main one and any others coming.
+    // An old position is labelled in the panel, never shown on the map.
+    const teams = []
+    if (responder && position && isShown(freshness)) teams.push({ id: responder.rescuerId, name: responder.name, photoUrl: responder.photoUrl, position, freshness })
+    for (const team of tracking.otherTeams ?? []) {
+      if (team.position && isShown(team.freshness)) teams.push({ id: team.rescuerId, name: team.name, photoUrl: team.photoUrl, position: team.position, freshness: team.freshness })
+    }
+    const seen = new Set()
+    for (const team of teams) {
+      seen.add(team.id)
+      const name = team.name || t('trackRescuer')
+      const shown = { position: team.position, initials: initialsOf(name), photoUrl: team.photoUrl, state: team.freshness.state, heading: team.position.heading ?? null, label: `${name} · ${freshnessText(team.freshness, t)}` }
+      const marker = parts.teams.get(team.id)
+      if (marker) updateRescuerMarker(marker, shown)
+      else parts.teams.set(team.id, createRescuerMarker(layer, shown))
+    }
+    for (const [id, marker] of parts.teams) {
+      if (seen.has(id)) continue
+      removeRescuerMarker(layer, marker)
+      parts.teams.delete(id)
+    }
+
+    if (position && isShown(freshness) && citizen && framedSosRef.current !== report.id && mapRef.current) {
+      framedSosRef.current = report.id
+      map.fitBounds(L.latLngBounds([[position.latitude, position.longitude], [citizen.latitude, citizen.longitude]]), { ...overlayPadding(mapRef.current), maxZoom: 16 })
     }
   }, [trackingMode, tracking?.report?.id, tracking?.position, tracking?.route, tracking?.citizen?.latitude, tracking?.citizen?.longitude, tracking?.freshness?.state, tracking?.freshness?.minutes, tracking?.responder, tracking?.otherTeams, lang])
+
+  // "Show the rescuer": frames the team coming and the person once, without
+  // locking the map (the person can move it again straight away).
+  const canShowRescuer = trackingMode === 'tracking' && Boolean(tracking?.position) && isShown(tracking?.freshness)
+  const showRescuer = () => {
+    const map = mapInstanceRef.current
+    const { position, citizen } = tracking ?? {}
+    if (!map || !position || !mapRef.current) return
+    userMovedRef.current = false
+    if (citizen) map.fitBounds(L.latLngBounds([[position.latitude, position.longitude], [citizen.latitude, citizen.longitude]]), { ...overlayPadding(mapRef.current), maxZoom: 17 })
+    else map.setView([position.latitude, position.longitude], Math.max(map.getZoom(), 16))
+  }
 
   useEffect(() => {
     if (focusTarget && mapInstanceRef.current) {
@@ -204,6 +259,9 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     >
       {isLocating ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="locate" size={20} />}
     </button>
+    {canShowRescuer && <button type="button" class="map-locate map-find-rescuer" onClick={showRescuer} aria-label={t('trackShowRescuer')} title={t('trackShowRescuer')}>
+      <Icon name="navigate" size={20} />
+    </button>}
     <div class="map-legend">
       <span><i class="legend-red" /> {t('legendDanger')}</span>
       <span><i class="legend-yellow" /> {t('legendClosed')}</span>

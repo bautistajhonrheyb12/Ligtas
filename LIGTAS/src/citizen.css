@@ -354,6 +354,55 @@
 path.sos-route { fill: none; stroke: rgb(var(--green-50-line)); stroke-width: 6px; stroke-opacity: 0.85; stroke-linecap: round; stroke-linejoin: round; }
 .legend-sos { background: rgb(var(--red-53-bg)); }
 .legend-rescuer { background: var(--ui-green-bg); }
+/* The team coming is a button: tap for more about them (SosTracking.jsx). */
+.sos-track-rescuer, .sos-track-other { width: 100%; min-height: 52px; margin: 0; padding: 6px 8px; border: 1px solid transparent; border-radius: 14px; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.sos-track-rescuer { margin: 0 -8px; width: calc(100% + 16px); }
+.sos-track-other { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.sos-track-rescuer:hover, .sos-track-other:hover { border-color: var(--ui-border-line); background: rgb(var(--green-97-bg)); }
+.sos-track-rescuer:focus-visible, .sos-track-other:focus-visible { outline: 3px solid rgb(var(--blue-56-line) / 0.4); outline-offset: 1px; }
+.sos-track-status { font-weight: 700; }
+.sos-track-others li { display: block; }
+.sos-track-rescuer.is-nearby .sos-track-status, .sos-track-rescuer.is-arrived .sos-track-status { color: rgb(var(--green-47-2-text)); }
+.sos-track-signal { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: rgb(var(--red-45-text)); font-size: 12.5px; font-weight: 700; line-height: 1.4; }
+.sos-track-signal svg { flex: none; margin-top: 2px; }
+/* Details about a team coming */
+.sos-team-details { display: grid; gap: 14px; }
+.sos-team-details .alert-modal-heading { margin: 0; }
+.sos-team-details-who { display: flex; align-items: center; gap: 14px; }
+.sos-team-details-who strong { display: block; overflow-wrap: anywhere; color: var(--ui-ink-text); font: 800 18px/1.25 Manrope, sans-serif; }
+.sos-team-details-who small { display: block; margin-top: 2px; color: var(--ui-muted); font-size: 13px; font-weight: 700; }
+.sos-track-avatar.is-large { width: 72px; height: 72px; flex: none; font-size: 24px; }
+.sos-team-details-facts { display: grid; gap: 10px; margin: 0; padding: 12px 14px; border-radius: 14px; background: rgb(var(--green-97-bg)); }
+.sos-team-details-facts div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; align-items: center; }
+.sos-team-details-facts dt { color: var(--ui-muted); font-size: 12.5px; font-weight: 800; }
+.sos-team-details-facts dd { margin: 0; color: var(--ui-ink-text); font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.sos-team-details-facts dd small { color: var(--ui-muted); font-weight: 600; }
+.sos-team-details-note { margin: 0; color: var(--ui-muted); font-size: 12.5px; line-height: 1.45; }
+/* Direction of travel: a small arrow on the edge of the rescuer's circle. */
+.rescuer-marker { position: relative; }
+.rescuer-marker-heading { position: absolute; inset: -9px; pointer-events: none; transition: transform .6s ease; }
+.rescuer-marker-heading::before { position: absolute; top: 0; left: 50%; width: 0; height: 0; margin-left: -7px; border-right: 7px solid transparent; border-bottom: 10px solid var(--ui-green-bg); border-left: 7px solid transparent; content: ""; filter: drop-shadow(0 1px 1px rgb(var(--green-20) / 0.35)); }
+.rescuer-marker.is-stale .rescuer-marker-heading::before { border-bottom-color: rgb(var(--amber-48-text)); }
+/* A road route kept while the rescuer's location is old: faded and dashed. */
+path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
+/* "Show the rescuer" on the map: under the zoom buttons on wider screens
+   (they sit under "Show my location" there), under "Show my location" on phones. */
+.map-locate.map-find-rescuer { top: 216px;color: rgb(var(--gray-100-text)); border-color: rgb(var(--green-50-line)); background: var(--ui-green-bg); }
+.map-locate.map-find-rescuer:hover { background: var(--ui-green-dark-bg); }
+/* Tablets: the zoom buttons are taller on touch screens (touch.css). */
+@media (min-width: 601px) and (pointer: coarse) {
+  .map-locate.map-find-rescuer { top: 244px; }
+}
+@media (max-width: 600px) {
+  .map-locate.map-find-rescuer { top: calc(126px + env(safe-area-inset-top)); }
+}
+@media (max-width: 360px) {
+  .sos-track-other { grid-template-columns: auto minmax(0, 1fr); }
+  .sos-track-other .sos-track-fresh { grid-column: 2; justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rescuer-marker-heading { transition: none; }
+}
 
 /* Nearest centers */
 /* Evacuate now: navigation to the nearest safe center by road */

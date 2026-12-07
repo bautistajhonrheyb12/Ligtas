@@ -302,6 +302,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const integrity = useReportIntegrity(reports)
   const watchIdRef = useRef(null)
   const lastSharedRef = useRef(0)
+  // Whether sharing was switched on by "I'm on the way" on an SOS (not by the
+  // rescuer): it then stops by itself when they are no longer on an open SOS.
+  const autoSharedRef = useRef(false)
   const rescuerNavRef = useTabIndicator(activeTab)
   useWakeLock(isSharingLocation)
   // Keeps this phone's notifications (if turned on) linked to this sign-in.
@@ -523,6 +526,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       return
     }
     setIsSharingLocation(true)
+    autoSharedRef.current = auto
     let announced = false
     watchIdRef.current = navigator.geolocation.watchPosition(
       (position) => {
@@ -553,6 +557,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   }
 
   const toggleLocationSharing = async () => {
+    autoSharedRef.current = false
     if (isSharingLocation) {
       if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
       watchIdRef.current = null
@@ -576,6 +581,21 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const myBackupOn = (report) => (myId && report.report_type === 'SOS' && report.status === 'Verified' ? backupRows.find((row) => row.report_id === report.id && row.rescuer_id === myId) ?? null : null)
   const onOpenSos = reports.some((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && (report.assigned_to === myId || myBackupOn(report)))
   onOpenSosRef.current = onOpenSos
+  // The SOS ended (resolved, cancelled, handed back or left): sharing that went
+  // on for it stops, so the phone no longer sends its position. Sharing the
+  // rescuer turned on themselves (on duty) keeps going.
+  const wasOnOpenSosRef = useRef(false)
+  useEffect(() => {
+    const ended = wasOnOpenSosRef.current && !onOpenSos
+    wasOnOpenSosRef.current = onOpenSos
+    if (!ended || !autoSharedRef.current || !isSharingLocation) return
+    if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
+    watchIdRef.current = null
+    autoSharedRef.current = false
+    setIsSharingLocation(false)
+    stopSharingRescuerLocation().catch(() => {})
+    pushToast(tr('rxAutoShareStopped'), 'info')
+  }, [onOpenSos])
   // Reports of the same incident by different people (lib/clusters.js).
   const incidentGroupsNow = incidentGroups(reports)
   // "Still here" for admins, now and every 5 minutes while LIGTAS is on screen.

@@ -360,25 +360,109 @@ export function drawReports(layer, reports, { onSelect, selectedId, lang = 'en' 
 // SOS tracking on the citizen map: the rescuer coming (photo or initials,
 // state 'live' | 'stale' | 'lost' for how fresh the position is, label for
 // hover and screen readers), the road route to the person, and the SOS spot.
-export function drawRescuer(layer, { position, initials, photoUrl = null, state = 'live', label = '' }) {
-  if (!position) return
-  const face = photoUrl ? `<img src="${escapeHtml(photoUrl)}" alt="">` : escapeHtml(initials)
-  L.marker([position.latitude, position.longitude], {
-    icon: L.divIcon({ className: `rescuer-marker is-${state}`, html: `<span class="rescuer-marker-face">${face}</span>`, iconSize: [40, 40] }),
-    title: label,
+// The teams coming to the person's open SOS (CitizenMap.jsx). Each team has
+// one marker for the whole SOS: it is moved, not redrawn, gliding over about a
+// second from where it was shown to the new real position (never inventing
+// movement), with the team's photo or initials and, when known, an arrow for
+// its direction of travel.
+const GLIDE_MS = 1000
+const faceHtml = ({ initials, photoUrl }) => (photoUrl ? `<img src="${escapeHtml(photoUrl)}" alt="">` : escapeHtml(initials))
+// A photo that cannot be shown becomes the initials (never an empty circle).
+function watchFacePhoto(marker, initials) {
+  const img = marker.getElement()?.querySelector('.rescuer-marker-face img')
+  img?.addEventListener('error', () => { img.parentElement.textContent = initials }, { once: true })
+}
+function rescuerIcon(team) {
+  return L.divIcon({
+    className: `rescuer-marker is-${team.state}`,
+    html: `<span class="rescuer-marker-heading" hidden></span><span class="rescuer-marker-face">${faceHtml(team)}</span>`,
+    iconSize: [40, 40],
+  })
+}
+
+// team = { position, initials, photoUrl, state ('live' | 'stale'), label, heading }
+export function createRescuerMarker(layer, team) {
+  const marker = L.marker([team.position.latitude, team.position.longitude], {
+    icon: rescuerIcon(team),
+    title: team.label,
     keyboard: false,
     zIndexOffset: 800,
   }).addTo(layer)
+  marker.ligtas = { face: faceHtml(team), shown: [team.position.latitude, team.position.longitude], frame: 0 }
+  watchFacePhoto(marker, team.initials)
+  setMarkerHeading(marker, team.heading)
+  return marker
 }
 
-export function drawRoute(layer, coords) {
-  if (!coords?.length) return
-  L.polyline(coords, { className: 'sos-route', interactive: false }).addTo(layer)
+export function updateRescuerMarker(marker, team) {
+  const face = faceHtml(team)
+  if (face !== marker.ligtas.face) {
+    marker.setIcon(rescuerIcon(team))
+    marker.ligtas.face = face
+    watchFacePhoto(marker, team.initials)
+  }
+  const element = marker.getElement()
+  if (element) {
+    element.classList.toggle('is-live', team.state === 'live')
+    element.classList.toggle('is-stale', team.state === 'stale')
+    element.title = team.label
+  }
+  setMarkerHeading(marker, team.heading)
+  glideMarker(marker, [team.position.latitude, team.position.longitude])
+}
+
+export function removeRescuerMarker(layer, marker) {
+  cancelAnimationFrame(marker.ligtas?.frame ?? 0)
+  layer.removeLayer(marker)
+}
+
+function setMarkerHeading(marker, heading) {
+  const arrow = marker.getElement()?.querySelector('.rescuer-marker-heading')
+  if (!arrow) return
+  arrow.hidden = heading == null
+  if (heading != null) arrow.style.transform = `rotate(${heading}deg)`
+}
+
+function glideMarker(marker, to) {
+  const state = marker.ligtas
+  cancelAnimationFrame(state.frame)
+  const from = state.shown
+  if (from[0] === to[0] && from[1] === to[1]) return
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (reduced || document.visibilityState !== 'visible') {
+    marker.setLatLng(to)
+    state.shown = to
+    return
+  }
+  const startedAt = performance.now()
+  const step = (now) => {
+    const k = Math.min(1, (now - startedAt) / GLIDE_MS)
+    const eased = 1 - (1 - k) ** 3
+    const point = [from[0] + (to[0] - from[0]) * eased, from[1] + (to[1] - from[1]) * eased]
+    marker.setLatLng(point)
+    state.shown = point
+    if (k < 1) state.frame = requestAnimationFrame(step)
+  }
+  state.frame = requestAnimationFrame(step)
+}
+
+// The road route to the person (old = kept while the rescuer's location is
+// old: drawn faded). Returns the line so it can be updated in place.
+export function drawRoute(layer, coords, { old = false } = {}) {
+  if (!coords?.length) return null
+  const line = L.polyline(coords, { className: 'sos-route', interactive: false }).addTo(layer)
+  line.getElement()?.classList.toggle('is-old', old)
+  return line
+}
+
+export function updateRoute(line, coords, { old = false } = {}) {
+  line.setLatLngs(coords)
+  line.getElement()?.classList.toggle('is-old', old)
 }
 
 export function drawSosPoint(layer, point, label = '') {
-  if (!point) return
-  L.marker([point.latitude, point.longitude], {
+  if (!point) return null
+  return L.marker([point.latitude, point.longitude], {
     icon: L.divIcon({ className: 'sos-point-marker', html: '<span></span>', iconSize: [26, 26] }),
     title: label,
     keyboard: false,

@@ -1095,7 +1095,10 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
   seconds when not on an SOS), and a fresh one at least every 30 seconds even
   standing still. Only a refused permission switches sharing off; a moment
   without GPS signal does not. After "I'm on scene", an optional **Rescue
-  started**; *Mark resolved* stays available at every stage.
+  started**; *Mark resolved* stays available at every stage. Sharing that "I'm on
+  the way" switched on also switches itself off when the rescuer has no open SOS
+  left (resolved, handed back or taken off it): the shared position is removed
+  and the rescuer is told. Sharing they switched on themselves stays on.
 - **One open SOS per person:** pressing SOS while one's SOS is open opens it
   ("Your SOS is active", when it was sent, its step) instead of sending another.
   The person can **Send update** (a short text, which also adds the phone's
@@ -1109,14 +1112,31 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
   the person's reports and the rescuer's position are also read every 20 seconds,
   so a connection that dies without notice costs at most 20 seconds. The panel
   follows the person's newest open SOS.
-- **What the person sees:** the rescuer's photo (or initials), name and stage;
-  **Live** for a position up to a minute old, **Last seen N min ago** up to 10
-  minutes, then **Location not updating** (no route or time); **Location not
-  shared** when the rescuer is not sharing. Distance and an arrival time come from
-  the route service (`lib/routing.js`), asked again after the rescuer moves 150 m
-  or 2 minutes pass, never more often than every 30 seconds. If it cannot answer,
-  the straight-line distance is shown, labelled as such, and no time: an arrival
-  time is never guessed. The person's point is their live position if it is under
+- **What the person sees:** the rescuer's photo (or initials), name and one
+  status word: **Rescuer assigned**, **Rescuer on the way**, **Rescuer nearby**
+  (within 300 m by road), **Rescuer arrived** (*On scene* or *In progress*), then
+  **Resolved**. **Live** for a position up to a minute old, **Last seen N min ago**
+  up to 10 minutes, then **Location not updating**, with a line saying the
+  rescuer's phone may have lost GPS signal or internet (no time is shown then);
+  **Location not shared** when the rescuer is not sharing. Tapping the rescuer
+  opens **Your rescue team**: name, photo, role (leads the SOS, or backup),
+  status, arrival time, distance and when the location last came in. Nothing
+  else about the rescuer is shown (no phone number); the hotline stays one tap
+  away. A photo that cannot be shown becomes the initials, never an empty circle.
+- **Following on the map:** the rescuer's marker moves smoothly to each new
+  position and shows an arrow for the direction of travel. The road route is
+  drawn from where the rescuer is now, and the distance and time shrink as they
+  move along it, without asking the route service again. The route service
+  (`lib/routing.js`) is asked again after the rescuer moves 150 m, the person
+  moves 150 m, or 2 minutes pass, never more often than every 30 seconds; sooner
+  (after 15 seconds) when the rescuer is more than 75 m off the drawn route. An
+  answer that comes back late never replaces a newer one. If the service cannot
+  answer, the last good route stays on the map; before the first one, the
+  straight-line distance is shown, labelled as such, and no time: an arrival
+  time is never guessed. When the location goes quiet the route stays, faded and
+  dashed, until it comes back. Moving the map is never undone by new positions;
+  **Show the rescuer on the map** (the green button under the map buttons) brings
+  the rescuer and the person back into view. The person's point is their live position if it is under
   2 minutes old, otherwise where they sent the SOS from. Once resolved, a
   "Resolved" card stays until closed, for at most 10 minutes.
 - **Several teams on one SOS:** on an open SOS that has a lead team, an admin

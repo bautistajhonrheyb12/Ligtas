@@ -1,7 +1,8 @@
-import { useState } from 'preact/hooks'
-import { Icon } from '../../lib/ui.jsx'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { Icon, clockTime, useDialogFocus } from '../../lib/ui.jsx'
 import { rescueHotline } from '../../lib/hotlines.js'
 import { GettingWorseButton, SosConversation } from '../../components/SosConversation.jsx'
+import { Portal } from '../../components/Portal.jsx'
 import { formatMeters, formatMinutes } from '../../lib/navigation.js'
 
 // How fresh the rescuer's position is, in words (also used on the map).
@@ -16,12 +17,69 @@ export function freshnessText(freshness, t) {
 
 export const initialsOf = (name) => name.split(/\s+/).filter(Boolean).map((word) => word[0]).join('').slice(0, 2).toUpperCase()
 
+// A team's photo, or its initials on the green circle when it has no photo or
+// the photo cannot be shown (never an empty circle).
+function TeamAvatar({ team, fallbackName, size = '' }) {
+  const [failedUrl, setFailedUrl] = useState(null)
+  const name = team?.name || fallbackName
+  const photo = team?.photoUrl && team.photoUrl !== failedUrl ? team.photoUrl : null
+  return <span class={`sos-track-avatar${size ? ` is-${size}` : ''}`} aria-hidden="true">
+    {photo ? <img src={photo} alt="" onError={() => setFailedUrl(photo)} /> : initialsOf(name)}
+  </span>
+}
+
+// More about one team coming: what LIGTAS may show the person (name, photo,
+// role on this SOS, progress, arrival and when its location last came in).
+function TeamDetails({ team, isPrimary, tracking, t, lang, onClose }) {
+  const dialogRef = useRef(null)
+  useDialogFocus(dialogRef)
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const name = team.name || t('trackRescuer')
+  const freshness = isPrimary ? tracking.freshness : team.freshness
+  const updatedAt = isPrimary ? tracking.position?.updated_at : team.position?.updated_at
+  const route = isPrimary ? tracking.route : null
+  const status = isPrimary ? t('trackStatus')[tracking.status] ?? '' : t('sosSteps')[team.step]
+  const arrival = route?.durationS != null ? `${clockTime(new Date(Date.now() + route.durationS * 1000).toISOString(), lang)} (${t('trackAbout', { time: formatMinutes(route.durationS) })})` : t('trackDetailsUnknown')
+  const distance = route?.distanceM != null ? (route.straight ? t('trackStraight', { distance: formatMeters(route.distanceM) }) : formatMeters(route.distanceM)) : t('trackDetailsUnknown')
+  return <Portal><div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <section ref={dialogRef} class="alert-modal sos-team-details" role="dialog" aria-modal="true" aria-labelledby="sos-team-details-title">
+      <div class="alert-modal-heading">
+        <h2 id="sos-team-details-title">{t('trackDetailsTitle')}</h2>
+        <button type="button" class="alert-modal-close" aria-label={t('close')} onClick={onClose}>×</button>
+      </div>
+      <div class="sos-team-details-who">
+        <TeamAvatar team={team} fallbackName={t('trackRescuer')} size="large" />
+        <div>
+          <strong>{name}</strong>
+          <small>{team.role === 'backup' ? t('trackRoleBackup') : t('trackRoleLead')}</small>
+        </div>
+      </div>
+      <dl class="sos-team-details-facts">
+        <div><dt>{t('trackDetailsStatus')}</dt><dd>{status}</dd></div>
+        {isPrimary && <div><dt>{t('trackDetailsArrival')}</dt><dd>{arrival}</dd></div>}
+        {isPrimary && <div><dt>{t('trackDetailsDistance')}</dt><dd>{distance}</dd></div>}
+        <div><dt>{t('trackDetailsLocation')}</dt><dd>
+          <span class={`sos-track-fresh is-${freshness.state}`}>{freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(freshness, t)}</span>
+          {updatedAt && <small> {t('trackUpdatedAt', { time: clockTime(updatedAt, lang) })}</small>}
+        </dd></div>
+      </dl>
+      <p class="sos-team-details-note">{t('trackDetailsNote')}</p>
+      <a class="sos-track-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={16} /> {t('sosCall')}</a>
+    </section>
+  </div></Portal>
+}
+
 // "Help is on the way": the citizen's open SOS, its seven steps and, once a
 // rescuer is assigned, who is coming, how far, roughly when, and how fresh the
 // position is. tracking comes from lib/useSosTracking.js. Never shows a time
 // the route service did not give, nor an old position as live.
 export function SosTracking({ tracking, t, lang = 'en' }) {
-  const [photoFailed, setPhotoFailed] = useState(false)
+  // The team whose details are open (its rescuer id), or null.
+  const [detailsId, setDetailsId] = useState(null)
   const { mode, timeline, responder, freshness, route, offline, close } = tracking
   if (!mode) return null
 
@@ -29,8 +87,10 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
   const current = timeline.find((step) => step.current)
   const title = mode === 'resolved' ? t('trackTitleResolved') : mode === 'tracking' ? t('trackTitleComing') : t('trackTitleWaiting')
   const name = responder?.name || t('trackRescuer')
-  const initials = initialsOf(name)
   const freshText = freshnessText(freshness, t)
+  const statusText = t('trackStatus')[tracking.status] ?? (current ? labels[current.key] : '')
+  const teams = [...(responder ? [responder] : []), ...(tracking.otherTeams ?? [])]
+  const detailsTeam = mode === 'tracking' ? teams.find((team) => team.rescuerId === detailsId) : null
 
   return <section class={`sos-track is-${mode}`} aria-labelledby="sos-track-title">
     <div class="sos-track-head">
@@ -41,30 +101,34 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
 
     {mode === 'waiting' && <p class="sos-track-note">{t('trackWaiting')}</p>}
 
-    {mode === 'tracking' && <div class="sos-track-rescuer">
-      <span class="sos-track-avatar" aria-hidden="true">
-        {responder?.photoUrl && !photoFailed ? <img src={responder.photoUrl} alt="" onError={() => setPhotoFailed(true)} /> : initials}
-      </span>
+    {/* The team coming: tap for more about them. */}
+    {mode === 'tracking' && <button type="button" class={`sos-track-rescuer is-${tracking.status ?? 'assigned'}`} aria-label={t('trackOpenDetails', { name })} onClick={() => setDetailsId(responder?.rescuerId ?? null)}>
+      <TeamAvatar team={responder} fallbackName={t('trackRescuer')} />
       <span class="sos-track-who">
         <strong class="sos-track-name">{name}</strong>
-        <small>{current ? labels[current.key] : ''}</small>
+        <small class="sos-track-status">{statusText}</small>
       </span>
       <span class={`sos-track-fresh is-${freshness.state}`}>{freshness.state === 'live' && <i aria-hidden="true" />}{freshText}</span>
-    </div>}
+    </button>}
+
+    {mode === 'tracking' && freshness.state === 'lost' && <p class="sos-track-signal" role="status"><Icon name="wifiOff" size={14} /> {t('trackSignalLost')}</p>}
 
     {/* Several teams on one SOS: the others coming, with their own step and freshness. */}
     {mode === 'tracking' && tracking.otherTeams?.length > 0 && <div class="sos-track-others">
       <span class="sos-track-others-title">{t('trackAlsoComing')}</span>
       <ul>
         {tracking.otherTeams.map((team) => <li key={team.rescuerId}>
-          <span class="sos-track-avatar is-small" aria-hidden="true">{initialsOf(team.name || t('trackRescuer'))}</span>
-          <span class="sos-track-who"><strong>{team.name || t('trackRescuer')}</strong><small>{labels[team.step]}</small></span>
-          <span class={`sos-track-fresh is-${team.freshness.state}`}>{team.freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(team.freshness, t)}</span>
+          <button type="button" class="sos-track-other" aria-label={t('trackOpenDetails', { name: team.name || t('trackRescuer') })} onClick={() => setDetailsId(team.rescuerId)}>
+            <TeamAvatar team={team} fallbackName={t('trackRescuer')} size="small" />
+            <span class="sos-track-who"><strong>{team.name || t('trackRescuer')}</strong><small>{labels[team.step]}</small></span>
+            <span class={`sos-track-fresh is-${team.freshness.state}`}>{team.freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(team.freshness, t)}</span>
+          </button>
         </li>)}
       </ul>
     </div>}
 
-    {mode === 'tracking' && route && <p class="sos-track-metrics">
+    {/* Distance and time are only shown when they are known: never guessed. */}
+    {mode === 'tracking' && route?.distanceM != null && <p class="sos-track-metrics">
       {route.straight
         ? t('trackStraight', { distance: formatMeters(route.distanceM) })
         : <>{formatMeters(route.distanceM)}{route.durationS != null && <> · {t('trackAbout', { time: formatMinutes(route.durationS) })}</>}</>}
@@ -86,6 +150,7 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
       <GettingWorseButton onSend={tracking.sendMessage} lang={lang} />
       <SosConversation viewer="citizen" messages={tracking.messages} myId={tracking.report?.reporter_id ?? null} nameOf={(id) => (id && id === responder?.rescuerId ? responder?.name : tracking.teamName?.(id) ?? null)} onSend={tracking.sendMessage} onShareLocation={tracking.shareLocationNow} lang={lang} />
     </div>}
-    <p class="sos-track-live sr-only" aria-live="polite">{current ? t('trackNow', { step: labels[current.key] }) : ''}</p>
+    <p class="sos-track-live sr-only" aria-live="polite">{mode === 'tracking' && tracking.status ? statusText : current ? t('trackNow', { step: labels[current.key] }) : ''}</p>
+    {detailsTeam && <TeamDetails team={detailsTeam} isPrimary={detailsTeam.rescuerId === responder?.rescuerId} tracking={tracking} t={t} lang={lang} onClose={() => setDetailsId(null)} />}
   </section>
 }

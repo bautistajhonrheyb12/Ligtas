@@ -1,7 +1,7 @@
 // SOS tracking: the rules behind the citizen's "help is on the way" panel.
 // Pure functions (no browser or map), so they can be tested on their own.
 // Thresholds come from docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md.
-import { distanceM } from './navigation.js'
+import { bearing, cumulativeDistances, distanceM, projectOnRoute } from './navigation.js'
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -72,12 +72,70 @@ export function citizenPoint(report, now = Date.now()) {
 
 // Whether to ask the route service again. last = { at, latitude, longitude } of
 // the rescuer when the previous route was asked for (null before the first).
-export function routeDue(last, rescuer, now = Date.now()) {
+// Sooner (after 15 s) when the rescuer has left the drawn route, or the person
+// has moved 150 m from where the route ends (citizen, when known).
+export function routeDue(last, rescuer, now = Date.now(), { offRouteM = 0, citizen = null } = {}) {
   if (!last) return true
   const elapsed = now - last.at
+  if (offRouteM > OFF_ROUTE_M && elapsed >= REROUTE_GAP_MS) return true
   if (elapsed < ROUTE_GAP_MS) return false
   if (elapsed >= ROUTE_EVERY_MS) return true
+  if (citizen && last.toLatitude != null && distanceM([last.toLatitude, last.toLongitude], [citizen.latitude, citizen.longitude]) > ROUTE_MOVE_M) return true
   return distanceM([last.latitude, last.longitude], [rescuer.latitude, rescuer.longitude]) > ROUTE_MOVE_M
+}
+
+// A rescuer this far from the drawn road route has taken another way: the
+// route is asked for again (after at least 15 s), and the old one stays drawn
+// meanwhile.
+export const OFF_ROUTE_M = 75
+const REROUTE_GAP_MS = 15 * SECOND
+// "Nearby" from this distance (by road when known, otherwise straight).
+export const NEARBY_M = 300
+
+// The part of a road route still ahead of the rescuer: the line from where they
+// are now (on the road) to the person, how far that is, roughly how long it
+// takes (the route service's time, scaled to what is left) and how far the
+// rescuer is from the route. route = { coords, distanceM, durationS }.
+export function routeAhead(route, rescuer) {
+  if (!route?.coords?.length || !rescuer) return null
+  const coords = route.coords
+  if (coords.length < 2) return { coords, remainingM: route.distanceM ?? 0, remainingS: route.durationS ?? null, offRouteM: 0 }
+  const cumulative = route.cumulative ?? cumulativeDistances(coords)
+  const here = [rescuer.latitude, rescuer.longitude]
+  const at = projectOnRoute(here, coords, cumulative, 0)
+  const total = cumulative[cumulative.length - 1] || 1
+  const leftM = Math.max(0, total - at.alongM)
+  // The service's distance can differ a little from the drawn line's length.
+  const scale = route.distanceM ? route.distanceM / total : 1
+  const rest = coords.slice(at.index + 1)
+  if (rest.length > 1 && distanceM(at.snapped, rest[0]) < 0.5) rest.shift()
+  return {
+    coords: [at.snapped, ...rest],
+    remainingM: leftM * scale,
+    remainingS: route.durationS != null ? route.durationS * (leftM / total) : null,
+    offRouteM: at.offsetM,
+  }
+}
+
+// What the person is told about the team coming, in one word:
+// assigned, onTheWay, nearby, arrived or completed (null before anyone is on it).
+export function trackingStatus(report, remainingM = null) {
+  if (!report) return null
+  if (report.status === 'Resolved') return 'completed'
+  if (!report.assigned_to) return null
+  const stage = report.response_stage ?? 'Assigned'
+  if (stage === 'On scene' || stage === 'In progress') return 'arrived'
+  if (remainingM != null && remainingM <= NEARBY_M) return 'nearby'
+  return stage === 'En route' ? 'onTheWay' : 'assigned'
+}
+
+// Direction of travel between two real positions, in degrees (0 = north), or
+// the previous direction when the rescuer moved less than 8 m (GPS jitter).
+export function travelHeading(previous, next, previousHeading = null) {
+  if (!previous || !next) return previousHeading
+  const from = [previous.latitude, previous.longitude]
+  const to = [next.latitude, next.longitude]
+  return distanceM(from, to) < 8 ? previousHeading : Math.round(bearing(from, to))
 }
 
 // The SOS the panel follows: the newest open one. A person has one open SOS

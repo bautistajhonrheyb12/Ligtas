@@ -4,11 +4,20 @@ import { inServiceArea } from './santaMaria.js'
 import { getCurrentPosition } from './ui.jsx'
 import { requestRoutes } from './routing.js'
 import { distanceM } from './navigation.js'
-import { SOS_FALLBACK_MS, citizenPoint, positionFreshness, resolvedSosToShow, routeDue, sosTimeline, trackedSos } from './sosTracking.js'
+import { OFF_ROUTE_M, SOS_FALLBACK_MS, citizenPoint, positionFreshness, resolvedSosToShow, routeAhead, routeDue, sosTimeline, trackedSos, trackingStatus, travelHeading } from './sosTracking.js'
 import { useOnlineStatus } from './ui.jsx'
 
 // Redraws the freshness ("Last seen 3 min ago") while nothing else changes.
 const TICK_MS = 15000
+
+// A new position for a team, with its direction of travel worked out from the
+// previous real position. The same position keeps the same object, so the map
+// only redraws when something changed.
+const withHeading = (previous, next) => {
+  if (previous && previous.updated_at === next.updated_at && previous.latitude === next.latitude && previous.longitude === next.longitude) return previous
+  return { ...next, heading: travelHeading(previous, next, previous?.heading ?? null) }
+}
+const validPoint = (point) => Boolean(point) && Number.isFinite(point.latitude) && Number.isFinite(point.longitude) && Math.abs(point.latitude) <= 90 && Math.abs(point.longitude) <= 180
 
 // A backup team's own stage, as a step of the SOS timeline (for its label).
 const BACKUP_STEP = { Assigned: 'assigned', 'En route': 'enRoute', 'On scene': 'arrived' }
@@ -93,7 +102,9 @@ export function useSosTracking({ reports }) {
     let ids = rescuerId ? [rescuerId] : []
     const abort = new AbortController()
     routeAbortRef.current = abort
-    const loadPositions = () => getTrackedRescuerPositions(ids).then((found) => { if (alive) setPositions(found) }, () => {})
+    const loadPositions = () => getTrackedRescuerPositions(ids).then((found) => {
+      if (alive) setPositions((current) => Object.fromEntries(Object.entries(found).map(([id, next]) => [id, withHeading(current[id], next)])))
+    }, () => {})
     const loadTeams = () => getMySosTeams(openId).then((found) => {
       if (!alive) return
       setTeams(found)
@@ -109,7 +120,7 @@ export function useSosTracking({ reports }) {
         return
       }
       const row = change.new
-      if (ids.includes(row?.rescuer_id)) setPositions((current) => ({ ...current, [row.rescuer_id]: { latitude: row.latitude, longitude: row.longitude, accuracy_m: row.accuracy_m, updated_at: row.updated_at } }))
+      if (ids.includes(row?.rescuer_id)) setPositions((current) => ({ ...current, [row.rescuer_id]: withHeading(current[row.rescuer_id], { latitude: row.latitude, longitude: row.longitude, accuracy_m: row.accuracy_m, updated_at: row.updated_at }) }))
     })
     const stopEvents = subscribeToTable('report_events', (change) => {
       if (change.new?.report_id === openId && /^Backup /.test(change.new?.action ?? '')) loadTeams()
@@ -131,31 +142,55 @@ export function useSosTracking({ reports }) {
 
   const citizen = open ? citizenPoint(open, now) : null
   const freshness = positionFreshness(position?.updated_at, now)
-  const usable = mode === 'tracking' && position && citizen && (freshness.state === 'live' || freshness.state === 'stale')
+  const usable = mode === 'tracking' && validPoint(position) && validPoint(citizen) && (freshness.state === 'live' || freshness.state === 'stale')
+  const primaryId = responder?.rescuerId ?? null
 
-  // The route, asked for no more often than routeDue allows. A newer position
-  // does not cancel a request already on its way; only leaving the SOS does.
+  // A road route belongs to one team coming: another main team starts afresh.
   useEffect(() => {
-    if (!usable || !isOnline || !routeDue(lastRouteRef.current, position, Date.now())) return
-    lastRouteRef.current = { at: Date.now(), latitude: position.latitude, longitude: position.longitude }
+    setRoute(null)
+    lastRouteRef.current = null
+  }, [primaryId])
+  // What is left of the road route from where the rescuer is now.
+  const ahead = usable && route?.coords && route.rescuerId === primaryId ? routeAhead(route, position) : null
+  const offRoute = Boolean(ahead && ahead.offRouteM > OFF_ROUTE_M)
+
+  // The route, asked for no more often than routeDue allows (sooner when the
+  // rescuer leaves it or the person moves). Only the newest answer counts, and
+  // only leaving the SOS cancels a request on its way. When the service fails,
+  // the last road route stays: it never disappears because of one bad answer.
+  useEffect(() => {
+    if (!usable || !isOnline || !primaryId) return
+    if (!routeDue(lastRouteRef.current, position, Date.now(), { offRouteM: ahead?.offRouteM ?? 0, citizen })) return
+    lastRouteRef.current = { at: Date.now(), latitude: position.latitude, longitude: position.longitude, toLatitude: citizen.latitude, toLongitude: citizen.longitude }
     const request = ++routeRequestRef.current
     const signal = routeAbortRef.current?.signal
+    const forId = primaryId
     requestRoutes({ origin: [position.latitude, position.longitude], destination: [citizen.latitude, citizen.longitude], alternatives: 0, signal })
       .then((routes) => {
         if (request !== routeRequestRef.current || signal?.aborted) return
-        setRoute({ distanceM: routes[0].distanceM, durationS: routes[0].timeS, coords: routes[0].coords, straight: false })
+        const best = routes[0]
+        if (!best?.coords?.length || best.coords.some((point) => !Number.isFinite(point[0]) || !Number.isFinite(point[1]))) throw new Error('No usable route')
+        setRoute({ distanceM: best.distanceM, durationS: best.timeS, coords: best.coords, cumulative: best.cumulative, rescuerId: forId })
       })
       .catch(() => {
         if (request !== routeRequestRef.current || signal?.aborted) return
-        setRoute({ distanceM: null, durationS: null, coords: null, straight: true })
+        setRoute((current) => (current?.coords && current.rescuerId === forId ? current : { failed: true, rescuerId: forId }))
       })
-  }, [usable, isOnline, position?.latitude, position?.longitude, position?.updated_at, citizen?.latitude, citizen?.longitude, tick])
+  }, [usable, isOnline, primaryId, position?.latitude, position?.longitude, position?.updated_at, citizen?.latitude, citizen?.longitude, offRoute, tick])
 
-  // The straight-line distance (labelled as such) is shown until the route
-  // service answers, and instead of it when it cannot; it follows the rescuer
-  // at once. A road route is only as new as its last request.
+  // What is shown: the road route from where the rescuer is now, with the
+  // distance and time left on it; the straight-line distance (labelled as
+  // such, no time) until the service answers or when it cannot; and, while the
+  // rescuer's position is old or missing, the last road route kept on the map
+  // (drawn faded, with no numbers: they would be guesses).
   const straightLine = usable && { distanceM: distanceM([position.latitude, position.longitude], [citizen.latitude, citizen.longitude]), durationS: null, coords: null, straight: true }
-  const shownRoute = !usable ? null : !route || route.straight ? straightLine : route
+  const keptRoute = route?.coords && route.rescuerId === primaryId ? route : null
+  const shownRoute = mode !== 'tracking' ? null
+    : ahead ? { distanceM: ahead.remainingM + (offRoute ? ahead.offRouteM : 0), durationS: ahead.remainingS, coords: ahead.coords, straight: false, old: false }
+      : usable ? straightLine
+        : keptRoute ? { distanceM: null, durationS: null, coords: keptRoute.coords, straight: false, old: true }
+          : null
+  const status = mode === 'resolved' ? 'completed' : open ? trackingStatus(open, usable ? shownRoute?.distanceM ?? null : null) : null
 
   return {
     mode,
@@ -167,6 +202,8 @@ export function useSosTracking({ reports }) {
     // Every team's name by rescuer id (for the conversation).
     teamName: (id) => (id ? teams.find((team) => team.rescuerId === id)?.name ?? null : null),
     freshness,
+    // assigned, onTheWay, nearby, arrived or completed (lib/sosTracking.js).
+    status,
     citizen,
     route: shownRoute,
     offline: !isOnline,
