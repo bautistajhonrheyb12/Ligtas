@@ -1,5 +1,108 @@
-import { ALERT_TYPES, alertEndText, alertTypeLabel } from '../lib/ui.jsx'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { ALERT_TYPES, Icon, alertEndText, alertTypeLabel } from '../lib/ui.jsx'
 import { translate } from '../lib/i18n.js'
+import { getAlertPhotoUrl, prepareAlertPhoto } from '../lib/supabase.js'
+
+// Phone photos are rarely over 15 MB; larger files are not worth decoding.
+const PHOTO_SOURCE_MAX_BYTES = 25 * 1024 * 1024
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+
+// An optional photo for a new alert: choose one, see it, replace or remove it
+// before sending. file is the prepared photo (lib/supabase.js,
+// prepareAlertPhoto) or null; nothing is uploaded until the alert is sent.
+export function AlertPhotoField({ file, onChange, disabled = false, lang = 'en' }) {
+  const t = (key) => translate(lang, key)
+  const [preview, setPreview] = useState('')
+  const [error, setError] = useState('')
+  const [isPreparing, setIsPreparing] = useState(false)
+  useEffect(() => {
+    if (!file) {
+      setPreview('')
+      return undefined
+    }
+    const url = URL.createObjectURL(file)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  // Changing the language clears a message shown in the other one.
+  useEffect(() => setError(''), [lang])
+
+  const choose = async (event) => {
+    const chosen = event.currentTarget.files?.[0]
+    // The same file can be chosen again after removing it.
+    event.currentTarget.value = ''
+    if (!chosen) return
+    setError('')
+    if (!PHOTO_TYPES.includes(chosen.type)) {
+      setError(t('alertPhotoWrongType'))
+      return
+    }
+    if (chosen.size > PHOTO_SOURCE_MAX_BYTES) {
+      setError(t('alertPhotoSourceTooLarge'))
+      return
+    }
+    setIsPreparing(true)
+    try {
+      onChange(await prepareAlertPhoto(chosen))
+    } catch (photoError) {
+      setError(t(photoError.messageKey ?? 'alertPhotoUnreadable'))
+    } finally {
+      setIsPreparing(false)
+    }
+  }
+  const input = <input class="alert-photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={choose} disabled={disabled || isPreparing} />
+
+  return <div class="alert-photo-field">
+    <span class="alert-photo-label">{t('alertPhotoLabel')} <small>{t('alertPhotoOptional')}</small></span>
+    <small class="admin-field-help">{t('alertPhotoHelp')}</small>
+    {preview && <img class="alert-photo-preview" src={preview} alt={t('alertPhotoPreviewAlt')} />}
+    <div class="alert-photo-actions">
+      {preview
+        ? <>
+          <label class={`alert-photo-button${disabled ? ' is-disabled' : ''}`}><Icon name="camera" size={16} /> {t('alertPhotoReplace')}{input}</label>
+          <button type="button" class="alert-photo-remove" disabled={disabled} onClick={() => { setError(''); onChange(null) }}><Icon name="x" size={14} /> {t('alertPhotoRemove')}</button>
+        </>
+        : <label class={`alert-photo-button${disabled || isPreparing ? ' is-disabled' : ''}`}>
+          {isPreparing ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="camera" size={16} />} {isPreparing ? t('alertPhotoPreparing') : t('alertPhotoAdd')}{input}
+        </label>}
+    </div>
+    {error && <p class="form-error" role="alert">{error}</p>}
+  </div>
+}
+
+// An alert's photo on its card. Its link is fetched once the card comes into
+// view; a photo that cannot load (offline, or removed) is left out, so the
+// alert itself always shows. Tapping opens it full size.
+export function AlertPhoto({ path, title, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const [url, setUrl] = useState('')
+  const [failed, setFailed] = useState(false)
+  const boxRef = useRef(null)
+  useEffect(() => {
+    setUrl('')
+    setFailed(false)
+    if (!path) return undefined
+    let isActive = true
+    const load = () => getAlertPhotoUrl(path).then((link) => { if (isActive) setUrl(link) }, () => { if (isActive) setFailed(true) })
+    const box = boxRef.current
+    if (!box || !('IntersectionObserver' in window)) {
+      load()
+      return () => { isActive = false }
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      observer.disconnect()
+      load()
+    }, { rootMargin: '200px' })
+    observer.observe(box)
+    return () => { isActive = false; observer.disconnect() }
+  }, [path])
+  if (!path || failed) return null
+  if (!url) return <span ref={boxRef} class="alert-photo is-loading" aria-hidden="true" />
+  return <a class="alert-photo" href={url} target="_blank" rel="noreferrer" title={t('alertPhotoOpen')}>
+    <img src={url} alt={t('alertPhotoAlt', { title })} onError={() => setFailed(true)} />
+  </a>
+}
 
 // Fields shared by the admin and rescuer alert forms.
 

@@ -421,7 +421,10 @@ button.profile-row:focus-visible, a.profile-row:focus-visible { outline-offset: 
 /* "Continue with Google": Google draws its own button in the holder; LIGTAS's
    button stands in until it has loaded (or if it cannot load). */
 .google-signin { display: grid; gap: 8px; }
-.google-signin-button { display: flex; width: 100%; justify-content: center; }
+/* Google's frame is a light-scheme page: in the dark look, a frame whose
+   colour scheme differs from the page's gets an opaque white backdrop (the
+   white box around Google's dark button). Matching schemes keep it clear. */
+.google-signin-button { display: flex; width: 100%; justify-content: center; color-scheme: light; }
 .google-signin.is-ready .google-signin-button { min-height: 44px; }
 .google-signin.is-busy .google-signin-button { opacity: .55; pointer-events: none; }
 .google-signin-status { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--ui-muted); font-size: 13px; font-weight: 700; }

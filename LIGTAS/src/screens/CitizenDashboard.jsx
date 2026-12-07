@@ -71,6 +71,7 @@ import { Tour } from '../components/Tour.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
 import { syncPush } from '../lib/push.js'
+import { AlertPhoto } from '../components/AlertFields.jsx'
 
 const capacityKeys = { open: 'capOpen', busy: 'capBusy', critical: 'capCritical', unknown: 'capUnknown' }
 const severityKeys = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
@@ -664,6 +665,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
                 <span class="alert-item-type">{alertTypeLabel(item, lang)}</span>
                 <div class="alert-item__topline"><h3>{item.title}</h3><span class="alert-tag">{t(severityKeys[item.severity.replace(' Severity', '')])}</span></div>
                 <p>{item.description}</p>
+                {item.photoPath && <AlertPhoto path={item.photoPath} title={item.title} lang={lang} />}
                 <small>{item.location}{item.expiresAt ? ` · ${t('expires', { time: new Date(item.expiresAt).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })}` : ''}</small>
               </div>
               <div class="alert-item__time">{timeAgo(item.createdAt, lang)}</div>

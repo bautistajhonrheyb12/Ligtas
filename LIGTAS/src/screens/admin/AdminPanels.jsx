@@ -18,7 +18,7 @@ import {
   locationStatusOf,
   occupantLimit,
 } from '../../lib/centers.js'
-import { AlertTypeField, ExpiryField, alertTypeProblem, expiryFor } from '../../components/AlertFields.jsx'
+import { AlertPhoto, AlertPhotoField, AlertTypeField, ExpiryField, alertTypeProblem, expiryFor } from '../../components/AlertFields.jsx'
 import { availabilityLabel, availabilityOf, responseStepLabel } from '../../lib/rescue.js'
 import { TEAM_STATUSES, teamStatus } from '../../lib/teamStatus.js'
 import { ConfirmAction, useConfirm } from '../../components/ConfirmDialog.jsx'
@@ -454,6 +454,8 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [audience, setAudience] = useState(['Citizens', 'Rescuers'])
   const [expiryChoice, setExpiryChoice] = useState('')
   const [customEnd, setCustomEnd] = useState('')
+  // An optional photo, ready to send (components/AlertFields.jsx).
+  const [photo, setPhoto] = useState(null)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -488,10 +490,11 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         targetRoles,
         barangays,
         expiresAt: expiry.expiresAt,
+        photo,
       })
       onPublished()
     } catch (publishError) {
-      setError(publishError.message)
+      setError(publishError.messageKey ? t(publishError.messageKey) : publishError.message)
     } finally {
       setIsSaving(false)
     }
@@ -517,6 +520,7 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         <h3 id="alert-step-message"><span aria-hidden="true">2</span> {t('adStepMessage')}</h3>
         <label>{t('adAlertTitle')}<input name="title" required minLength="2" maxLength="80" placeholder={t('adAlertTitleExample')} /></label>
         <label>{t('adAlertMessage')}<textarea name="message" required maxLength="1000" rows="3" placeholder={t('adAlertMessageHint')} /></label>
+        <AlertPhotoField file={photo} onChange={(value) => { setPhoto(value); setError('') }} disabled={isSaving} lang={lang} />
       </section>
 
       <section class="alert-compose-section" aria-labelledby="alert-step-where">
@@ -571,6 +575,7 @@ export function AlertList({ alerts, loading, error, onEnd, onDelete, lang = 'en'
           </div>
           <h3>{alert.title}</h3>
           <p>{alert.description}</p>
+          {alert.photoPath && <AlertPhoto path={alert.photoPath} title={alert.title} lang={lang} />}
           <ul class="alert-card-facts">
             <li><Icon name="pin" size={13} /> {alert.location}</li>
             {alert.barangays?.length > 0 && <li><Icon name="home" size={13} /> {t('adNotifies', { list: alert.barangays.join(', ') })}</li>}

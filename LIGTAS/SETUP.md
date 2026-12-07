@@ -217,8 +217,17 @@ to an open SOS besides the lead team (section 22). Deploy `send-push` again afte
 it so backup teams and the person are notified. Until it is run, nothing about
 backup teams shows.
 
+`20261207090000_alert_photos.sql` lets admins and rescuers attach an optional
+photo to a new alert (JPG, PNG or WebP; resized in the app, at most 5 MB). It
+only adds: a `photo_path` column on alerts and a private `alert-photos` bucket.
+A photo can be added only by someone allowed to send alerts, into their own
+folder, at most 10 every 10 minutes; it can be seen only by people who can see
+its alert; no one can overwrite one; deleting an alert removes its photo. Until
+it is run, alerts work as before, and choosing a photo says the database needs
+the update.
+
 Apply every migration, in order. Screens built for a newer migration than the
-database has fail with a "column does not exist" error, except the last seven
+database has fail with a "column does not exist" error, except the last eight
 above (the inventory and its locations need the details migration).
 
 Apply each migration with either option:
@@ -246,7 +255,15 @@ The citizen login and sign-up screens offer *Continue with Google*, using Google
 own button (Google Identity Services, `src/lib/googleSignIn.js`). Google's sign-in
 window then shows LIGTAS's address instead of the Supabase project address. If the
 button cannot load (no signal, or blocked), the screen falls back to the older
-redirect sign-in. It stays broken until Google is turned on in Supabase:
+redirect sign-in.
+
+The button keeps Google's own look (white in the light look, dark in the dark
+look), as Google's branding rules require: the coloured "G" may only sit on a
+white, dark or neutral button, so it cannot be LIGTAS green. In the dark look it
+used to sit on a white box; the page now gives Google's frame the same colour
+scheme as Google's own page (`src/account.css`), so the box is gone.
+
+It stays broken until Google is turned on in Supabase:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/) create a project, then
    open *APIs & Services → OAuth consent screen* and set it up (External, app name
@@ -380,6 +397,12 @@ where id = (select id from auth.users where email = 'you@example.com');
 - **The Admin option is not on the public login page.** Staff open the app with
   `#staff` at the end of the address (for example `https://ligtas.example.org/#staff`).
   Share that link only with staff. The link is a convenience, not the protection.
+- **Every sign-in screen has its own address**, so the browser's Back and Forward
+  buttons move between them like pages: `#login` (choose how to sign in),
+  `#login/citizen`, `#login/rescuer`, `#login/admin` (staff, like `#staff`) and
+  `#signup`. Reloading keeps the screen. Once signed in, the address is cleared,
+  and going Back to a sign-in address keeps the dashboard. Back from the admin's
+  authenticator step cancels that sign-in.
 - **Admins need an authenticator app** (Google Authenticator, Microsoft Authenticator
   or Authy). On the first sign-in after the migration, the app shows a QR code to scan;
   every sign-in after that asks for the 6-digit code.
@@ -633,6 +656,7 @@ stops injected scripts from reading them.
 | Reports: 3 waiting for review at once, 3 per 10 minutes, 10 per 24 hours (withdrawn reports still count). SOS: 3 per 10 minutes, never blocked by the report limits | database (the report form checks first and explains) |
 | 10 alerts per person per 10 minutes | database |
 | 10 photo uploads per person per 10 minutes, 5 MB each, JPEG/PNG/WebP only | storage |
+| Alert photos: 10 per person per 10 minutes, 5 MB each, JPEG/PNG/WebP only, admins and rescuers only | storage |
 | Unknown fields in a request are refused | Supabase API |
 | Text lengths, hidden and control characters stripped | database |
 | Sign-in and sign-up attempts | Supabase Auth rate limits |

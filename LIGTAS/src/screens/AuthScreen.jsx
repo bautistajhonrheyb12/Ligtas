@@ -134,6 +134,16 @@ export function AuthScreen({
     onModeChange(nextMode)
     if (nextMode === 'signup') setTimeout(() => emailInputRef.current?.focus(), 0)
   }
+  // Another sign-in screen (also through the browser's Back and Forward
+  // buttons) leaves "Check your email" and the last screen's message behind.
+  const shownRef = useRef({ role, mode })
+  useEffect(() => {
+    if (shownRef.current.role === role && shownRef.current.mode === mode) return
+    shownRef.current = { role, mode }
+    setVerify(null)
+    setError(null)
+    setNotice(null)
+  }, [role, mode])
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')

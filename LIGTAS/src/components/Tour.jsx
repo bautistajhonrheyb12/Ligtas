@@ -22,6 +22,10 @@ const sameBox = (a, b) => Boolean(a && b)
 // and how long it may wait for the button to stop moving (a panel opening).
 const FIND_MS = 1200
 const SETTLE_MS = 700
+// An optional step (its button depends on data, like a call in the list) stops
+// looking once the screen has not changed for this long: with no calls, the
+// tour moves on at once instead of pausing with the screen dimmed.
+const QUIET_MS = 120
 
 function findTarget(selector) {
   if (!selector) return null
@@ -67,10 +71,21 @@ export function Tour({ steps, lang = 'en', prepare = {}, onClose }) {
       if (cancelled) return
       let element = findTarget(step.target)
       const lookUntil = performance.now() + FIND_MS
-      while (step.target && !element && performance.now() < lookUntil) {
-        await nextFrame()
-        if (cancelled) return
-        element = findTarget(step.target)
+      // For optional steps: when the page last changed (a list still loading
+      // keeps changing, so it is still waited for, up to FIND_MS).
+      let changedAt = performance.now()
+      const watcher = step.optional && step.target && !element ? new MutationObserver(() => { changedAt = performance.now() }) : null
+      watcher?.observe(document.body, { childList: true, subtree: true, characterData: true })
+      try {
+        while (step.target && !element && performance.now() < lookUntil) {
+          // Loading placeholders on screen: the list is still coming.
+          if (watcher && performance.now() - changedAt >= QUIET_MS && !findTarget('.skeleton-list')) break
+          await nextFrame()
+          if (cancelled) return
+          element = findTarget(step.target)
+        }
+      } finally {
+        watcher?.disconnect()
       }
       if (step.target && !element) {
         const next = index + directionRef.current

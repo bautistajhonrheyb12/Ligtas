@@ -97,6 +97,19 @@ const isStaffAddress = () => window.location.hash === '#staff'
 const isAboutAddress = () => window.location.hash === '#about-us'
 // The Terms of Use and Privacy Policy open from anywhere, signed in or not.
 const legalAt = () => ({ '#terms': 'terms', '#privacy': 'privacy' })[window.location.hash] ?? null
+// The sign-in screens have addresses too, so the browser's Back and Forward
+// buttons move between them like pages: #login (choose how to sign in),
+// #login/citizen, #login/rescuer, #login/admin, #signup (citizens), and #staff
+// (the staff sign-in, which also offers Admin). null for any other address.
+const authAt = (hash = window.location.hash) => {
+  if (hash === '#staff') return { role: null, mode: 'login', staff: true }
+  if (hash === '#login') return { role: null, mode: 'login', staff: false }
+  if (hash === '#signup') return { role: 'citizen', mode: 'signup', staff: false }
+  const match = /^#login\/(citizen|rescuer|admin)$/.exec(hash)
+  return match ? { role: match[1], mode: 'login', staff: match[1] === 'admin' } : null
+}
+const authAddress = (role, mode, staff) => (role === 'citizen' && mode === 'signup' ? '#signup' : role ? `#login/${role}` : staff ? '#staff' : '#login')
+const homeAddress = () => `${window.location.pathname}${window.location.search}`
 
 const wasGoogleSignIn = takeGoogleSignIn()
 
@@ -129,10 +142,10 @@ export function App() {
   const { lang, setLang, t } = useLanguage()
   const toggleLang = () => setLang(lang === 'en' ? 'tl' : 'en')
   const [active, setActive] = useState(0)
-  const [isStaffAccess, setIsStaffAccess] = useState(isStaffAddress)
-  const [showAuth, setShowAuth] = useState(() => isStaffAddress() || Boolean(returnError))
-  const [authRole, setAuthRole] = useState(returnError && (wasGoogleSignIn || returnError.expired) ? 'citizen' : null)
-  const [authMode, setAuthMode] = useState('login')
+  const [isStaffAccess, setIsStaffAccess] = useState(() => isStaffAddress() || Boolean(authAt()?.staff))
+  const [showAuth, setShowAuth] = useState(() => Boolean(authAt()) || Boolean(returnError))
+  const [authRole, setAuthRole] = useState(() => (returnError && (wasGoogleSignIn || returnError.expired) ? 'citizen' : authAt()?.role ?? null))
+  const [authMode, setAuthMode] = useState(() => authAt()?.mode ?? 'login')
   const [menuOpen, setMenuOpen] = useState(false)
   const [showAbout, setShowAbout] = useState(isAboutAddress)
   const [legalDoc, setLegalDoc] = useState(legalAt)
@@ -296,14 +309,6 @@ export function App() {
       }
     })
 
-    const openStaffSignIn = () => {
-      if (!isStaffAddress()) return
-      setIsStaffAccess(true)
-      setAuthRole(null)
-      setShowAuth(true)
-    }
-    window.addEventListener('hashchange', openStaffSignIn)
-
     // Without a connection, the saved sign-in is used at once instead of waiting
     // for an expired sign-in pass to fail to renew.
     const offlineUserId = offlineSignInUserId()
@@ -375,7 +380,6 @@ export function App() {
     return () => {
       isMounted = false
       subscription.unsubscribe()
-      window.removeEventListener('hashchange', openStaffSignIn)
     }
   }, [])
 
@@ -432,17 +436,68 @@ export function App() {
     return () => clearTimeout(timer)
   }, [active])
 
-  // The About page lives at #about-us, so links and the browser's Back button work.
-  useEffect(() => {
-    const followAddress = () => {
-      setShowAbout(isAboutAddress())
-      setLegalDoc(legalAt())
-      if (legalAt()) openedLegalInAppRef.current = true
-      setMenuOpen(false)
+  // The page shown follows the address (About at #about-us, the Terms and
+  // Privacy pages, the sign-in screens), so links and the browser's Back and
+  // Forward buttons work. Someone signed in never gets a sign-in screen back
+  // this way; going back from the admin's authenticator step cancels it.
+  const signedInRef = useRef(false)
+  signedInRef.current = Boolean(isAuthenticated && userRole)
+  const twoStepRef = useRef(null)
+  twoStepRef.current = twoStep
+  const followAddress = () => {
+    const legal = legalAt()
+    const auth = authAt()
+    setShowAbout(isAboutAddress())
+    setLegalDoc(legal)
+    if (legal) openedLegalInAppRef.current = true
+    setMenuOpen(false)
+    // The Terms and Privacy pages open over whatever was showing.
+    if (legal) return
+    if (!auth) {
+      setShowAuth(false)
+      setExpiredLink(false)
+      return
     }
+    if (signedInRef.current) {
+      window.history.replaceState(null, '', homeAddress())
+      return
+    }
+    if (twoStepRef.current) {
+      setTwoStep(null)
+      supabase?.auth.signOut({ scope: 'local' })
+    }
+    if (auth.staff) setIsStaffAccess(true)
+    setAuthRole(auth.role)
+    setAuthMode(auth.mode)
+    setShowAuth(true)
+  }
+  useEffect(() => {
     window.addEventListener('hashchange', followAddress)
-    return () => window.removeEventListener('hashchange', followAddress)
+    window.addEventListener('popstate', followAddress)
+    return () => {
+      window.removeEventListener('hashchange', followAddress)
+      window.removeEventListener('popstate', followAddress)
+    }
   }, [])
+  // Opens a sign-in screen (or the landing page, with '') as a new page in the
+  // browser's history, so Back returns to the screen before it.
+  const goTo = (hash) => {
+    if (window.location.hash !== hash) window.history.pushState(null, '', hash || homeAddress())
+    followAddress()
+  }
+  // The address always names the screen shown. Sign-in screens the app opens
+  // by itself (a session that ended, a Google sign-in that did not finish)
+  // take their address without a new history entry, and a sign-in address is
+  // cleared once the person is signed in. Supabase's own return addresses
+  // (sign-in links) are left for it to read.
+  useEffect(() => {
+    const hash = window.location.hash
+    if (/access_token|error|type=/.test(hash)) return
+    const signedIn = Boolean(isAuthenticated && userRole)
+    const want = showAuth && !signedIn && !twoStep ? authAddress(authRole, authMode, isStaffAccess) : null
+    if (want && hash !== want) window.history.replaceState(null, '', want)
+    else if (!want && authAt(hash)) window.history.replaceState(null, '', homeAddress())
+  }, [showAuth, authRole, authMode, isStaffAccess, isAuthenticated, userRole, twoStep])
 
   useEffect(() => {
     // Coming back from the About page to a section link (like #how-it-works)
@@ -467,7 +522,7 @@ export function App() {
     return () => observer.disconnect()
   }, [isRestoring, showAuth, isAuthenticated, showAbout])
 
-  const openAuth = () => { setMenuOpen(false); setAuthRole(null); setAuthMode('login'); setShowAuth(true) }
+  const openAuth = () => goTo(isStaffAccess ? '#staff' : '#login')
   // Back to where the person was: the previous page if they came from within
   // LIGTAS, otherwise (a link opened in a new tab) the app's start.
   const leaveLegal = () => {
@@ -490,7 +545,7 @@ export function App() {
     </main>
   }
   if (isRestoring) return <main class="app-splash" aria-busy="true" aria-label={t('loadingApp')}><Logo /><span class="btn-spinner" aria-hidden="true" /></main>
-  if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); setAuthRole(role) }} onModeChange={setAuthMode} onBack={() => setAuthRole(null)} onClose={() => { setShowAuth(false); setExpiredLink(false) }} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} expiredLink={expiredLink} lang={lang} setLang={setLang} t={t} /></main>
+  if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); goTo(authAddress(role, 'login')) }} onModeChange={(mode) => goTo(authAddress(authRole, mode))} onBack={() => goTo(isStaffAccess ? '#staff' : '#login')} onClose={() => goTo('')} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} expiredLink={expiredLink} lang={lang} setLang={setLang} t={t} /></main>
   if (isAuthenticated && userRole) {
     if (dashboard.Dashboard) return <>
       <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} notice={confirmedNotice ? 'emailConfirmedToast' : null} onNoticeShown={() => setConfirmedNotice(false)} />

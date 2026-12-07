@@ -100,7 +100,7 @@ import { NotificationBell } from './rescuer/Notifications.jsx'
 import { AvailabilityPicker } from './rescuer/Availability.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
-import { AlertTypeField, alertTypeProblem } from '../components/AlertFields.jsx'
+import { AlertPhoto, AlertPhotoField, AlertTypeField, alertTypeProblem } from '../components/AlertFields.jsx'
 import { syncPush } from '../lib/push.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
@@ -291,6 +291,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const [newAlertSeverity, setNewAlertSeverity] = useState('High')
   const [newAlertType, setNewAlertType] = useState('Flood')
   const [newAlertTypeOther, setNewAlertTypeOther] = useState('')
+  // An optional photo for the new alert, ready to send (components/AlertFields.jsx).
+  const [newAlertPhoto, setNewAlertPhoto] = useState(null)
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -913,13 +915,15 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         message: formData.get('description').trim(),
         location: formData.get('location').trim(),
         targetRoles: ['citizen', 'rescuer'],
+        photo: newAlertPhoto,
       })
       setIsAlertFormOpen(false)
       setNewAlertType('Flood')
       setNewAlertTypeOther('')
+      setNewAlertPhoto(null)
       loadAlerts()
     } catch (error) {
-      setAlertsError(error instanceof Error ? error.message : tr('rxPublishFailed'))
+      setAlertsError(error?.messageKey ? t(error.messageKey) : error instanceof Error ? error.message : tr('rxPublishFailed'))
     } finally {
       setIsAlertSaving(false)
     }
@@ -1203,7 +1207,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'alerts' && <section class="rx-panel" aria-labelledby="rx-alerts-title">
         <div class="rx-section-head">
           <div><h2 id="rx-alerts-title">{t('rxAlertsTitle')}</h2><small>{t('rxActiveUpdates', { n: alerts.length })}</small></div>
-          <button type="button" class="rx-btn rx-btn--accent" onClick={() => { setAlertsError(''); setIsAlertFormOpen(true) }}><Icon name="plus" size={18} /> {t('rxNewAlert')}</button>
+          <button type="button" class="rx-btn rx-btn--accent" onClick={() => { setAlertsError(''); setNewAlertPhoto(null); setIsAlertFormOpen(true) }}><Icon name="plus" size={18} /> {t('rxNewAlert')}</button>
         </div>
         <div class="rx-segment" role="tablist" aria-label={t('rxAlertFilter')}>
           <button type="button" role="tab" aria-selected={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{alerts.length}</b></button>
@@ -1219,6 +1223,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
               <span class="alert-item-type">{alertTypeLabel(alert, lang)}</span>
               <div class="rx-alert-title"><h3>{alert.title}</h3><span>{t(SEVERITY_KEYS[alert.severity.replace(' Severity', '')] ?? alert.severity)}</span></div>
               <p>{alert.description}</p>
+              {alert.photoPath && <AlertPhoto path={alert.photoPath} title={alert.title} lang={lang} />}
               <small><Icon name="pin" size={13} /> {alert.location} · {timeAgo(alert.createdAt, lang)}</small>
             </div>
           </article>)}
@@ -1262,6 +1267,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           <label>{t('rxSeverity')}<select name="severity" required value={newAlertSeverity} onChange={(event) => setNewAlertSeverity(event.currentTarget.value)}><option value="Low">{t('sevLow')}</option><option value="Moderate">{t('sevModerate')}</option><option value="High">{t('sevHigh')}</option></select></label>
           <label>{t('rxLocation')}<input name="location" required minLength="2" maxLength="160" placeholder={t('rxLocationExample')} /></label>
           <label>{t('rxDetails')}<textarea name="description" required maxLength="1000" rows="4" placeholder={t('rxDetailsExample')} /></label>
+          <AlertPhotoField file={newAlertPhoto} onChange={(value) => { setNewAlertPhoto(value); setAlertsError('') }} disabled={isAlertSaving} lang={lang} />
           {alertsError && <p class="form-error" role="alert">{alertsError}</p>}
           <div class="alert-form-actions"><button type="button" class="alert-cancel-button" onClick={() => setIsAlertFormOpen(false)}>{t('cancel')}</button><button type="submit" class="add-alert-button" disabled={isAlertSaving}>{isAlertSaving && <span class="btn-spinner" aria-hidden="true" />}{isAlertSaving ? t('rxPublishing') : t('rxPublish')}</button></div>
         </form>

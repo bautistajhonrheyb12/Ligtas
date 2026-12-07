@@ -376,7 +376,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
   const handleDeleteAlert = async (alert) => {
     try {
-      await deleteAlert(alert.id)
+      await deleteAlert(alert.id, alert.photoPath)
       setAlerts((current) => current.filter((item) => item.id !== alert.id))
       showNotice(t('adAlertDeleted', { title: alert.title }))
     } catch (error) {

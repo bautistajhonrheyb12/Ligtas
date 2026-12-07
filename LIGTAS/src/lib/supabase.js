@@ -1226,7 +1226,13 @@ export async function getReportEvents(limit = 40) {
 // alert_type_other (what an "Other" alert is about) comes with the alert-types
 // migration; until it is applied, alerts load without it.
 const ALERT_COLUMNS_BASE = 'id, alert_type, severity, title, message, location, target_roles, barangays, expires_at, created_at'
-let alertColumns = `${ALERT_COLUMNS_BASE}, alert_type_other`
+// photo_path (an optional photo) comes with the alert-photos migration.
+const ALERT_COLUMN_SETS = [`${ALERT_COLUMNS_BASE}, alert_type_other, photo_path`, `${ALERT_COLUMNS_BASE}, alert_type_other`, ALERT_COLUMNS_BASE]
+let alertColumns = ALERT_COLUMN_SETS[0]
+const ALERT_PHOTO_BUCKET = 'alert-photos'
+// What the bucket accepts (the database refuses anything else).
+const ALERT_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const ALERT_PHOTO_MAX_BYTES = 5 * 1024 * 1024
 
 export async function getAlerts() {
   return withOfflineCache('alerts', async () => {
@@ -1236,8 +1242,8 @@ export async function getAlerts() {
       .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
       .order('created_at', { ascending: false })
     let { data, error } = await load()
-    if (isMissingColumn(error) && alertColumns !== ALERT_COLUMNS_BASE) {
-      alertColumns = ALERT_COLUMNS_BASE
+    while (isMissingColumn(error) && alertColumns !== ALERT_COLUMNS_BASE) {
+      alertColumns = ALERT_COLUMN_SETS[ALERT_COLUMN_SETS.indexOf(alertColumns) + 1]
       ;({ data, error } = await load())
     }
 
@@ -1251,9 +1257,40 @@ export async function getAlerts() {
 
 // alertTypeOther says what an "Other" alert is about (for example "Chemical
 // spill"); the database requires it for Other and refuses it otherwise.
-export async function publishAlert({ alertType, alertTypeOther = null, severity, title, message, location, targetRoles, barangays = null, expiresAt = null }) {
+// A photo chosen for an alert, made ready to send: resized like report photos,
+// and checked against what the bucket accepts. Throws an error with a
+// messageKey (lib/i18n.js) when it cannot be used.
+export async function prepareAlertPhoto(original) {
+  // A file named like a picture that is not one is refused here, not sent.
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(original).catch(() => null)
+    if (!bitmap) throw keyedAlertError('alertPhotoUnreadable')
+    bitmap.close?.()
+  }
+  const file = await compressPhoto(original).catch(() => { throw keyedAlertError('alertPhotoUnreadable') })
+  if (!ALERT_PHOTO_TYPES.includes(file.type)) throw keyedAlertError('alertPhotoWrongType')
+  if (file.size > ALERT_PHOTO_MAX_BYTES) throw keyedAlertError('alertPhotoTooLarge')
+  return file
+}
+const keyedAlertError = (key) => Object.assign(new Error(key), { messageKey: key })
+
+// photo: a File from prepareAlertPhoto, or null. It is uploaded first; if the
+// alert then cannot be published, the photo is removed again.
+export async function publishAlert({ alertType, alertTypeOther = null, severity, title, message, location, targetRoles, barangays = null, expiresAt = null, photo = null }) {
+  const userId = await currentUserId()
+  let photoPath = null
+  if (photo) {
+    const extension = photo.type === 'image/png' ? 'png' : photo.type === 'image/webp' ? 'webp' : 'jpg'
+    photoPath = `${userId}/${crypto.randomUUID()}.${extension}`
+    const { error: uploadError } = await requireClient().storage.from(ALERT_PHOTO_BUCKET).upload(photoPath, photo, { contentType: photo.type })
+    if (uploadError) {
+      await failIfSessionEnded(uploadError)
+      throw Object.assign(new Error(`Could not upload the photo: ${uploadError.message}`), { messageKey: 'alertPhotoUploadFailed' })
+    }
+  }
+  const removePhoto = () => (photoPath ? requireClient().storage.from(ALERT_PHOTO_BUCKET).remove([photoPath]).catch(() => {}) : null)
   const row = {
-    created_by: await currentUserId(),
+    created_by: userId,
     alert_type: alertType,
     severity,
     title,
@@ -1264,9 +1301,14 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
     expires_at: expiresAt,
   }
   if (alertType === 'Other') row.alert_type_other = alertTypeOther?.trim() || null
+  if (photoPath) row.photo_path = photoPath
   const { data, error } = await requireClient().from('alerts').insert(row).select('id').single()
 
   if (error) {
+    await removePhoto()
+    if (photoPath && isMissingColumn(error)) {
+      throw Object.assign(new Error('Photos on alerts need the latest database update (the alert-photos migration). Remove the photo to send the alert now.'), { messageKey: 'alertPhotoNeedsUpdate' })
+    }
     if (isMissingColumn(error)) {
       throw new Error('Alerts of another type need the latest database update (the alert-types migration). Until it is run, choose one of the listed types.')
     }
@@ -1294,13 +1336,23 @@ export async function endAlert(alertId) {
   if (!data?.length) throw alertNotChanged('end')
 }
 
-export async function deleteAlert(alertId) {
+// photoPath: the alert's photo, removed with it (only admins delete alerts).
+export async function deleteAlert(alertId, photoPath = null) {
   const { data, error } = await requireClient().from('alerts').delete().eq('id', alertId).select('id')
 
   if (error) {
     throw new Error(`Could not delete the alert: ${error.message}`)
   }
   if (!data?.length) throw alertNotChanged('delete')
+  if (photoPath) await requireClient().storage.from(ALERT_PHOTO_BUCKET).remove([photoPath]).catch(() => {})
+}
+
+// A short-lived link to an alert's photo (only people who can see the alert
+// get one).
+export async function getAlertPhotoUrl(path) {
+  const { data, error } = await requireClient().storage.from(ALERT_PHOTO_BUCKET).createSignedUrl(path, 3600)
+  if (error) throw new Error(`Could not load the photo: ${error.message}`)
+  return data.signedUrl
 }
 
 // ---------------------------------------------------------------------------

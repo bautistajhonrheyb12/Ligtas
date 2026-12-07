@@ -18,6 +18,8 @@ export function toAlertView(alert) {
     barangays: alert.barangays ?? null,
     expiresAt: alert.expires_at ?? null,
     targetRoles: alert.target_roles ?? [],
+    // An optional photo (its place in the alert-photos bucket).
+    photoPath: alert.photo_path ?? null,
     accent,
   }
 }
