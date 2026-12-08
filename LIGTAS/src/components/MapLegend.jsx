@@ -22,7 +22,8 @@ export const SAMPLES = {
   you: () => <span class="map-key-marker user-marker"><span /></span>,
   youRough: () => <span class="map-key-marker user-marker is-approximate"><span /></span>,
   sosPoint: () => <span class="map-key-marker sos-point-marker"><span /></span>,
-  rescuer: (state = 'live') => <span class={`map-key-marker rescuer-marker is-${state}`}><span class="rescuer-marker-face">RT</span></span>,
+  // With heading, the arrow the map shows for the direction of travel.
+  rescuer: (state = 'live', heading = false) => <span class={`map-key-marker rescuer-marker is-${state}`}>{heading && <span class="rescuer-marker-heading" style={{ transform: 'rotate(45deg)' }} />}<span class="rescuer-marker-face">RT</span></span>,
   route: (old = false) => <svg class="map-key-line" viewBox="0 0 36 12" aria-hidden="true"><path class={`sos-route${old ? ' is-old' : ''}`} d="M3 6 H33" /></svg>,
   report: (stroke, fill, { label = '', priority = false, live = false } = {}) => <span class={`map-key-marker report-marker${priority ? ' is-priority' : ''}${live ? ' is-live' : ''}`}>{live && <i class="report-live-ring" />}<span style={{ '--stroke': stroke, '--fill': fill }}><b>{label}</b></span></span>,
   searchArea: () => <span class="map-key-area" />,
@@ -78,11 +79,19 @@ export function staffLegend(t, { reports = [], teams = null, myPosition = null, 
   ].filter(Boolean)
 }
 
-export function MapLegend({ groups, layers = [], credit = '', text, isHidden = false }) {
+// The buttons drawn over a map (zoom, "show me", "show the rescuer").
+const MAP_CONTROLS = '.map-locate, .leaflet-control-zoom, .leaflet-top .leaflet-control'
+// Panels beside the map (the citizen panel on tablets and computers).
+const SIDE_PANELS = '.citizen-ui .citizen-sheet'
+// The narrowest the list gets to pass beside a button on its right.
+const MIN_PANEL_WIDTH = 240
+
+export function MapLegend({ groups, layers = [], credit = '', note = '', text, isHidden = false }) {
   const [isOpen, setIsOpen] = useState(false)
-  // The list never reaches past the top of the map (or under the citizen
-  // header): it scrolls inside the room above the button instead.
-  const [room, setRoom] = useState(null)
+  // The list never reaches past the top of the map, under the citizen header
+  // or under a map button: it narrows to pass beside a button on its right,
+  // stops below one in its way, and scrolls inside the room that is left.
+  const [fit, setFit] = useState(null)
   const rootRef = useRef(null)
   const panelId = useRef(`map-key-${Math.random().toString(36).slice(2, 8)}`).current
   // Escape or a tap on the map closes it.
@@ -98,30 +107,55 @@ export function MapLegend({ groups, layers = [], credit = '', text, isHidden = f
     }
   }, [isOpen])
   useEffect(() => { if (isHidden) setIsOpen(false) }, [isHidden])
+  const shown = groups.filter((group) => group.items.length > 0)
+  // Measured again when what the list holds changes (an SOS group, or the
+  // "show the rescuer" button, can appear while it is open).
+  const contents = shown.map((group) => `${group.id}:${group.items.length}`).join(',')
   useEffect(() => {
     if (!isOpen) return undefined
     const measure = () => {
-      const bar = rootRef.current?.querySelector('.map-key-bar')
+      const root = rootRef.current
+      const bar = root?.querySelector('.map-key-bar')
       if (!bar) return
-      const map = rootRef.current.closest('.ops-map-frame, .citizen-map-shell')?.querySelector('.real-map')
-      const header = rootRef.current.closest('.citizen-map-shell') ? document.querySelector('.citizen-ui > .citizen-header') : null
-      const top = Math.max(map?.getBoundingClientRect().top ?? 0, header?.getBoundingClientRect().bottom ?? 0, 0)
-      setRoom(Math.max(120, Math.floor(bar.getBoundingClientRect().top - top - 14)))
+      const shell = root.closest('.ops-map-frame, .citizen-map-shell')
+      const map = shell?.querySelector('.real-map')?.getBoundingClientRect()
+      const header = root.closest('.citizen-map-shell') ? document.querySelector('.citizen-ui > .citizen-header') : null
+      const barTop = bar.getBoundingClientRect().top
+      const left = root.getBoundingClientRect().left
+      let width = Math.min(300, Math.min(window.innerWidth, map?.right ?? window.innerWidth) - 10 - left)
+      let top = Math.max(map?.top ?? 0, header?.getBoundingClientRect().bottom ?? 0, 0)
+      const controls = [...(shell?.querySelectorAll(MAP_CONTROLS) ?? [])]
+        .map((element) => element.getBoundingClientRect())
+        .filter((box) => box.width > 0 && box.height > 0 && box.bottom > top && box.top < barTop)
+      // A side panel on the right: the list ends before it.
+      for (const panel of document.querySelectorAll(SIDE_PANELS)) {
+        const box = panel.getBoundingClientRect()
+        if (box.width > 0 && box.left > left && box.left < left + width && box.top < barTop && box.bottom > top) width = Math.max(MIN_PANEL_WIDTH, box.left - 8 - left)
+      }
+      // A button on the right of the list's lane: pass beside it if the list
+      // stays wide enough; any button still in the lane: stop below it.
+      for (const box of controls) {
+        if (box.left > left && box.left < left + width && box.left - 8 - left >= MIN_PANEL_WIDTH) width = box.left - 8 - left
+      }
+      for (const box of controls) {
+        if (box.right > left && box.left < left + width) top = Math.max(top, box.bottom)
+      }
+      setFit({ maxHeight: Math.max(120, Math.floor(barTop - top - 10)), width: Math.floor(width) })
     }
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [isOpen])
-  const shown = groups.filter((group) => group.items.length > 0)
+  }, [isOpen, contents])
 
   return <div ref={rootRef} class={`map-legend map-key${isOpen ? ' is-open' : ''}${isHidden ? ' is-hidden' : ''}`}>
-    {isOpen && <div class="map-key-panel" id={panelId} role="region" aria-label={text.title} style={room ? { maxHeight: `min(56vh, 460px, ${room}px)` } : undefined}>
+    {isOpen && <div class="map-key-panel" id={panelId} role="region" aria-label={text.title} style={fit ? { maxHeight: `min(56vh, 460px, ${fit.maxHeight}px)`, width: `${fit.width}px` } : undefined}>
       {shown.map((group) => <section class="map-key-group" key={group.id}>
         <h4>{group.title}</h4>
         <ul>
           {group.items.map((item) => <li key={item.id}><span class="map-key-sample" aria-hidden="true">{item.sample}</span><span>{item.label}</span></li>)}
         </ul>
       </section>)}
+      {note && <p class="map-key-note">{note}</p>}
       {layers.length > 0 && <section class="map-key-group map-key-layers">
         <h4>{text.layers}</h4>
         {layers.map((layer) => <label key={layer.id} class="map-key-switch">

@@ -289,6 +289,7 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
       credit="© OpenStreetMap contributors"
       isHidden={isSheetOpen}
       groups={citizenLegend({ t, points, centers, userPosition, trackingMode, tracking, isShown })}
+      note={!trackingMode ? t('legendSosNote') : teamsOnMap(tracking, isShown).length === 0 ? t('legendWaitingTeam') : ''}
       layers={[
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
@@ -297,15 +298,34 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
   </div>
 }
 
+// The teams the map draws during an SOS (the main one and any backup teams
+// with a position), the same rule as the tracking layer above.
+function teamsOnMap(tracking, isShown) {
+  const teams = []
+  if (tracking?.responder && tracking.position && isShown(tracking.freshness)) teams.push({ state: tracking.freshness.state, heading: tracking.position.heading })
+  for (const team of tracking?.otherTeams ?? []) {
+    if (team.position && isShown(team.freshness)) teams.push({ state: team.freshness.state, heading: team.position.heading })
+  }
+  return teams
+}
+
 // What the key lists: only what can be on this map now (the SOS group only
-// while the person's SOS is open, closed centers only if there are any).
+// while the person's SOS is open, closed centers only if there are any). Each
+// state a team is shown in gets its own line: coming (with the direction
+// arrow when the map shows one), a location a few minutes old, the last
+// known place.
 function citizenLegend({ t, points, centers, userPosition, trackingMode, tracking, isShown }) {
-  const teamState = tracking?.freshness?.state
-  const hasTeam = trackingMode && Boolean(tracking?.position) && isShown(tracking?.freshness)
+  const teams = trackingMode ? teamsOnMap(tracking, isShown) : []
+  const has = (state) => teams.some((team) => team.state === state)
+  // The map draws the arrow for a live or few-minutes-old team with a known
+  // direction (never for a last known place).
+  const arrow = (state) => teams.some((team) => team.state === state && team.heading != null)
   return [
     trackingMode && { id: 'sos', title: t('legendGroupSos'), items: [
       tracking?.citizen && { id: 'sos', sample: SAMPLES.sosPoint(), label: t('legendSosPoint') },
-      hasTeam && { id: 'team', sample: SAMPLES.rescuer(teamState === 'lost' ? 'lost' : teamState === 'stale' ? 'stale' : 'live'), label: teamState === 'lost' ? t('legendRescuerLastKnown') : t('legendRescuer') },
+      has('live') && { id: 'team', sample: SAMPLES.rescuer('live', arrow('live')), label: arrow('live') ? t('legendRescuerHeading') : t('legendRescuer') },
+      has('stale') && { id: 'team-stale', sample: SAMPLES.rescuer('stale', arrow('stale')), label: t('legendRescuerStale') },
+      has('lost') && { id: 'team-lost', sample: SAMPLES.rescuer('lost'), label: t('legendRescuerLastKnown') },
       tracking?.route?.coords?.length > 1 && { id: 'route', sample: SAMPLES.route(Boolean(tracking.route.old)), label: tracking.route.old ? t('legendRouteOld') : t('legendRoute') },
     ].filter(Boolean) },
     ...placeGroups(t, { points, centers }),
