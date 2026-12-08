@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import {
   clearCachedData,
+  endGuestSession,
   getMyTermsVersion,
   getProfileRole,
   getTwoStepStatus,
   hasConfirmedEmail,
   isGoogleSession,
+  isGuestUser,
   isNetworkError,
   offlineSignInUserId,
   savedSignInUserId,
@@ -46,6 +48,7 @@ import './centers.css'
 import './states.css'
 import './touch.css'
 import './maplegend.css'
+import './guest.css'
 import './dark.css'
 
 // Each dashboard (and the map library) downloads only when that role signs in,
@@ -117,6 +120,15 @@ const authAt = (hash = window.location.hash) => {
   const match = /^#login\/(citizen|rescuer|admin)$/.exec(hash)
   return match ? { role: match[1], mode: 'login', staff: match[1] !== 'citizen' } : null
 }
+// The public map without an account (guest mode): #map, #map/alerts,
+// #map/hotlines, #map/prepare, and #map/sos (opens SOS at once).
+const GUEST_TABS = ['alerts', 'hotlines', 'prepare']
+const guestAt = (hash = window.location.hash) => {
+  const match = /^#map(?:\/(alerts|hotlines|prepare|sos))?$/.exec(hash)
+  if (!match) return null
+  return { startTab: GUEST_TABS.includes(match[1]) ? match[1] : 'home', startSos: match[1] === 'sos' }
+}
+const guestAddress = (tab, sos) => (sos ? '#map/sos' : tab && tab !== 'home' ? `#map/${tab}` : '#map')
 const authAddress = (role, mode, staff) => (role === 'citizen' && mode === 'signup' ? '#signup' : role ? `#login/${role}` : staff ? '#staff' : '#login/citizen')
 const homeAddress = () => `${window.location.pathname}${window.location.search}`
 
@@ -167,6 +179,10 @@ export function App() {
   const [staffTerms, setStaffTerms] = useState('accepted')
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [userRole, setUserRole] = useState(null)
+  // Guest mode (the public map without an account): { startTab, startSos,
+  // hasSession } or null. hasSession: this phone has a guest sign-in from an SOS.
+  const [guest, setGuest] = useState(guestAt)
+  const hasGuestSessionRef = useRef(false)
   const [authMessage, setAuthMessage] = useState(returnError?.expired ? null : returnError)
   // Back from an expired confirmation link: the sign-in opens on "This link has expired" once.
   const [expiredLink, setExpiredLink] = useState(Boolean(returnError?.expired))
@@ -181,7 +197,7 @@ export function App() {
   useEffect(() => { if (userRole && userRole !== 'citizen') setIsStaffAccess(true) }, [userRole])
   const slide = slides[active]
   const slideText = t('landingSlides')[active]
-  const dashboard = useDashboard(isAuthenticated ? userRole : null)
+  const dashboard = useDashboard(isAuthenticated ? userRole : guest ? 'citizen' : null)
   // The offline notice (components/OfflineNotice.jsx) says what still works for this person.
   useEffect(() => setOfflineAudience(isAuthenticated && userRole ? userRole : 'public'), [isAuthenticated, userRole])
   // The Terms and Privacy pages (long, in two languages) download only when opened.
@@ -203,6 +219,7 @@ export function App() {
       }
     }
     setTwoStep(null)
+    setGuest(null)
     setUserRole(role)
     setIsAuthenticated(true)
   }
@@ -352,6 +369,17 @@ export function App() {
       }
       if (!userId) return
 
+      // A guest sign-in (from an SOS without an account) reopens the public
+      // map, which follows that SOS: a refresh or reopening keeps tracking.
+      if (data?.session && isGuestUser(data.session.user)) {
+        if (isMounted) {
+          hasGuestSessionRef.current = true
+          setGuest((current) => ({ ...(current ?? { startTab: 'home', startSos: false }), hasSession: true }))
+          if (!guestAt()) window.history.replaceState(null, '', '#map')
+        }
+        return
+      }
+
       // A saved session for an address Supabase has not confirmed never opens
       // a dashboard (Supabase does not hand these out while Confirm email is on).
       if (data?.session && !hasConfirmedEmail(data.session.user)) {
@@ -366,6 +394,15 @@ export function App() {
 
       try {
         const role = await getProfileRole(userId)
+        // Offline with a guest sign-in saved: the public map, from what this phone saved.
+        if (role === 'guest') {
+          if (isMounted) {
+            hasGuestSessionRef.current = true
+            setGuest((current) => ({ ...(current ?? { startTab: 'home', startSos: false }), hasSession: true }))
+            if (!guestAt()) window.history.replaceState(null, '', '#map')
+          }
+          return
+        }
         if (!data?.session && role === 'admin') {
           if (isMounted) setAuthMessage(message('errAdminOffline'))
           return
@@ -479,6 +516,10 @@ export function App() {
     setMenuOpen(false)
     // The Terms and Privacy pages open over whatever was showing.
     if (legal) return
+    // The public map: its own address, so Back and refresh work as on a page.
+    const guestView = guestAt()
+    if (guestView) setGuest({ ...guestView, hasSession: hasGuestSessionRef.current })
+    else if (!auth) setGuest(null)
     if (!auth) {
       setShowAuth(false)
       setExpiredLink(false)
@@ -535,7 +576,7 @@ export function App() {
 
   useEffect(() => {
     // Waits for the loading screen to finish, so the sections exist to be watched.
-    if (isRestoring || showAuth || isAuthenticated || !('IntersectionObserver' in window)) return undefined
+    if (isRestoring || showAuth || isAuthenticated || guest || !('IntersectionObserver' in window)) return undefined
     document.documentElement.classList.add('reveal-ready')
     const observer = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
@@ -546,9 +587,20 @@ export function App() {
     }, { threshold: 0.15, rootMargin: '0px 0px -40px 0px' })
     document.querySelectorAll('[data-reveal]').forEach((item) => observer.observe(item))
     return () => observer.disconnect()
-  }, [isRestoring, showAuth, isAuthenticated, showAbout])
+  }, [isRestoring, showAuth, isAuthenticated, showAbout, Boolean(guest)])
 
   const openAuth = () => goTo(isStaffAccess ? '#staff' : '#login/citizen')
+  // The landing page's actions: the public map on a tab, or SOS at once.
+  const openGuest = (tab, sos = false) => goTo(guestAddress(tab, sos))
+  // Back to the landing page from the public map. A guest sign-in with no open
+  // SOS (the screen hides this button while one is open) ends here.
+  const leaveGuest = async () => {
+    if (hasGuestSessionRef.current) {
+      hasGuestSessionRef.current = false
+      await endGuestSession().catch(() => {})
+    }
+    goTo('')
+  }
   // Back to where the person was: the previous page if they came from within
   // LIGTAS, otherwise (a link opened in a new tab) the app's start.
   const leaveLegal = () => {
@@ -582,6 +634,24 @@ export function App() {
       {dashboard.error
         ? <><p class="app-splash-error" role="alert">{t(dashboard.error)}</p><button type="button" class="primary" onClick={dashboard.retry}>{t('tryAgain')}</button></>
         : <span class="btn-spinner" aria-hidden="true" />}
+    </main>
+  }
+  // The public map without an account. It needs the citizen screen; while that
+  // downloads (or if it cannot), the hotlines are on screen, never a blank wait.
+  if (guest) {
+    if (dashboard.Dashboard) return <dashboard.Dashboard key="guest" guest={{
+      ...guest,
+      onLogin: openAuth,
+      onRegister: () => goTo('#signup'),
+      onLeave: leaveGuest,
+      onSessionChange: (has) => { hasGuestSessionRef.current = has },
+    }} />
+    return <main class="app-splash guest-splash" aria-busy={!dashboard.error} aria-label={t('loadingApp')}>
+      <Logo />
+      {dashboard.error
+        ? <><p class="app-splash-error" role="alert">{t(dashboard.error)}</p><button type="button" class="primary" onClick={dashboard.retry}>{t('tryAgain')}</button></>
+        : <span class="btn-spinner" aria-hidden="true" />}
+      <a class="guest-splash-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={16} /> {t('guestCallShort')} · {rescueHotline.display}</a>
     </main>
   }
 
@@ -622,7 +692,30 @@ export function App() {
         <Logo />
         <h1 class="hero-title" key={`title-${active}`}>{slideText.title.split('\n').map((line, i) => <span key={line}>{line}{i === 0 && <br />}</span>)}</h1>
         <p class="hero-lede" key={`copy-${active}`}>{slideText.copy}</p>
-        <div class="hero-actions"><button class="primary" onClick={openAuth}>{t('getStarted')} <b>→</b></button><InstallButton class="hero-install" lang={lang} /></div>
+        {/* Emergency first: SOS and the map without an account, then the
+            hotlines, alerts and preparedness guides, then signing in. */}
+        <nav class="hero-hub" aria-label={t('hubLabel')}>
+          <div class="hub-main">
+            <button type="button" class="hub-sos" onClick={() => openGuest('home', true)}>
+              <span class="hub-icon" aria-hidden="true"><Icon name="sos" size={26} /></span>
+              <span><strong>{t('hubSos')}</strong><small>{t('hubSosHint')}</small></span>
+            </button>
+            <button type="button" class="hub-map" onClick={() => openGuest('home')}>
+              <span class="hub-icon" aria-hidden="true"><Icon name="map" size={24} /></span>
+              <span><strong>{t('hubMap')}</strong><small>{t('hubMapHint')}</small></span>
+            </button>
+          </div>
+          <div class="hub-more">
+            <button type="button" onClick={() => openGuest('hotlines')}><Icon name="phone" size={17} /> {t('hubHotlines')}</button>
+            <button type="button" onClick={() => openGuest('alerts')}><Icon name="bell" size={17} /> {t('hubAlerts')}</button>
+            <button type="button" onClick={() => openGuest('prepare')}><Icon name="bag" size={17} /> {t('hubPrepare')}</button>
+          </div>
+          <div class="hub-account">
+            <button type="button" class="primary" onClick={openAuth}>{t('navLogin')} <b>→</b></button>
+            {!isStaffAccess && <button type="button" class="hub-register" onClick={() => goTo('#signup')}>{t('guestRegister')}</button>}
+            <InstallButton class="hero-install" lang={lang} />
+          </div>
+        </nav>
         <div class="progress" aria-label={t('slideOf', { n: active + 1, total: slides.length })}>{slides.map((_, index) => <button key={index} class={index === active ? 'active' : ''} onClick={() => setActive(index)} aria-label={t('goToSlide', { n: index + 1 })} />)}</div>
       </div>
       <div class="hero-art">

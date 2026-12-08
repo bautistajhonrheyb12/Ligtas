@@ -34,8 +34,10 @@ const REPORT_COLUMNS_CHECKS = `${REPORT_COLUMNS_REPEAT}, content_flags, photo_so
 const REPORT_COLUMNS_TRUST = `${REPORT_COLUMNS_CHECKS}, reporter_id, device_id, cluster_id`
 // How many people in the household need priority (household migration).
 const REPORT_COLUMNS_HOUSEHOLD = `${REPORT_COLUMNS_TRUST}, priority_people`
-const REPORT_COLUMN_SETS = [REPORT_COLUMNS_HOUSEHOLD, REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
-let reportColumns = REPORT_COLUMNS_HOUSEHOLD
+// Sent with or without an account, and the bot check of a guest SOS (guest mode migration).
+const REPORT_COLUMNS_GUEST = `${REPORT_COLUMNS_HOUSEHOLD}, reporter_kind, guest_check`
+const REPORT_COLUMN_SETS = [REPORT_COLUMNS_GUEST, REPORT_COLUMNS_HOUSEHOLD, REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
+let reportColumns = REPORT_COLUMNS_GUEST
 
 const isMissingColumn = (error) => error?.code === '42703' || error?.code === 'PGRST204'
 
@@ -781,7 +783,7 @@ export async function findMyOpenSosSince(since) {
   const userId = await currentUserId()
   const { data, error } = await requireClient()
     .from('incident_reports')
-    .select('id, created_at, latitude')
+    .select('id, created_at, latitude, status')
     .eq('reporter_id', userId)
     .eq('report_type', 'SOS')
     .in('status', ['Pending', 'Verified'])
@@ -790,6 +792,92 @@ export async function findMyOpenSosSince(since) {
     .limit(1)
   if (error) throw error
   return data?.[0] ?? null
+}
+
+// ---------------------------------------------------------------------------
+// Guest mode: the public map, and an SOS without an account
+// ---------------------------------------------------------------------------
+
+// What anyone may see without signing in (hazard pins, evacuation centres,
+// current public alerts) and whether SOS without an account is turned on.
+// Saved on the phone, so the public map still opens without a connection.
+export async function getPublicMapData() {
+  return withOfflineCache('public-map', async () => {
+    const { data, error } = await requireClient().rpc('public_map_data')
+    if (error) throw localError('failLoadPublicMap', error.message)
+    return {
+      points: data?.points ?? [],
+      centers: data?.centers ?? [],
+      alerts: data?.alerts ?? [],
+      guestSos: data?.guest_sos === true,
+    }
+  })
+}
+
+// A guest sign-in is anonymous: made only to send an SOS and follow the rescue.
+export const isGuestUser = (user) => Boolean(user?.is_anonymous)
+
+// The guest sign-in on this phone, starting one if there is none. Returns
+// { user, isNew }, or throws (anonymous sign-ins turned off, or no connection).
+export async function startGuestSession() {
+  const client = requireClient()
+  const { data: { session } } = await client.auth.getSession()
+  if (session && isGuestUser(session.user)) return { user: session.user, isNew: false }
+  if (session) throw localError('failGuestWhileSignedIn')
+  const { data, error } = await client.auth.signInAnonymously()
+  if (error) throw Object.assign(localError('failGuestStart', error.message), { cause: error })
+  return { user: data.user, isNew: true }
+}
+
+// Ends the guest sign-in on this phone (the server ends it too, later).
+export async function endGuestSession() {
+  const { data: { session } } = await requireClient().auth.getSession()
+  if (session && isGuestUser(session.user)) await requireClient().auth.signOut({ scope: 'local' })
+}
+
+// Sends the bot-check token to the guest-check function, which asks Cloudflare
+// and records the answer for the database: 'passed', 'failed' or 'unavailable'.
+export async function recordGuestCheck(token) {
+  const { data, error } = await requireClient().functions.invoke('guest-check', { body: { token } })
+  if (error) throw error
+  return data?.result ?? 'unavailable'
+}
+
+// A guest SOS. Only the server's answer counts as sent: returns { id, status }
+// ('Verified' = with rescuers now, 'Pending' = an admin checks it first).
+export async function submitGuestSos({ emergency, location, notes, latitude = null, longitude = null, locationSource = null, locationAccuracy = null, peopleAffected = null, vulnerableKinds = [], vulnerablePeople = false, contactName = '', contactPhone = '' }) {
+  const client = requireClient()
+  const { data: { session } } = await client.auth.getSession()
+  if (!session || !isGuestUser(session.user)) throw localError('failGuestSessionEnded')
+  const row = {
+    reporter_id: session.user.id,
+    report_type: 'SOS',
+    status: 'Verified',
+    priority: 'Critical',
+    // Staff screens are in English; the kind of emergency leads the notes.
+    notes: `${emergency}: ${notes}`.slice(0, 1000),
+    location,
+    latitude,
+    longitude,
+    location_source: latitude == null ? null : locationSource,
+    location_accuracy: latitude != null && locationSource === 'gps' && Number.isFinite(locationAccuracy) ? Math.round(locationAccuracy) : null,
+    people_affected: peopleAffected,
+    vulnerable_people: vulnerablePeople || vulnerableKinds.length > 0,
+    priority_needs: vulnerableKinds,
+    contact_name: contactName.trim() || null,
+    contact_phone: contactPhone.trim() || null,
+  }
+  const device = deviceCode()
+  if (device) row.device_id = device
+  const { data, error } = await client.from('incident_reports').insert(row).select('id, status')
+  if (error) {
+    if (isNetworkError(error)) throw error
+    throw localError('failSubmitReport', error.message)
+  }
+  if (!data?.length) throw localError('failLocationBlocked')
+  signReport(data[0].id)
+  requestPush('report', data[0].id)
+  return data[0]
 }
 
 // Citizens can withdraw a report while it is still waiting for review.
@@ -973,7 +1061,9 @@ export async function getAccountStanding() {
     client.from('account_violations').select('id, user_id, report_id, reason, created_by, created_at, revoked_at, revoked_by, revoke_reason').order('created_at', { ascending: false }).limit(500),
     client.from('account_appeals').select('id, user_id, violation_id, message, status, reply, decided_by, decided_at, created_at').order('created_at', { ascending: false }).limit(300),
     client.from('account_audit').select('id, user_id, actor_id, action, detail, created_at').order('created_at', { ascending: false }).limit(300),
-    client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at, updated_at').maybeSingle(),
+    // With the switch for SOS without an account (guest mode migration), else without it.
+    client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at, updated_at, guest_sos_enabled').maybeSingle()
+      .then((answer) => (isMissingColumn(answer.error) ? client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at, updated_at').maybeSingle() : answer)),
   ])
   const failed = answers.find((answer) => answer.error)
   if (failed) {
@@ -995,6 +1085,8 @@ export const confirmFalseReport = (reportId, reason) => callTrustRpc('confirm_fa
 export const revokeViolation = (violationId, reason) => callTrustRpc('revoke_violation', { violation: violationId, reason })
 export const setAccountRestriction = (userId, level, until, reason) => callTrustRpc('set_account_restriction', { target: userId, new_level: level, new_until: until, reason })
 export const decideAppeal = (appealId, accept, reply) => callTrustRpc('decide_appeal', { appeal: appealId, accept, reply })
+// Turns SOS without an account on or off (admins; logged by the database).
+export const setGuestSos = (enabled) => callTrustRpc('set_guest_sos', { enabled })
 export const updateTrustSettings = ({ warningAt, pauseAt, pauseDays, reviewAt }) => callTrustRpc('update_trust_settings', { warning_at: warningAt, pause_at: pauseAt, pause_days: pauseDays, review_at: reviewAt })
 
 // Admins: SOS hand-backs and SOS closed as false alarm / not found / nothing

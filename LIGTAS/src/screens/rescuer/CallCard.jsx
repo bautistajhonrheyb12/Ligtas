@@ -7,6 +7,7 @@ import { RESPONSE_STEPS, backupStageLabel, outcomeLabel, priorityLabel, response
 import { translate } from '../../lib/i18n.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 import { SosConversation } from '../../components/SosConversation.jsx'
+import { SosKindBadge } from '../../components/SosKind.jsx'
 import { verificationLabel } from '../../lib/verification.js'
 
 // One call as rescuers see it in the queues: what, where, who is involved,
@@ -51,7 +52,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
     <div class="rx-call-top">
       <span class="rx-type-icon"><Icon name={type.icon} size={22} /></span>
       <div class="rx-call-title">
-        <strong>{reportTypeLabel(report, lang)} {!isResolved && (() => { const label = verificationLabel(report, { isTampered }); return <span class={`verify-label is-${label}`}>{t('verifyLabels')[label]}</span> })()}</strong>
+        <strong>{reportTypeLabel(report, lang)} {!isResolved && (() => { const label = verificationLabel(report, { isTampered }); return <span class={`verify-label is-${label}`}>{t('verifyLabels')[label]}</span> })()} <SosKindBadge report={report} lang={lang} /></strong>
         <span><Icon name="clock" size={13} /> {timeAgo(report.created_at, lang)}{report.report_type === 'SOS' && <> ({clockTime(report.created_at, lang)})</>}{distance != null && <> · <Icon name="navigate" size={12} /> {formatDistance(distance)}</>}</span>
       </div>
       {isResolved

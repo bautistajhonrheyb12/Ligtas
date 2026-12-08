@@ -12,6 +12,7 @@ import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 import { ConfirmFalseReport } from './StandingPanel.jsx'
 import { SosConversation } from '../../components/SosConversation.jsx'
+import { SosKindBadge } from '../../components/SosKind.jsx'
 import { VERIFICATION_LABELS, verificationLabel } from '../../lib/verification.js'
 import { SUGGEST_URGENT_AT, corroboration, incidentGroups } from '../../lib/clusters.js'
 
@@ -288,7 +289,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         <div class="admin-report-head">
           <span class="admin-review-icon"><Icon name={type.icon} size={18} /></span>
           <div>
-            <h2>{typeName}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{priorityLabel(report.priority, lang)}</span>}{(() => { const label = labelOf(report); return <span class={`verify-label is-${label}`}>{t('verifyLabels')[label]}</span> })()}</h2>
+            <h2>{typeName}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{priorityLabel(report.priority, lang)}</span>}{(() => { const label = labelOf(report); return <span class={`verify-label is-${label}`}>{t('verifyLabels')[label]}</span> })()} <SosKindBadge report={report} lang={lang} /></h2>
             <small>{timeAgo(report.created_at, lang)} · {new Date(report.created_at).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>
           </div>
         </div>
@@ -319,6 +320,9 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
             {isOpen && people >= SUGGEST_URGENT_AT && report.priority === 'Normal' && <button type="button" class="corroboration-urgent" disabled={isBusy} onClick={() => onUpdate(report.id, { priority: 'Urgent' })}>{t('adMarkUrgent')}</button>}
           </p>
         })()}
+        {report.report_type === 'SOS' && report.status === 'Pending' && <p class="location-warning guest-held-note" role="alert">
+          <Icon name="alert" size={14} /><span><b>{t('adGuestHeldTitle')}</b> {t('adGuestHeldText')}</span>
+        </p>}
         {report.repeat_of && report.status !== 'Resolved' && <p class="rx-sos-repeat" role="note">
           <Icon name="alert" size={14} /><span><b>{t('adRepeatSos')}</b> {t('adRepeatSosText')}</span>
         </p>}

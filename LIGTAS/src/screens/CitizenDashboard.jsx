@@ -10,6 +10,9 @@ import {
   getMyPriorityMembers,
   getMyProfile,
   getMyReports,
+  getPublicMapData,
+  endGuestSession,
+  isSessionEnded,
   saveCheckin,
   submitIncidentReport,
   onRealtimeRecovered,
@@ -66,6 +69,8 @@ import { LEGAL_VERSION, needsTermsAcceptance } from '../lib/legal.js'
 import { ReportDialog } from './citizen/ReportDialog.jsx'
 import { reportLimitReached } from '../lib/limits.js'
 import { SosDialog } from './citizen/SosDialog.jsx'
+import { GuestSosDialog } from './citizen/GuestSosDialog.jsx'
+import { rescueHotline } from '../lib/hotlines.js'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { FamilyStatus } from './citizen/Family.jsx'
 import { HouseholdPage, consentIsOld } from './citizen/Household.jsx'
@@ -74,6 +79,7 @@ import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
 import { syncPush } from '../lib/push.js'
 import { AlertPhoto } from '../components/AlertFields.jsx'
+import { isDarkLook, useTheme } from '../lib/theme.js'
 
 const capacityKeys = { open: 'capOpen', busy: 'capBusy', critical: 'capCritical', unknown: 'capUnknown' }
 const severityKeys = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
@@ -84,7 +90,18 @@ function alertMatchesArea(alert, barangay) {
   return Boolean(barangay) && alert.barangays.some((item) => item.trim().toLowerCase() === barangay.trim().toLowerCase())
 }
 
-export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
+// Guest mode (guest set): the same screen without an account. The map,
+// evacuation centres, public alerts, hotlines and Prepare come from the public
+// data (public_map_data); an SOS starts a temporary guest sign-in that follows
+// that one rescue and ends after it. Everything tied to an account (reports,
+// family, household, priority, notifications, profile) is left out here and
+// refused by the database for guests.
+//   guest: { hasSession, startTab, startSos, onLogin, onRegister, onLeave }
+// How often the public map is read again in guest mode (no live updates there).
+const GUEST_REFRESH_MS = 60000
+
+export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, guest = null }) {
+  const isGuest = Boolean(guest)
   const { lang, setLang, t } = useLanguage()
   // Realtime callbacks are created once; read translations through a ref so they follow language changes.
   const tRef = useRef(t)
@@ -101,11 +118,18 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     pushToast(tr(notice), 'success')
     onNoticeShown?.()
   }, [notice])
-  const [activeTab, setActiveTab] = useState('home')
+  const [activeTab, setActiveTab] = useState(() => guest?.startTab ?? 'home')
+  // Guest mode: whether this phone has a guest sign-in (after an SOS), and
+  // whether SOS without an account is turned on.
+  const [guestSession, setGuestSession] = useState(Boolean(guest?.hasSession))
+  // null until the public map data has loaded (the SOS form waits on it).
+  const [guestSosEnabled, setGuestSosEnabled] = useState(null)
+  // Light or dark (citizens choose in Profile; guests in the header).
+  const [, setTheme] = useTheme()
   // The sheet on phones: 'collapsed' (SOS/Report bar and tabs), 'partial'
   // (about half the screen, the map still in view) or 'full'. It changes only
   // when the person moves it or picks a tab, never on a GPS or tracking update.
-  const [sheetState, setSheetState] = useState('collapsed')
+  const [sheetState, setSheetState] = useState(() => (guest?.startTab && guest.startTab !== 'home' ? 'full' : 'collapsed'))
   const isSheetExpanded = sheetState !== 'collapsed'
   const setIsSheetExpanded = (open) => setSheetState(open ? 'full' : 'collapsed')
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
@@ -157,9 +181,12 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   const openSos = sosTracking.mode === 'waiting' || sosTracking.mode === 'tracking' ? sosTracking.report : null
   const openSosStep = openSos ? sosTracking.timeline.find((step) => step.current)?.key ?? null : null
   // Keeps this phone's notifications (if turned on) linked to this sign-in and language.
-  useEffect(() => { syncPush(lang) }, [lang])
+  useEffect(() => { if (!isGuest) syncPush(lang) }, [lang])
   const [focusTarget, setFocusTarget] = useState(null)
-  const [dialog, setDialog] = useState(null)
+  const [dialog, setDialog] = useState(() => (guest?.startSos ? 'sos' : null))
+  // #map/sos opens the SOS form once; a refresh then reopens the map (and the
+  // rescue being followed), not the form again.
+  useEffect(() => { if (guest?.startSos && window.location.hash === '#map/sos') window.history.replaceState(window.history.state, '', '#map') }, [])
   // The profile page and the part of it shown first ('main', 'personal'...).
   const [profileView, setProfileView] = useState(null)
   // The evacuation center being navigated to, if any.
@@ -199,13 +226,37 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     .then((data) => { setPoints(data); setPointsLoadError(null) })
     .catch((error) => setPointsLoadError(error))
     .finally(() => setPointsLoading(false))
-  const retryPoints = () => { setPointsLoadError(null); loadPoints() }
+  // Guest mode: the map, centres and alerts in one public read.
+  const loadPublic = () => getPublicMapData()
+    .then((data) => {
+      setAlerts(data.alerts.map(toAlertView))
+      setCenters(data.centers)
+      setPoints(data.points)
+      setGuestSosEnabled(data.guestSos)
+      setAlertsError('')
+      setCentersLoadError(null)
+      setPointsLoadError(null)
+    })
+    .catch((error) => {
+      setAlertsError(error)
+      setCentersLoadError(error)
+      setPointsLoadError(error)
+      // Never loaded: the SOS form offers the hotlines instead of waiting.
+      setGuestSosEnabled((current) => current ?? false)
+    })
+    .finally(() => {
+      setAlertsLoading(false)
+      setCentersLoading(false)
+      setPointsLoading(false)
+    })
+  const reloadPublic = useCoalesced(loadPublic)
+  const retryPoints = () => { setPointsLoadError(null); if (isGuest) reloadPublic(); else loadPoints() }
   const loadMyReports = () => getMyReports()
     .then((data) => { setMyReports(data); setReportsError('') })
     .catch((error) => setReportsError(error))
     .finally(() => setReportsLoading(false))
-  const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); loadAlerts() }
-  const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
+  const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); if (isGuest) reloadPublic(); else loadAlerts() }
+  const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); if (isGuest) reloadPublic(); else loadCenters() }
   const retryMyReports = () => { setReportsError(''); setReportsLoading(true); loadMyReports() }
   const loadPriority = () => {
     getMyHousehold().then(setHousehold).catch(() => {})
@@ -227,6 +278,11 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   // Catches up on anything missed while the phone had LIGTAS in the
   // background, was offline, or lost its live updates for a while.
   useRefreshOnReturn(() => {
+    if (isGuest) {
+      reloadPublic()
+      if (guestSessionRef.current) reloadMyReports()
+      return
+    }
     reloadAlerts()
     reloadCenters()
     reloadPoints()
@@ -247,10 +303,40 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   // Family members' safety changes on their phones, so it is checked every
   // minute while LIGTAS is open (notifications cover the time it is closed).
   useEffect(() => {
+    if (isGuest) return undefined
     loadFamily()
     const timer = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) loadFamily() }, 60000)
     return () => clearInterval(timer)
   }, [])
+
+  // Guest mode: the public map is read again every minute (no live updates
+  // without an account), and the guest's own SOS while there is a guest
+  // sign-in. That sign-in ends some time after the rescue (the server ends
+  // it); the screen then goes back to the public map.
+  const guestSessionRef = useRef(guestSession)
+  guestSessionRef.current = guestSession
+  useEffect(() => { if (isGuest) guest.onSessionChange?.(guestSession) }, [guestSession])
+  useEffect(() => {
+    if (!isGuest) return undefined
+    reloadPublic()
+    const timer = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) reloadPublic() }, GUEST_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    if (!isGuest || !guestSession) return undefined
+    reloadMyReports()
+    const stop = subscribeToTable('incident_reports', () => reloadMyReports())
+    const checkSession = async () => {
+      if (document.visibilityState === 'hidden' || !navigator.onLine) return
+      if (!(await isSessionEnded())) return
+      await endGuestSession().catch(() => {})
+      setGuestSession(false)
+      setMyReports([])
+      pushToast(tr('guestSessionEnded'), 'info')
+    }
+    const timer = setInterval(checkSession, 60000)
+    return () => { stop(); clearInterval(timer) }
+  }, [guestSession])
   // The family and the household live in the profile menu (My household).
   const openHousehold = () => setProfileView('household')
 
@@ -280,6 +366,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   }
 
   useEffect(() => {
+    if (isGuest) {
+      setReportsLoading(false)
+      return undefined
+    }
     currentUserId()
       .then((id) => {
         myIdRef.current = id
@@ -333,13 +423,20 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     }
   }, [])
 
-  const areaAlerts = alerts.filter((alert) => alertMatchesArea(alert, profile?.barangay))
+  // Guests have no barangay on file, so they see every public alert.
+  const areaAlerts = isGuest ? alerts : alerts.filter((alert) => alertMatchesArea(alert, profile?.barangay))
   const warningAlerts = areaAlerts.filter((alert) => alert.severity !== 'Low Severity')
   const visibleAlerts = alertFilter === 'warnings' ? warningAlerts : areaAlerts
   // While the person's own SOS is open the home sheet keeps to the rescue: the
   // family list and the community numbers step aside until it is resolved.
   // Alerts are not on the sheet at all (the Alerts tab has its count).
   const sosActive = sosTracking.mode === 'waiting' || sosTracking.mode === 'tracking'
+  // A guest's SOS that an admin closed (not resolved) in the last hour: the
+  // guest is told, with the reason, instead of the card just disappearing.
+  const guestClosedSos = isGuest && !sosActive
+    ? myReports.filter((report) => report.report_type === 'SOS' && report.status === 'Rejected' && Date.now() - new Date(report.created_at).getTime() < 60 * 60 * 1000)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0] ?? null
+    : null
 
   const openCenters = centers.filter((center) => center.is_open)
   // Free spaces count documented capacity and the low end of estimates (never
@@ -493,19 +590,36 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     requestAnimationFrame(() => document.querySelector('.citizen-sheet-scroll .sos-track')?.scrollIntoView({ block: 'nearest' }))
   }
 
-  const tabs = [
-    { id: 'home', icon: 'map', label: t('tabHome') },
-    { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: warningAlerts.length },
-    { id: 'reports', icon: 'list', label: t('tabReports'), count: queuedReports.length },
-    { id: 'prepare', icon: 'bag', label: t('tabPrepare') },
-  ]
+  // Which SOS window is open, fixed when it opens: a guest's form stays on its
+  // own "sent" message even though the SOS it sent is now open.
+  const sosKindRef = useRef(null)
+  if (dialog !== 'sos') sosKindRef.current = null
+  else if (!sosKindRef.current) sosKindRef.current = isGuest && !openSos ? 'guest' : 'account'
+  const sosDialogKind = sosKindRef.current
 
-  return <main class="citizen-ui">
+  const tabs = isGuest
+    ? [
+      { id: 'home', icon: 'map', label: t('tabHome') },
+      { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: warningAlerts.length },
+      { id: 'hotlines', icon: 'phone', label: t('guestTabHotlines') },
+      { id: 'prepare', icon: 'bag', label: t('tabPrepare') },
+    ]
+    : [
+      { id: 'home', icon: 'map', label: t('tabHome') },
+      { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: warningAlerts.length },
+      { id: 'reports', icon: 'list', label: t('tabReports'), count: queuedReports.length },
+      { id: 'prepare', icon: 'bag', label: t('tabPrepare') },
+    ]
+
+  return <main class={`citizen-ui${isGuest ? ' is-guest' : ''}`}>
     <header class={`ops-header citizen-header${isMapFullscreen ? ' is-map-fullscreen' : ''}`}>
-      <a class="ops-brand" href="#citizen-home" aria-label="LIGTAS citizen dashboard"><Logo small /><span>LIGTAS <i>/ CITIZEN</i></span></a>
+      {isGuest
+        ? <a class="ops-brand" href="#map" aria-label={t('guestBrandLabel')}><Logo small /><span>LIGTAS <i>/ {t('guestBrand')}</i></span></a>
+        : <a class="ops-brand" href="#citizen-home" aria-label="LIGTAS citizen dashboard"><Logo small /><span>LIGTAS <i>/ CITIZEN</i></span></a>}
       <div class="citizen-header-actions">
         <ConnectionChip state={connection} text={t} />
         <button type="button" class="lang-toggle" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
+        {isGuest && <button type="button" class="citizen-map-fullscreen guest-theme" onClick={() => setTheme(isDarkLook() ? 'light' : 'dark')} aria-label={t('guestThemeLabel')} title={t('guestThemeLabel')}><Icon name="moon" size={17} /></button>}
         <button
           type="button"
           class="citizen-map-fullscreen"
@@ -515,7 +629,12 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
         >
           <Icon name={isMapFullscreen ? 'collapse' : 'expand'} size={18} />
         </button>
-        <ProfileButton role="citizen" lang={lang} name={profile?.display_name} photoPath={profile?.avatar_path} onClick={() => setProfileView('main')} />
+        {isGuest
+          ? <>
+            {!sosActive && <button type="button" class="guest-login" onClick={guest.onLogin}><Icon name="user" size={15} /><span>{t('navLogin')}</span></button>}
+            {!sosActive && <button type="button" class="citizen-map-fullscreen guest-leave" onClick={guest.onLeave} aria-label={t('guestLeave')} title={t('guestLeave')}><Icon name="home" size={17} /></button>}
+          </>
+          : <ProfileButton role="citizen" lang={lang} name={profile?.display_name} photoPath={profile?.avatar_path} onClick={() => setProfileView('main')} />}
       </div>
     </header>
     <div class="map-section">
@@ -570,10 +689,15 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
             <span class="sos-quick-icon" aria-hidden="true"><Icon name="sos" size={22} /></span>
             <span><strong>{t('sosButton')}</strong><small>{t('sosHint')}</small></span>
           </button>}
-        <button type="button" class="report-quick" onClick={() => setDialog('report')}>
-          <Icon name="flag" size={20} />
-          <span>{t('reportIncident')}</span>
-        </button>
+        {isGuest
+          ? <a class="report-quick guest-call-quick" href={`tel:${rescueHotline.number}`}>
+            <Icon name="phone" size={20} />
+            <span>{t('guestCallShort')}</span>
+          </a>
+          : <button type="button" class="report-quick" onClick={() => setDialog('report')}>
+            <Icon name="flag" size={20} />
+            <span>{t('reportIncident')}</span>
+          </button>}
       </div>
 
       <div class="citizen-sheet-scroll">
@@ -584,10 +708,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
             <span class="sos-live-dot" aria-hidden="true" />
             <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt, lang).toLowerCase() })}</small></span>
             {/* A quick check-in while the SOS is open (the full one is in Prepare). */}
-            <button type="button" class={`sos-live-safe${checkin?.status === 'Safe' ? ' is-marked' : ''}`} onClick={markSafe} disabled={isSavingCheckin} aria-label={checkin?.status === 'Safe' ? t('safeMarked', { time: timeAgo(checkin.updated_at, lang).toLowerCase() }) : t('safeButton')}>
+            {!isGuest && <button type="button" class={`sos-live-safe${checkin?.status === 'Safe' ? ' is-marked' : ''}`} onClick={markSafe} disabled={isSavingCheckin} aria-label={checkin?.status === 'Safe' ? t('safeMarked', { time: timeAgo(checkin.updated_at, lang).toLowerCase() }) : t('safeButton')}>
               {isSavingCheckin ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name={checkin?.status === 'Safe' ? 'check' : 'heart'} size={14} />}
               {t('safeButton')}
-            </button>
+            </button>}
             <ConfirmAction class="sos-live-stop" onConfirm={sosLive.stop} ask={{
               title: t('sosLiveStopTitle'),
               message: t('sosLiveStopText'),
@@ -597,21 +721,31 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
               icon: 'locate',
             }}>{t('sosLiveStop')}</ConfirmAction>
           </div>}
-          <StandingBanner lang={lang} onOpen={() => setProfileView('standing')} />
+          {!isGuest && <StandingBanner lang={lang} onOpen={() => setProfileView('standing')} />}
+          {guestClosedSos && <div class="guest-closed" role="status">
+            <Icon name="info" size={16} />
+            <span><strong>{t('guestClosedTitle')}</strong><small>{guestClosedSos.resolution_note ? t('guestClosedReason', { reason: guestClosedSos.resolution_note }) : t('guestClosedText')}</small></span>
+          </div>}
           <div class="safety-actions">
             <button type="button" class="sos-trigger" onClick={() => setDialog('sos')}>
               <span class="sos-trigger-icon"><Icon name="sos" size={26} /></span>
-              <span><strong>{t('sosButton')}</strong><small>{t('sosHint')}</small></span>
+              <span><strong>{t('sosButton')}</strong><small>{isGuest && !sosActive ? t('guestSosHint') : t('sosHint')}</small></span>
             </button>
-            <button type="button" class="report-trigger" onClick={() => setDialog('report')}>
-              <span class="report-trigger-icon"><Icon name="flag" size={22} /></span>
-              <span><strong>{t('reportIncident')}</strong><small>{t('reportHint')}</small></span>
-            </button>
+            {isGuest
+              ? <a class="report-trigger guest-call-trigger" href={`tel:${rescueHotline.number}`}>
+                <span class="report-trigger-icon"><Icon name="phone" size={22} /></span>
+                <span><strong>{t('sosCall')}</strong><small>{rescueHotline.display}</small></span>
+              </a>
+              : <button type="button" class="report-trigger" onClick={() => setDialog('report')}>
+                <span class="report-trigger-icon"><Icon name="flag" size={22} /></span>
+                <span><strong>{t('reportIncident')}</strong><small>{t('reportHint')}</small></span>
+              </button>}
           </div>
-          {!sosActive && <FamilyStatus t={t} lang={lang} family={family} onlyUrgent onManage={openHousehold} />}
-          <NotificationPrompt role="citizen" lang={lang} />
+          {isGuest && !sosActive && <GuestBenefits t={t} onLogin={guest.onLogin} onRegister={guest.onRegister} />}
+          {!isGuest && !sosActive && <FamilyStatus t={t} lang={lang} family={family} onlyUrgent onManage={openHousehold} />}
+          {!isGuest && <NotificationPrompt role="citizen" lang={lang} />}
 
-          {!sosActive && consentIsOld(profile) && priorityMembers.length > 0 && <button class="priority-attention is-review" type="button" onClick={openHousehold}>
+          {!isGuest && !sosActive && consentIsOld(profile) && priorityMembers.length > 0 && <button class="priority-attention is-review" type="button" onClick={openHousehold}>
             <Icon name="users" size={18} />
             <span><strong>{t('hhReviewTitle')}</strong><small>{t('hhReviewHint')}</small></span>
           </button>}
@@ -691,9 +825,11 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
             <button type="button" role="tab" aria-selected={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{areaAlerts.length}</b></button>
             <button type="button" role="tab" aria-selected={alertFilter === 'warnings'} class={alertFilter === 'warnings' ? 'is-active' : ''} onClick={() => setAlertFilter('warnings')}>{t('filterWarnings')} <b>{warningAlerts.length}</b></button>
           </div>
-          <p class="section-hint">{profile?.barangay
-            ? t('alertsForArea', { barangay: profile.barangay })
-            : <>{t('setBarangayHint')} <button type="button" class="inline-link" onClick={() => setProfileView('personal')}>{t('setBarangay')}</button></>}</p>
+          <p class="section-hint">{isGuest
+            ? <>{t('guestAlertsHint')} <button type="button" class="inline-link" onClick={guest.onRegister}>{t('guestRegister')}</button></>
+            : profile?.barangay
+              ? t('alertsForArea', { barangay: profile.barangay })
+              : <>{t('setBarangayHint')} <button type="button" class="inline-link" onClick={() => setProfileView('personal')}>{t('setBarangay')}</button></>}</p>
           <LoadError error={alertsError} onRetry={retryAlerts} text={t} />
           {alertsLoading && <LoadingCards label={t('loadingAlerts')} />}
           <div class="alerts-list">
@@ -712,14 +848,18 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
           </div>
         </div>}
 
-        {activeTab === 'reports' && <MyReports t={t} lang={lang} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} onRetry={retryMyReports} onWithdraw={withdrawReport} onSendQueued={(report) => flushQueue(report.queuedAt)} onDeleteQueued={deleteQueued} />}
+        {isGuest && activeTab === 'hotlines' && <PreparePanel t={t} lang={lang} part="hotlines" />}
 
-        {activeTab === 'prepare' && <PreparePanel
-          t={t}
-          lang={lang}
-          checkin={{ status: checkin, saving: isSavingCheckin, onMarkSafe: markSafe }}
-          household={{ members: priorityMembers, onOpen: openHousehold }}
-        />}
+        {!isGuest && activeTab === 'reports' && <MyReports t={t} lang={lang} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} onRetry={retryMyReports} onWithdraw={withdrawReport} onSendQueued={(report) => flushQueue(report.queuedAt)} onDeleteQueued={deleteQueued} />}
+
+        {activeTab === 'prepare' && (isGuest
+          ? <PreparePanel t={t} lang={lang} part="guides" />
+          : <PreparePanel
+            t={t}
+            lang={lang}
+            checkin={{ status: checkin, saving: isSavingCheckin, onMarkSafe: markSafe }}
+            household={{ members: priorityMembers, onOpen: openHousehold }}
+          />)}
       </div>
       <nav class="footer-controls citizen-tabs" aria-label="Citizen sections" ref={citizenNavRef}>
         <span class="tab-pill" aria-hidden="true" />
@@ -731,7 +871,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
       </nav>
     </section>
 
-    {needsTermsAcceptance(profile) && <TermsGate
+    {!isGuest && needsTermsAcceptance(profile) && <TermsGate
       lang={lang}
       onToggleLang={() => setLang(lang === 'en' ? 'tl' : 'en')}
       isUpdate={Boolean(profile.terms_version)}
@@ -739,7 +879,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
       onAccepted={() => updateProfile({ terms_version: LEGAL_VERSION })}
       onSignOut={onSignOut}
     />}
-    {!needsTermsAcceptance(profile) && profile?.priority_answered_at === null && <PriorityQuestion
+    {!isGuest && !needsTermsAcceptance(profile) && profile?.priority_answered_at === null && <PriorityQuestion
       t={t}
       lang={lang}
       setLang={setLang}
@@ -775,10 +915,26 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
       initialPosition={userPosition}
       lang={lang}
       notice={navTarget.notice ?? ''}
-      onQuickReport={quickReport}
+      onQuickReport={isGuest ? null : quickReport}
       onClose={() => setNavTarget(null)}
     />}
-    {dialog === 'sos' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={openSos} openStep={openSosStep} onClose={() => setDialog(null)} onSent={() => {
+    {/* A guest without an open SOS gets the guest form; with one, the same
+        "add an update" view as a citizen. */}
+    {sosDialogKind === 'guest' && <GuestSosDialog
+      t={t}
+      lang={lang}
+      enabled={guestSosEnabled}
+      livePosition={userPosition}
+      onClose={() => setDialog(null)}
+      onLogin={guest.onLogin}
+      onRegister={guest.onRegister}
+      onSent={(report) => {
+        setGuestSession(true)
+        if (report?.id) setMyReports((current) => [{ ...report, report_type: 'SOS', reporter_kind: 'guest', created_at: new Date().toISOString() }, ...current.filter((item) => item.id !== report.id)])
+        reloadMyReports()
+      }}
+    />}
+    {sosDialogKind === 'account' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={openSos} openStep={openSosStep} onClose={() => setDialog(null)} onSent={() => {
       setCheckin({ status: 'Need help', updated_at: new Date().toISOString() })
       loadMyReports()
       loadFamily()
@@ -825,4 +981,20 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     />}
     <ToastStack toasts={toasts} onDismiss={dismissToast} lang={lang} />
   </main>
+}
+
+// What a free account adds, for guests (under SOS on Home). Help is the same
+// either way; an account only makes it faster and adds the household's details.
+function GuestBenefits({ t, onLogin, onRegister }) {
+  return <section class="guest-benefits" aria-labelledby="guest-benefits-title">
+    <h2 id="guest-benefits-title"><Icon name="userPlus" size={18} /> {t('guestBenefitsTitle')}</h2>
+    <ul>
+      {t('guestBenefits').map((item) => <li key={item}><Icon name="check" size={14} />{item}</li>)}
+    </ul>
+    <p class="guest-sub">{t('guestBenefitsNote')}</p>
+    <div class="guest-benefits-actions">
+      <button type="button" class="guest-register" onClick={onRegister}>{t('guestRegister')}</button>
+      <button type="button" class="guest-login-link" onClick={onLogin}>{t('navLogin')}</button>
+    </div>
+  </section>
 }

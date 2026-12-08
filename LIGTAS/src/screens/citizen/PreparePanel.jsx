@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks'
-import { hotlines } from '../../lib/hotlines.js'
+import { hotlines, nationalEmergency } from '../../lib/hotlines.js'
 import { Icon, timeAgo } from '../../lib/ui.jsx'
 import { HouseholdLinkCard } from './Household.jsx'
 
@@ -36,7 +36,9 @@ function SafetyCheckin({ t, lang, status, saving, onMarkSafe }) {
   </section>
 }
 
-export function PreparePanel({ t, lang, household, checkin }) {
+// part: 'all', or for guests 'hotlines' (their own tab, with 911 added) or
+// 'guides' (the checklist and safety tips).
+export function PreparePanel({ t, lang, household, checkin, part = 'all' }) {
   const [packed, setPacked] = useState(readChecklist)
   const [hazard, setHazard] = useState('flood')
   const [phase, setPhase] = useState('before')
@@ -58,7 +60,7 @@ export function PreparePanel({ t, lang, household, checkin }) {
   return <div class="citizen-panel prepare-panel">
     {checkin && <SafetyCheckin t={t} lang={lang} {...checkin} />}
 
-    <section class="prepare-card">
+    {part !== 'guides' && <section class="prepare-card">
       <h2><Icon name="phone" size={18} /> {t('hotlinesTitle')}</h2>
       <p class="prepare-note">{t('hotlinesNote')}</p>
       <div class="hotline-list">
@@ -67,11 +69,17 @@ export function PreparePanel({ t, lang, household, checkin }) {
           <span class="hotline-copy"><strong>{line.name}</strong><small>{line.description}</small></span>
           <span class="hotline-number">{line.display}<Icon name="phone" size={14} /></span>
         </a>)}
+        {part === 'hotlines' && <a class="hotline rx-tone--red" href={`tel:${nationalEmergency.number}`}>
+          <span class="hotline-icon"><Icon name="phone" size={18} /></span>
+          <span class="hotline-copy"><strong>{nationalEmergency.name}</strong><small>{t('hotline911Note')}</small></span>
+          <span class="hotline-number">{nationalEmergency.display}<Icon name="phone" size={14} /></span>
+        </a>}
       </div>
-    </section>
+    </section>}
 
     {household && <HouseholdLinkCard t={t} {...household} />}
 
+    {part !== 'hotlines' && <>
     <section class="prepare-card">
       <div class="prepare-card-head">
         <h2><Icon name="bag" size={18} /> {t('checklistTitle')}</h2>
@@ -101,5 +109,6 @@ export function PreparePanel({ t, lang, household, checkin }) {
         {hazards[hazard][phase].map((tip) => <li key={tip}><Icon name="check" size={16} />{tip}</li>)}
       </ul>
     </section>
+    </>}
   </div>
 }

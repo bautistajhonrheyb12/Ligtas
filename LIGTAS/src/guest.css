@@ -1,0 +1,321 @@
+/* Guest mode: the landing page's quick actions, the map without an account,
+   the guest SOS form and the GUEST / REGISTERED badges staff see. Colours come
+   from tokens.css, so the dark look needs nothing extra here. */
+
+/* ---------------------------------------------------------------
+   Landing page: SOS and the map first, then the rest
+   --------------------------------------------------------------- */
+.hero-hub { display: grid; gap: 12px; width: min(100%, 540px); margin: 26px 0 0; }
+.hub-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hub-sos,
+.hub-map {
+  display: flex;
+  min-height: 74px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  text-align: left;
+  cursor: pointer;
+  transition: scale .12s ease, box-shadow .2s ease, filter .2s ease;
+}
+.hub-sos:active,
+.hub-map:active { scale: .97; }
+.hub-sos strong,
+.hub-map strong { display: block; font: 800 17px/1.15 Manrope, sans-serif; }
+.hub-sos small,
+.hub-map small { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 600; line-height: 1.3; }
+.hub-sos {
+  border: 0;
+  color: rgb(var(--gray-100-text));
+  background: linear-gradient(135deg, rgb(var(--red-53-bg)), rgb(var(--red-59-bg)));
+  box-shadow: 0 10px 22px rgb(var(--red-56) / 0.28);
+}
+.hub-sos:hover { filter: brightness(1.05); }
+.hub-map {
+  border: 1px solid rgb(var(--green-91-line));
+  color: var(--ui-ink-text);
+  background: rgb(var(--gray-100-bg));
+  box-shadow: 0 8px 18px rgb(var(--green-26) / 0.08);
+}
+.hub-map small { color: rgb(var(--green-51-text)); }
+.hub-map:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
+.hub-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  place-items: center;
+  border-radius: 50%;
+}
+.hub-sos .hub-icon { background: rgb(var(--gray-100-bg) / 0.2); }
+.hub-map .hub-icon { color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); }
+.hub-more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.hub-more button {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 12px;
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  font: 700 14px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.hub-more button:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
+.hub-account { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.hub-account .primary { min-height: 46px; }
+.hub-register {
+  min-height: 46px;
+  padding: 0 20px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 10px;
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  font: 700 14px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.hub-register:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
+/* The install button keeps its look from enhance.css (.hero-install). */
+.site .hero-hub .hero-install {
+  min-height: 46px;
+  padding: 0 20px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 10px;
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  font: 700 14px 'DM Sans', sans-serif;
+}
+@media (max-width: 720px) {
+  .hero-copy .hero-hub { width: 100%; margin: 4px 0 18px; }
+  .hub-account { justify-content: center; }
+}
+@media (max-width: 420px) {
+  .hub-main { grid-template-columns: 1fr; }
+  .hub-more { grid-template-columns: 1fr 1fr; }
+  .hub-more button:last-child { grid-column: 1 / -1; }
+}
+
+/* While the map is loading for a guest: the hotline stays one tap away. */
+.guest-splash-call {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  color: rgb(var(--gray-100-text));
+  background: rgb(var(--red-53-bg));
+  font: 700 14px 'DM Sans', sans-serif;
+  text-decoration: none;
+}
+
+/* ---------------------------------------------------------------
+   The map for guests
+   --------------------------------------------------------------- */
+.guest-login {
+  position: relative;
+  display: inline-flex;
+  height: 38px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 9px;
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  font: 700 13px 'DM Sans', sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.guest-login:hover { border-color: rgb(var(--green-85-line)); background: var(--ui-green-soft); }
+/* Phones: Log in becomes an icon (its name stays for screen readers), so the
+   header's five buttons leave room for "LIGTAS / GUEST". */
+@media (max-width: 440px) {
+  .guest-login { width: 38px; justify-content: center; padding: 0; }
+  .guest-login span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+.guest-call-trigger,
+.guest-call-quick { text-decoration: none; }
+.guest-closed {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--amber-88-line));
+  border-radius: 12px;
+  color: rgb(var(--amber-48-text));
+  background: rgb(var(--amber-98-bg));
+}
+.guest-closed svg { flex: 0 0 auto; margin-top: 2px; }
+.guest-closed strong { display: block; font-size: 14px; }
+.guest-closed small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; }
+.guest-benefits {
+  margin: 4px 0 14px;
+  padding: 14px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 14px;
+  background: rgb(var(--green-97-bg));
+}
+.guest-benefits h2 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; color: var(--ui-ink-text); font: 800 15px Manrope, sans-serif; }
+.guest-benefits ul { display: grid; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
+.guest-benefits li { display: flex; align-items: flex-start; gap: 7px; color: rgb(var(--green-43-text)); font-size: 13.5px; line-height: 1.4; }
+.guest-benefits li svg { flex: 0 0 auto; margin-top: 3px; color: var(--ui-green-text); }
+.guest-benefits-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.guest-register {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  color: rgb(var(--gray-100-text));
+  background: var(--ui-green-bg);
+  font: 700 14px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.guest-login-link {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 10px;
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  font: 700 14px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.guest-sub { margin: 4px 0 0; color: rgb(var(--green-51-text)); font-size: 12.5px; line-height: 1.45; }
+
+/* ---------------------------------------------------------------
+   Guest SOS form
+   --------------------------------------------------------------- */
+.guest-sos-dialog.is-form { width: min(100%, 480px); padding-top: 18px; }
+.guest-sos-dialog.is-form .sos-badge { width: 52px; height: 52px; margin-bottom: 6px; }
+.guest-sos-dialog .guest-sub,
+.guest-sos-dialog .section-hint { margin: 4px 0 0; text-align: left; font-size: 12.5px; }
+.guest-field { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.guest-field legend { margin-bottom: 6px; padding: 0; color: rgb(var(--green-43-text)); font-size: 13px; font-weight: 800; }
+.guest-field legend b { color: rgb(var(--red-53-text)); }
+.guest-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.guest-chip {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 999px;
+  color: rgb(var(--green-43-text));
+  background: rgb(var(--gray-100-bg));
+  font: 700 13px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.guest-chip:hover { border-color: rgb(var(--green-81-line)); }
+.guest-chip.is-on { border-color: rgb(var(--red-56-line)); color: rgb(var(--gray-100-text)); background: rgb(var(--red-53-bg)); }
+.guest-chip--soft { min-height: 36px; font-size: 12.5px; }
+.guest-chip--soft.is-on { border-color: rgb(var(--green-81-line)); color: var(--ui-green-dark-text); background: var(--ui-green-soft); }
+.guest-where-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.guest-small-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 9px;
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  font: 700 12.5px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.guest-small-button:hover { background: var(--ui-green-soft); }
+.guest-pin-map { display: grid; gap: 4px; }
+.guest-pin-map .leaflet-container,
+.guest-pin-map > div:first-child { height: 220px; border-radius: 12px; }
+.guest-label { display: grid; gap: 5px; color: rgb(var(--green-43-text)); font-size: 13px; font-weight: 700; }
+.guest-stepper { display: inline-flex; align-items: center; gap: 4px; justify-self: start; }
+.guest-stepper button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 10px;
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  font: 800 20px/1 Manrope, sans-serif;
+  cursor: pointer;
+}
+.guest-stepper button:disabled { opacity: .45; cursor: not-allowed; }
+.guest-stepper output { min-width: 44px; color: var(--ui-ink-text); font: 800 20px Manrope, sans-serif; text-align: center; }
+.guest-contact-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 420px) { .guest-contact-grid { grid-template-columns: 1fr; } }
+.turnstile-box { display: flex; justify-content: center; min-height: 0; }
+.turnstile-box:empty { display: none; }
+.guest-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--amber-88-line));
+  border-radius: 12px;
+  color: rgb(var(--amber-48-text));
+  background: rgb(var(--amber-98-bg));
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.guest-confirm input { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; accent-color: rgb(var(--red-53-bg)); }
+.guest-confirm.is-on { border-color: rgb(var(--green-81-line)); color: var(--ui-green-dark-text); background: var(--ui-green-soft); }
+.sos-dialog .guest-legal,
+.sos-dialog .guest-account-links { margin: 0; font-size: 12.5px; text-align: center; }
+.guest-legal a { color: var(--ui-green-text); }
+/* One call button per line: both labels stay readable on a small phone. */
+.guest-call-row { display: grid; gap: 8px; margin-top: 10px; }
+.guest-call-911 {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid rgb(var(--red-56-line));
+  border-radius: 12px;
+  color: rgb(var(--red-53-text));
+  background: rgb(var(--gray-100-bg));
+  font: 800 14px 'DM Sans', sans-serif;
+  text-decoration: none;
+}
+.guest-account-links .inline-link { padding: 0; border: 0; background: none; color: var(--ui-green-text); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+
+/* ---------------------------------------------------------------
+   Held guest SOS (being checked by MDRRMO)
+   --------------------------------------------------------------- */
+.sos-track-held { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: rgb(var(--amber-48-text)); }
+.sos-track-held a { display: inline-flex; align-items: center; gap: 4px; color: rgb(var(--red-53-text)); font-weight: 800; }
+
+/* ---------------------------------------------------------------
+   For staff: who sent the SOS (information only)
+   --------------------------------------------------------------- */
+.sos-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font: 800 10.5px/1.4 'DM Sans', sans-serif;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.sos-kind em { font-style: normal; font-weight: 700; text-transform: none; letter-spacing: 0; }
+.sos-kind--guest { border-color: rgb(var(--amber-88-line)); color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }
+.sos-kind--citizen { border-color: rgb(var(--green-91-line)); color: var(--ui-green-dark-text); background: var(--ui-green-soft); }
+.guest-held-note { margin-top: 6px; }
+.guest-sos-state { display: inline-flex; align-items: center; gap: 5px; margin: 0 0 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 800; }
+.guest-sos-state.is-on { color: var(--ui-green-dark-text); background: var(--ui-green-soft); }
+.guest-sos-state.is-off { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }

@@ -118,13 +118,18 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
 
   switch (event.action) {
     case 'SOS sent':
+      // A guest SOS held back by the limits (status Pending) goes to admins
+      // first; rescuers hear when an admin sends it on (Verified, below).
+      if (report.status === 'Pending') return [{ roles: ['admin'], skip: actor, message: staff(report, 'SOS to check now: sent without an account', true) }]
       return [{ roles: ['rescuer', 'admin'], skip: actor, message: staff(report, 'SOS: someone needs help now', true) }]
 
     case 'Submitted':
       return [{ roles: ['admin'], skip: actor, message: staff(report, `New report to review: ${typeName(report, 'en')}`, false) }]
 
     case 'Verified':
-      if (isSos) return []
+      // An SOS is verified only when an admin sends on a held guest SOS or
+      // reopens a closed one: either way rescuers need to hear now.
+      if (isSos) return [{ roles: ['rescuer'], skip: actor, message: staff(report, 'SOS: someone needs help now', true) }]
       return [
         { roles: ['rescuer'], skip: actor, message: staff(report, `New call: ${typeName(report, 'en')}`, false) },
         {

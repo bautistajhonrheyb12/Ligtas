@@ -17,6 +17,7 @@ import {
   revokeViolation,
   setAccountRestriction,
   updateTrustSettings,
+  setGuestSos,
   deactivateRescuer,
   endUserSessions,
   deleteAlert,
@@ -410,6 +411,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const handleRestrict = (userId, level, until, reason) => standingAction(() => setAccountRestriction(userId, level, until, reason), 'adRestrictionNotice')
   const handleDecide = (appealId, accept, reply) => standingAction(() => decideAppeal(appealId, accept, reply), accept ? 'adAppealAcceptedNotice' : 'adAppealDeclinedNotice')
   const handleSaveSettings = (values) => standingAction(() => updateTrustSettings(values), 'adSettingsSaved')
+  const handleGuestSos = (enabled) => standingAction(() => setGuestSos(enabled), enabled ? 'adGuestSosOnNotice' : 'adGuestSosOffNotice')
   const handleReviewAction = async (eventId, decision, note) => {
     await reviewRescuerAction(eventId, decision, note)
     showNotice(t('adRescuerReviewedNotice'))
@@ -770,7 +772,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'security' && <>
         {noticeBanner}
         <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
-        <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onSaveSettings={handleSaveSettings} lang={lang} />
+        <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onSaveSettings={handleSaveSettings} onGuestSos={handleGuestSos} lang={lang} />
         <RescuerReviewPanel actions={rescuerActions} loading={rescuerActions === undefined} error={rescuerActionsError} onRetry={() => { setRescuerActionsError(''); loadRescuerActions() }} onReview={handleReviewAction} lang={lang} />
       </>}
     </div>}

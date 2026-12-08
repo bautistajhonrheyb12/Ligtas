@@ -147,7 +147,9 @@ export function SosTracking({ tracking, t, lang = 'en', onUpdate = null }) {
       {mode === 'resolved' && <button type="button" class="sos-track-close" onClick={close}>{t('close')}</button>}
     </div>
 
-    {mode === 'waiting' && <p class="sos-track-note">{t('trackWaiting')}</p>}
+    {mode === 'waiting' && (tracking.report?.status === 'Pending'
+      ? <p class="sos-track-note sos-track-held" role="status"><Icon name="clock" size={15} /> {t('trackHeld')} <a href={`tel:${rescueHotline.number}`}><Icon name="phone" size={13} /> {rescueHotline.display}</a></p>
+      : <p class="sos-track-note">{t('trackWaiting')}</p>)}
 
     {/* The team coming: tap for more about them. */}
     {mode === 'tracking' && <button type="button" class={`sos-track-rescuer is-${tracking.status ?? 'assigned'}`} aria-label={t('trackOpenDetails', { name })} onClick={() => setDetailsId(responder?.rescuerId ?? null)}>

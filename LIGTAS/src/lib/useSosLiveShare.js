@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { distanceM } from './navigation.js'
 import { inServiceArea } from './santaMaria.js'
 import { shareSosLocation } from './supabase.js'
+import { isOpenSos } from './sosTracking.js'
 
 // After an SOS, while LIGTAS stays open, the phone keeps sending its position
 // so rescuers find the person even if they move (for example, up to a roof or
@@ -31,8 +32,7 @@ export function useSosLiveShare({ reports, position, isOnline }) {
   const [, setTick] = useState(0)
   const live = useRef({ sosId: null, lastPoint: null, lastAt: 0, busy: false, unavailable: false })
 
-  const active = reports.find((report) => report.report_type === 'SOS'
-    && report.status === 'Verified'
+  const active = reports.find((report) => isOpenSos(report)
     && Date.now() - new Date(report.created_at).getTime() < WINDOW_MS
     && !stopped.includes(report.id)) ?? null
 

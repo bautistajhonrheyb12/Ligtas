@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks'
 import { Icon, timeAgo } from '../../lib/ui.jsx'
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
+import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 
 // Account standing for admins (Security page): accounts with confirmed false
 // reports, a restriction or an open appeal; their violations, appeals, the
@@ -144,7 +145,7 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
   </article>
 }
 
-export function StandingPanel({ standing, reports = [], loading, error, onRetry, onRevoke, onRestrict, onDecide, onSaveSettings, lang = 'en' }) {
+export function StandingPanel({ standing, reports = [], loading, error, onRetry, onRevoke, onRestrict, onDecide, onSaveSettings, onGuestSos, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [settings, setSettings] = useState(null)
   const [settingsNote, setSettingsNote] = useState(null)
@@ -197,6 +198,35 @@ export function StandingPanel({ standing, reports = [], loading, error, onRetry,
         <button type="submit" class="standing-action is-good">{t('adSaveThresholds')}</button>
         {settingsNote && <p class={settingsNote.isError ? 'admin-inline-error' : 'admin-field-help'} role="status">{settingsNote.key ? t(settingsNote.key) : settingsNote.text}</p>}
       </form>
+      {typeof standing?.settings?.guest_sos_enabled === 'boolean' && <GuestSosSwitch enabled={standing.settings.guest_sos_enabled} onChange={onGuestSos} t={t} />}
     </>}
+  </section>
+}
+
+// SOS without an account (guest mode): off until MDRRMO approves it and it has
+// been tested in operation. Turning it on or off asks first and is logged.
+function GuestSosSwitch({ enabled, onChange, t }) {
+  const [note, setNote] = useState(null)
+  const change = async () => {
+    setNote(null)
+    try {
+      await onChange(!enabled)
+    } catch (changeError) {
+      setNote(changeError.message)
+    }
+  }
+  return <section class="standing-settings guest-sos-switch" aria-labelledby="guest-sos-switch-title">
+    <h3 id="guest-sos-switch-title">{t('adGuestSosTitle')}</h3>
+    <p class={`guest-sos-state ${enabled ? 'is-on' : 'is-off'}`}><Icon name={enabled ? 'check' : 'x'} size={14} /> {t(enabled ? 'adGuestSosOn' : 'adGuestSosOff')}</p>
+    <p class="admin-field-help">{t('adGuestSosHelp')}</p>
+    <ConfirmAction class={`standing-action ${enabled ? 'is-warning' : 'is-good'}`} onConfirm={change} ask={{
+      title: t(enabled ? 'adGuestSosOffAsk' : 'adGuestSosOnAsk'),
+      message: t(enabled ? 'adGuestSosOffAskText' : 'adGuestSosOnAskText'),
+      confirmLabel: t(enabled ? 'adGuestSosTurnOff' : 'adGuestSosTurnOn'),
+      cancelLabel: t('cancel'),
+      tone: enabled ? 'warning' : 'danger',
+      icon: 'sos',
+    }}>{t(enabled ? 'adGuestSosTurnOff' : 'adGuestSosTurnOn')}</ConfirmAction>
+    {note && <p class="admin-inline-error" role="alert">{note}</p>}
   </section>
 }

@@ -24,7 +24,10 @@ const OPEN_STAGES = ['Assigned', 'En route', 'On scene', 'In progress']
 
 export const SOS_STEPS = ['submitted', 'acknowledged', 'assigned', 'enRoute', 'arrived', 'inProgress', 'resolved']
 
-const isOpenSos = (report) => report?.report_type === 'SOS' && report.status === 'Verified'
+// A guest SOS held for an admin's check (status Pending) is open too: the
+// guest follows it, shares their position and can add updates.
+export const isOpenSos = (report) => report?.report_type === 'SOS'
+  && (report.status === 'Verified' || (report.status === 'Pending' && report.reporter_kind === 'guest'))
 const newestFirst = (a, b) => new Date(b.created_at) - new Date(a.created_at)
 
 // The seven steps for one SOS. Before a rescuer is assigned, "current" is the
