@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { ALERT_TYPES, Icon, alertEndText, alertTypeLabel } from '../lib/ui.jsx'
+import { ALERT_TYPES, Icon, alertEndText, alertTypeLabel, useMinuteClock } from '../lib/ui.jsx'
 import { translate } from '../lib/i18n.js'
 import { getAlertPhotoUrl, prepareAlertPhoto } from '../lib/supabase.js'
 
@@ -170,9 +170,13 @@ export function expiryFor(choice, custom, now = Date.now(), lang = 'en') {
 }
 
 // When the alert ends: a preset, or a chosen date and time. The line below
-// always says exactly when it will end.
-export function ExpiryField({ choice, onChoiceChange, custom, onCustomChange, now, lang = 'en' }) {
+// always says exactly when it will end. allowNoEnd: false leaves out "Does not
+// expire" (rescuer alerts always end; the database also ends them after 24 hours).
+// now: the screen's clock, if it has one.
+export function ExpiryField({ choice, onChoiceChange, custom, onCustomChange, now: screenNow, allowNoEnd = true, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
+  const clock = useMinuteClock()
+  const now = screenNow ?? clock
   const { expiresAt, error } = expiryFor(choice, custom, now, lang)
   const presetLabels = t('adExpiryPresets')
   const choose = (value) => {
@@ -184,7 +188,7 @@ export function ExpiryField({ choice, onChoiceChange, custom, onCustomChange, no
     <label>
       {t('adEndsLabel')}
       <select name="expiresIn" value={choice} onChange={(event) => choose(event.currentTarget.value)}>
-        {PRESETS.map((value) => <option value={value} key={value}>{presetLabels[value]}</option>)}
+        {PRESETS.filter((value) => allowNoEnd || value).map((value) => <option value={value} key={value}>{presetLabels[value]}</option>)}
       </select>
     </label>
     {choice === 'custom' && <label class="field-reveal">

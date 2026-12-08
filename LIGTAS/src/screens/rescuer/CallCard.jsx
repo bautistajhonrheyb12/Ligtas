@@ -70,7 +70,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       <Icon name="alert" size={15} /><span><b>{t('rxCheckFirst')}</b> {report.location_flag}. {t('rxCheckFirstText')}</span>
     </p>}
     {(report.people_affected > 0 || report.vulnerable_people || hasPriority(report)) && <div class="rx-call-tags">
-      <PriorityTags needs={report.priority_needs} pending={report.priority_pending} lang={lang} />
+      <PriorityTags report={report} lang={lang} />
       {report.people_affected > 0 && <span><Icon name="users" size={14} /> {t(report.people_affected === 1 ? 'personCount' : 'peopleCount', { n: report.people_affected })}</span>}
       {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={14} /> {t('rxVulnerable')}</span>}
     </div>}

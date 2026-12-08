@@ -71,7 +71,7 @@ const TYPES_TL: Record<string, string> = {
   Other: 'Iba pa',
   SOS: 'SOS',
 }
-const NEEDS: Record<string, string> = { pwd: 'PWD', pregnant: 'Pregnant', senior: 'Senior citizen', child: 'Child' }
+const NEEDS: Record<string, string> = { pwd: 'PWD', pregnant: 'Pregnant', senior: 'Senior citizen', child: 'Child', infant: 'Infant', bedridden: 'Bedridden', mobility: 'Limited mobility' }
 
 export function clip(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -90,7 +90,8 @@ function place(report: ReportRow) {
 
 // Staff see who needs extra care and how many people.
 function staffDetails(report: ReportRow) {
-  const needs = (report.priority_needs ?? []).map((need) => NEEDS[need]).filter(Boolean)
+  // Each category once (a household with two seniors says "Senior citizen").
+  const needs = [...new Set((report.priority_needs ?? []).map((need) => NEEDS[need]).filter(Boolean))]
   const people = report.people_affected && report.people_affected > 0
     ? `${report.people_affected} ${report.people_affected === 1 ? 'person' : 'people'}`
     : null

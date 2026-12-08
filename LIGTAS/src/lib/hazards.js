@@ -23,17 +23,19 @@ const SIDES = 8
 const REPORT_CLOSURES = ['Blocked road', 'Fallen tree', 'Vehicular accident', 'Downed power line']
 const REPORT_HAZARDS = ['Flooding', 'Landslide', 'Fire']
 
+// Each zone: label and source are in English (spoken directions use them);
+// sourceKind, severity and reportType let screens word them in any language.
 export function hazardZones({ points = [], reports = [] }) {
   const zones = []
   for (const point of points) {
     if (point.latitude == null) continue
     const base = { id: `point-${point.id}`, lat: point.latitude, lng: point.longitude, label: point.name, detail: point.description ?? '' }
     if (point.point_type === 'Closed road') {
-      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure, source: 'Closed road (official map point)' })
+      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure, sourceKind: 'closedRoad', source: 'Closed road (official map point)' })
     } else if (point.point_type === 'Danger zone') {
       const kind = point.severity === 'High' ? 'hazard' : 'caution'
       const radiusM = point.severity === 'High' ? RADIUS.hazardZone : point.severity === 'Low' ? RADIUS.lowCaution : RADIUS.caution
-      zones.push({ ...base, kind, radiusM, source: `${point.severity ?? ''} risk danger zone (official map point)`.trim() })
+      zones.push({ ...base, kind, radiusM, sourceKind: 'dangerZone', severity: point.severity ?? null, source: `${point.severity ?? ''} risk danger zone (official map point)`.trim() })
     }
   }
   for (const report of reports) {
@@ -42,14 +44,14 @@ export function hazardZones({ points = [], reports = [] }) {
     const isHazard = REPORT_HAZARDS.includes(report.report_type)
     if (!isClosure && !isHazard) continue
     const name = REPORT_TYPE_LABELS[report.report_type] ?? report.report_type
-    const base = { id: `report-${report.id}`, lat: report.latitude, lng: report.longitude, label: name, detail: report.location ?? '' }
+    const base = { id: `report-${report.id}`, lat: report.latitude, lng: report.longitude, label: name, reportType: report.report_type, detail: report.location ?? '' }
     if (report.status === 'Pending') {
       // Unverified: never closes a road, only warns.
-      zones.push({ ...base, kind: 'caution', radiusM: RADIUS.unverified, source: `Unverified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'caution', radiusM: RADIUS.unverified, sourceKind: 'unverifiedReport', source: `Unverified ${name.toLowerCase()} report` })
     } else if (isClosure) {
-      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure, source: `Verified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
     } else {
-      zones.push({ ...base, kind: 'hazard', radiusM: report.report_type === 'Flooding' ? RADIUS.flood : RADIUS.otherHazard, source: `Verified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'hazard', radiusM: report.report_type === 'Flooding' ? RADIUS.flood : RADIUS.otherHazard, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
     }
   }
   return zones

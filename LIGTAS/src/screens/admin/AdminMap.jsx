@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import {
   createLigtasMap,
@@ -13,6 +13,7 @@ import {
 } from '../../lib/map.js'
 import { MapFullscreenButton, timeAgo, useFullscreenMap } from '../../lib/ui.jsx'
 import { translate } from '../../lib/i18n.js'
+import { MapLegend, staffLegend } from '../../components/MapLegend.jsx'
 
 function drawTeams(layer, teams, lang) {
   teams.forEach((team) => {
@@ -44,6 +45,10 @@ export function AdminOperationsMap({
   const mapRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const layerRef = useRef(null)
+  // Centers on their own layer, regrouped as the zoom changes (lib/map.js).
+  const centersLayerRef = useRef(null)
+  const drawCentersRef = useRef(() => {})
+  const [shown, setShown] = useState({ hazards: true, centers: true })
   const onMapClickRef = useRef(onMapClick)
   const addingPointRef = useRef(addingPoint)
   onMapClickRef.current = onMapClick
@@ -58,12 +63,15 @@ export function AdminOperationsMap({
     })
     mapInstanceRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
+    centersLayerRef.current = L.layerGroup().addTo(map)
+    map.on('zoomend', () => drawCentersRef.current())
     // Full screen and window changes: the whole town is fitted to the new size.
     const stopWatching = watchMapSize(map, mapRef.current, (wholeTown) => refitArea(map, undefined, wholeTown))
     return () => {
       stopWatching()
       mapInstanceRef.current = null
       layerRef.current = null
+      centersLayerRef.current = null
       removeLigtasMap(map)
     }
   }, [])
@@ -73,11 +81,17 @@ export function AdminOperationsMap({
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    drawMapPoints(layer, points, { newIds: newPointIds, lang })
-    drawEvacuationCenters(layer, centers, { labels: staffCenterLabels(lang) })
+    if (shown.hazards) drawMapPoints(layer, points, { newIds: newPointIds, lang })
     drawReports(layer, reports, { lang })
     drawTeams(layer, teams, lang)
-  }, [points, centers, reports, teams, lang])
+    drawCentersRef.current = () => {
+      const centersLayer = centersLayerRef.current
+      if (!centersLayer || !mapInstanceRef.current) return
+      centersLayer.clearLayers()
+      if (shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
+    }
+    drawCentersRef.current()
+  }, [points, centers, reports, teams, lang, shown.hazards, shown.centers])
 
   // Leaflet adds its own classes to this element (including the one that clips the
   // tiles), so the placing-mode class is toggled here rather than set in JSX,
@@ -88,7 +102,6 @@ export function AdminOperationsMap({
 
   const located = reports.filter((report) => report.latitude != null).length
   useFullscreenMap(isFullscreen, onToggleFullscreen)
-  const legend = t('adLegend')
 
   return <section class={`ops-map-frame admin-map-frame${isFullscreen ? ' is-fullscreen' : ''}`}>
     <div class="map-toolbar">
@@ -96,13 +109,13 @@ export function AdminOperationsMap({
       <MapFullscreenButton isFullscreen={isFullscreen} onToggle={onToggleFullscreen} lang={lang} />
     </div>
     <div class="real-map" ref={mapRef} />
-    <div class="map-legend">
-      <span><i class="legend-red" /> {legend.danger}</span>
-      <span><i class="legend-yellow" /> {legend.closed}</span>
-      <span><i class="legend-blue" /> {legend.report}</span>
-      <span><i class="legend-official" /> {legend.official}</span>
-      <span><i class="legend-temporary" /> {legend.temporary}</span>
-      <span><i class="legend-team" /> {legend.team}</span>
-    </div>
+    <MapLegend
+      text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
+      groups={staffLegend(t, { reports, teams, points, centers })}
+      layers={[
+        { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
+        { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
+      ]}
+    />
   </section>
 }

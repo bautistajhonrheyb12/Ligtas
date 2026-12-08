@@ -20,6 +20,7 @@ import { Icon, Logo } from './lib/ui.jsx'
 import { useLanguage } from './lib/i18n.js'
 import { LEGAL_VERSION, privacyUrl, termsUrl } from './lib/legal.js'
 import { TermsGate } from './components/TermsGate.jsx'
+import { setOfflineAudience } from './components/OfflineNotice.jsx'
 import { InstallButton } from './components/PhoneSetup.jsx'
 import { slides, Illustration } from './screens/landing.jsx'
 import { AboutPage } from './screens/AboutPage.jsx'
@@ -44,6 +45,7 @@ import './alerts.css'
 import './centers.css'
 import './states.css'
 import './touch.css'
+import './maplegend.css'
 import './dark.css'
 
 // Each dashboard (and the map library) downloads only when that role signs in,
@@ -180,6 +182,8 @@ export function App() {
   const slide = slides[active]
   const slideText = t('landingSlides')[active]
   const dashboard = useDashboard(isAuthenticated ? userRole : null)
+  // The offline notice (components/OfflineNotice.jsx) says what still works for this person.
+  useEffect(() => setOfflineAudience(isAuthenticated && userRole ? userRole : 'public'), [isAuthenticated, userRole])
   // The Terms and Privacy pages (long, in two languages) download only when opened.
   const [legalPage, setLegalPage] = useState({ Page: null, error: '' })
   useEffect(() => {

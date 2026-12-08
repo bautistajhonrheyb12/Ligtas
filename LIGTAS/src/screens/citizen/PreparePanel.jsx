@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'preact/hooks'
 import { hotlines } from '../../lib/hotlines.js'
 import { Icon, timeAgo } from '../../lib/ui.jsx'
-import { PrioritySection } from './Priority.jsx'
-import { FamilyCard } from './Family.jsx'
+import { HouseholdLinkCard } from './Household.jsx'
 
-// Prepare holds what helps before and during a disaster: hotlines, the
-// family, priority rescue, the go-bag checklist and safety tips. Account
+// Prepare holds what helps before and during a disaster: hotlines, a way in
+// to My household (family and priority rescue, in the profile menu), the
+// go-bag checklist and safety tips. Account
 // details and app settings are in the profile (components/Profile.jsx).
 
 const CHECKLIST_KEY = 'ligtas-gobag'
@@ -36,7 +36,7 @@ function SafetyCheckin({ t, lang, status, saving, onMarkSafe }) {
   </section>
 }
 
-export function PreparePanel({ t, lang, profile, priority, family, checkin }) {
+export function PreparePanel({ t, lang, household, checkin }) {
   const [packed, setPacked] = useState(readChecklist)
   const [hazard, setHazard] = useState('flood')
   const [phase, setPhase] = useState('before')
@@ -70,9 +70,7 @@ export function PreparePanel({ t, lang, profile, priority, family, checkin }) {
       </div>
     </section>
 
-    {family && <FamilyCard t={t} lang={lang} {...family} />}
-
-    <PrioritySection t={t} lang={lang} profile={profile} {...priority} />
+    {household && <HouseholdLinkCard t={t} {...household} />}
 
     <section class="prepare-card">
       <div class="prepare-card-head">

@@ -556,9 +556,11 @@ function PasswordForm({ t, lang, account }) {
   </form>
 }
 
-// view: 'main', 'personal', 'photo', 'password', 'notifications' or (citizens) 'standing'. profile may be
+// view: 'main', 'personal', 'photo', 'password', 'notifications', (citizens) 'standing',
+// or the key of one of extraViews ({ key, icon, title, hint, group, render }),
+// pages the dashboard adds (the citizen's household). profile may be
 // passed in (citizens already have it); otherwise it is loaded here.
-export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile, initialView = 'main', onProfileSaved, onClose, onSignOut, onStartTour }) {
+export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile, initialView = 'main', extraViews = [], onProfileSaved, onClose, onSignOut, onStartTour }) {
   const t = textFor(lang)
   const isCitizen = role === 'citizen'
   const [view, setView] = useState(initialView)
@@ -624,7 +626,7 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
   const memberSince = account?.createdAt
     ? fill(t.memberSince, { date: new Date(account.createdAt).toLocaleDateString(lang === 'tl' ? 'fil-PH' : 'en-PH', { month: 'long', year: 'numeric' }) })
     : ''
-  const titles = { main: t.title, personal: t.personal, photo: t.photo, password: t.password, notifications: t.notifications, standing: translate(lang, 'standingTitle') }
+  const titles = { main: t.title, personal: t.personal, photo: t.photo, password: t.password, notifications: t.notifications, standing: translate(lang, 'standingTitle'), ...Object.fromEntries(extraViews.map((extra) => [extra.key, extra.title])) }
 
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
@@ -656,6 +658,13 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
               {memberSince && <small>{memberSince}</small>}
             </div>
           </div>
+
+          {extraViews.length > 0 && <section class="profile-group" aria-label={extraViews[0].group}>
+            <h3>{extraViews[0].group}</h3>
+            <div class="profile-list">
+              {extraViews.map((extra) => <Row key={extra.key} icon={extra.icon} title={extra.title} hint={extra.hint} onClick={() => setView(extra.key)} />)}
+            </div>
+          </section>}
 
           <section class="profile-group" aria-label={t.account}>
             <h3>{t.account}</h3>
@@ -719,6 +728,7 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
         {view === 'password' && <PasswordForm t={t} lang={lang} account={account} />}
         {view === 'notifications' && <NotificationSettings role={role} lang={lang} />}
         {view === 'standing' && isCitizen && <AccountStanding lang={lang} />}
+        {extraViews.map((extra) => view === extra.key && <div key={extra.key}>{extra.render()}</div>)}
       </div>
       {install.steps}
       {confirmDialog}

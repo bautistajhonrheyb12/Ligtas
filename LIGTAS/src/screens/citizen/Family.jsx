@@ -139,12 +139,14 @@ export function FamilyCard({ t, lang, family, onChanged, onToast }) {
   </section>
 }
 
-// Home tab: the family at a glance, most urgent first.
-export function FamilyStatus({ t, lang, family, onManage }) {
+// Home tab: the family at a glance, most urgent first. onlyUrgent: shown only
+// while someone sent an SOS or needs help (the full list is in My household).
+export function FamilyStatus({ t, lang, family, onlyUrgent = false, onManage }) {
   if (!family || family.unavailable) return null
   const others = family.members.filter((member) => !member.is_me)
   const rank = { sos: 0, help: 1, none: 2, resolved: 3, safe: 4 }
   const sorted = [...others].sort((a, b) => rank[memberState(a, t).tone] - rank[memberState(b, t).tone])
+  if (onlyUrgent && !sorted.some((member) => rank[memberState(member, t).tone] < 2)) return null
   return <section class="family-status" aria-label={t('famTitle')}>
     <div class="family-status-head">
       <span><Icon name="users" size={16} /> {t('famTitle')}</span>

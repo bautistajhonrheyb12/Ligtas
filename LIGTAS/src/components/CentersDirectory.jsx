@@ -40,6 +40,7 @@ export function centerMapLabels(t, lang) {
     temporary: t('centerTemporaryLong'),
     center: t('legendCenter'),
     closed: t('closed'),
+    cluster: (n, official, temporary) => t('centerClusterTitle', { n, official, temporary }),
     type: (type) => facilityTypeLabel(type, lang),
     capacity: (center) => capacityLine(center, t),
     unconfirmedPin: t('locUnconfirmed'),

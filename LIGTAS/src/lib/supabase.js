@@ -1,14 +1,23 @@
 import { createClient } from '@supabase/supabase-js'
 import { compressPhoto } from './photo.js'
-import { rescueHotline } from './hotlines.js'
+import { currentLanguage, translate } from './i18n.js'
 import { deviceCode } from './device.js'
+import { setHealthProbe, trackedFetch } from './connection.js'
+
+// Messages in the language the app is showing. After "Could not …:" comes the
+// server's own explanation, as it sent it.
+const say = (key) => translate(currentLanguage(), key)
+const localError = (key, detail) => new Error(detail === undefined ? say(key) : `${say(key)}: ${detail}`)
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 
 export const supabase = supabaseUrl && supabasePublishableKey
-  ? createClient(supabaseUrl, supabasePublishableKey)
+  // Every request is watched (lib/connection.js) so the app can tell a weak or
+  // failing connection from a working one.
+  ? createClient(supabaseUrl, supabasePublishableKey, { global: { fetch: trackedFetch } })
   : null
+setHealthProbe(supabaseUrl, supabasePublishableKey)
 
 const REPORT_COLUMNS_BASE = 'id, report_type, location, notes, status, created_at, latitude, longitude, photo_path, priority, people_affected, vulnerable_people, assigned_to, response_stage, assigned_at, resolution_note, resolved_at, contact_name, contact_phone, location_source, location_flag, priority_needs, priority_pending'
 // GPS accuracy and an open SOS's live position (SOS live-location migration).
@@ -23,8 +32,10 @@ const REPORT_COLUMNS_REPEAT = `${REPORT_COLUMNS_OUTCOME}, repeat_of`
 const REPORT_COLUMNS_CHECKS = `${REPORT_COLUMNS_REPEAT}, content_flags, photo_source, photo_taken_at`
 // Who sent it, the install's device code and the incident group (trust migration).
 const REPORT_COLUMNS_TRUST = `${REPORT_COLUMNS_CHECKS}, reporter_id, device_id, cluster_id`
-const REPORT_COLUMN_SETS = [REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
-let reportColumns = REPORT_COLUMNS_TRUST
+// How many people in the household need priority (household migration).
+const REPORT_COLUMNS_HOUSEHOLD = `${REPORT_COLUMNS_TRUST}, priority_people`
+const REPORT_COLUMN_SETS = [REPORT_COLUMNS_HOUSEHOLD, REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
+let reportColumns = REPORT_COLUMNS_HOUSEHOLD
 
 const isMissingColumn = (error) => error?.code === '42703' || error?.code === 'PGRST204'
 
@@ -40,7 +51,10 @@ async function withReportColumns(run) {
 }
 const PHOTO_BUCKET = 'report-photos'
 const PROOF_BUCKET = 'priority-proofs'
-const PRIORITY_COLUMNS = 'id, user_id, category, full_name, birth_year, due_date, details, proof_path, status, review_note, reviewed_at, created_at, updated_at'
+const PRIORITY_COLUMNS_OLD = 'id, user_id, category, full_name, birth_year, due_date, details, proof_path, status, review_note, reviewed_at, created_at, updated_at'
+// Household members (household information migration): relationship, birth
+// date and the declared needs.
+const PRIORITY_COLUMNS = `${PRIORITY_COLUMNS_OLD}, relationship, birth_date, needs`
 
 function requireClient() {
   if (!supabase) {
@@ -62,8 +76,8 @@ export async function currentUserId() {
     const saved = savedSignInUserId()
     if (saved) return saved
   }
-  if (error) throw new Error(`Could not verify your account: ${error.message}`)
-  throw new Error('Your session has ended. Sign in again to continue.')
+  if (error) throw localError('failVerifyAccount', error.message)
+  throw localError('failSessionEnded')
 }
 
 export function isNetworkError(error) {
@@ -161,11 +175,11 @@ export async function getProfile(userId) {
   }
 
   if (error) {
-    throw new Error(`Could not load your account role: ${error.message}`)
+    throw localError('failLoadRole', error.message)
   }
 
   if (!['citizen', 'rescuer', 'admin'].includes(data.role)) {
-    throw new Error('Your account has an invalid role. Contact an administrator.')
+    throw localError('failInvalidRole')
   }
 
   return data
@@ -186,7 +200,7 @@ export async function getMyTermsVersion() {
 
 export async function acceptTerms(version) {
   const { error } = await requireClient().rpc('accept_terms', { version })
-  if (error) throw new Error(`Could not save your acceptance: ${error.message}`)
+  if (error) throw localError('failSaveAcceptance', error.message)
 }
 
 // Sign-in only needs the role; keeping this query minimal lets login work even
@@ -210,11 +224,11 @@ export async function getProfileRole(userId) {
 
   if (error) {
     if (isNetworkError(error) && savedRole?.userId === userId && ['citizen', 'rescuer', 'admin'].includes(savedRole.role)) return savedRole.role
-    throw new Error(`Could not load your account role: ${error.message}`)
+    throw localError('failLoadRole', error.message)
   }
 
   if (!['citizen', 'rescuer', 'admin'].includes(data.role)) {
-    throw new Error('Your account has an invalid role. Contact an administrator.')
+    throw localError('failInvalidRole')
   }
 
   writeCache('role', { userId, role: data.role })
@@ -234,8 +248,8 @@ export async function updateMyProfile({ displayName, barangay, phone }) {
 
   if (error) {
     throw new Error(/profiles_phone_check/.test(error.message)
-      ? 'Enter the 10 digits after +63, for example 917 123 4567.'
-      : `Could not save your details: ${error.message}`)
+      ? say('failPhoneDigits')
+      : `${say('failSaveDetails')}: ${error.message}`)
   }
 }
 
@@ -271,7 +285,7 @@ export async function getAvatarUrl(path) {
 // Saves a photo (already made square by lib/photo.js) as the profile photo,
 // and removes the one it replaces.
 export async function saveAvatar(file, oldPath = null) {
-  if (isOffline()) throw new Error('Connect to the internet to change your photo.')
+  if (isOffline()) throw localError('failPhotoOffline')
   const client = requireClient()
   const userId = await currentUserId()
   const path = `${userId}/${crypto.randomUUID()}.jpg`
@@ -279,13 +293,13 @@ export async function saveAvatar(file, oldPath = null) {
   if (uploadError) {
     await failIfSessionEnded(uploadError)
     throw new Error(/row-level security/i.test(uploadError.message)
-      ? 'Too many photo changes in a short time. Wait 10 minutes, then try again.'
-      : `Could not upload the photo: ${uploadError.message}`)
+      ? say('failPhotoTooMany')
+      : `${say('failUploadPhoto')}: ${uploadError.message}`)
   }
   const { error } = await client.from('profiles').update({ avatar_path: path }).eq('id', userId)
   if (error) {
     await client.storage.from(AVATAR_BUCKET).remove([path]).catch(() => {})
-    throw new Error(`Could not save the photo: ${error.message}`)
+    throw localError('failSavePhoto', error.message)
   }
   if (oldPath) await client.storage.from(AVATAR_BUCKET).remove([oldPath]).catch(() => {})
   writeCache('avatar', { path, url: await blobToDataUrl(file) })
@@ -294,10 +308,10 @@ export async function saveAvatar(file, oldPath = null) {
 
 // Back to initials: the profile forgets the photo and the file is deleted.
 export async function removeAvatar(path) {
-  if (isOffline()) throw new Error('Connect to the internet to remove your photo.')
+  if (isOffline()) throw localError('failPhotoRemoveOffline')
   const client = requireClient()
   const { error } = await client.from('profiles').update({ avatar_path: null }).eq('id', await currentUserId())
-  if (error) throw new Error(`Could not remove the photo: ${error.message}`)
+  if (error) throw localError('failRemovePhoto', error.message)
   if (path) await client.storage.from(AVATAR_BUCKET).remove([path]).catch(() => {})
   try {
     localStorage.removeItem(CACHE_PREFIX + 'avatar')
@@ -318,7 +332,7 @@ async function loadStaffProfiles() {
     .order('display_name', { ascending: true })
 
   if (error) {
-    throw new Error(`Could not load response teams: ${error.message}`)
+    throw localError('failLoadTeams', error.message)
   }
 
   return data
@@ -336,7 +350,7 @@ export async function createRescuerAccount({ email, password, displayName }) {
     } catch {
       // Keep the generic message when the function returned no JSON body.
     }
-    throw new Error(`Could not create the rescuer account: ${message}`)
+    throw localError('failCreateRescuer', message)
   }
 
   return data
@@ -348,7 +362,7 @@ export async function endUserSessions(userId) {
   const { data, error } = await requireClient().rpc('end_user_sessions', { target_user: userId })
 
   if (error) {
-    throw new Error(`Could not sign them out: ${error.message}`)
+    throw localError('failSignThemOut', error.message)
   }
 
   return data
@@ -373,7 +387,7 @@ async function failIfSessionEnded(error) {
   const refused = error?.code === '42501' || /row-level security/i.test(error?.message ?? '')
   if (!refused || !(await isSessionEnded())) return
   window.dispatchEvent(new Event(SESSION_ENDED_EVENT))
-  const ended = new Error(`You were signed out on this phone (for example, by signing out on another device), so this was not sent. Sign in again to continue. In an emergency, call ${rescueHotline.name} at ${rescueHotline.display}.`)
+  const ended = localError('failSignedOutHere')
   ended.code = SESSION_ENDED
   throw ended
 }
@@ -382,7 +396,7 @@ export async function deactivateRescuer(rescuerId) {
   const { error } = await requireClient().rpc('deactivate_rescuer', { rescuer_id: rescuerId })
 
   if (error) {
-    throw new Error(`Could not deactivate the rescuer: ${error.message}`)
+    throw localError('failDeactivateRescuer', error.message)
   }
 }
 
@@ -394,7 +408,7 @@ export async function sendPasswordReset(email) {
   const { error } = await requireClient().auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
 
   if (error) {
-    throw new Error(`Could not send the reset email: ${error.message}`)
+    throw localError('failSendResetEmail', error.message)
   }
 }
 
@@ -421,7 +435,7 @@ export async function signInWithGoogle() {
   })
 
   if (error) {
-    throw new Error(`Could not open Google sign-in: ${error.message}`)
+    throw localError('failOpenGoogle', error.message)
   }
 }
 
@@ -431,8 +445,8 @@ export async function signInWithGoogleToken(token, nonce) {
   const { data, error } = await requireClient().auth.signInWithIdToken({ provider: 'google', token, nonce })
   if (error) {
     throw new Error(isNetworkError(error)
-      ? 'No connection. Connect to the internet and try again.'
-      : `Google sign-in didn't finish: ${error.message}`)
+      ? say('failNoConnection')
+      : `${say('failGoogleUnfinished')}: ${error.message}`)
   }
   return data.user
 }
@@ -468,7 +482,7 @@ export async function updatePassword(password) {
   const { error } = await requireClient().auth.updateUser({ password })
 
   if (error) {
-    throw new Error(`Could not change your password: ${error.message}`)
+    throw localError('failChangePassword', error.message)
   }
 }
 
@@ -498,26 +512,26 @@ export function getMyAccount() {
 export async function changePassword(currentPassword, newPassword, { signOutOthers = false } = {}) {
   const client = requireClient()
   const email = getMyAccount()?.email
-  if (!email) throw new Error('Your session has ended. Sign in again to continue.')
-  if (isOffline()) throw new Error('Connect to the internet to change your password.')
+  if (!email) throw localError('failSessionEnded')
+  if (isOffline()) throw localError('failPasswordOffline')
 
   const checker = createClient(supabaseUrl, supabasePublishableKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'ligtas-password-check' },
   })
   const { error: checkError } = await checker.auth.signInWithPassword({ email, password: currentPassword })
   if (checkError) {
-    if (isNetworkError(checkError)) throw new Error('Connect to the internet to change your password.')
+    if (isNetworkError(checkError)) throw localError('failPasswordOffline')
     throw new Error(/invalid login credentials/i.test(checkError.message)
-      ? 'Your current password is not right.'
-      : `Could not check your current password: ${checkError.message}`)
+      ? say('failPasswordWrong')
+      : `${say('failCheckPassword')}: ${checkError.message}`)
   }
   await checker.auth.signOut({ scope: 'local' }).catch(() => {})
 
   const { error } = await client.auth.updateUser({ password: newPassword })
   if (error) {
-    if (error.code === 'same_password' || /different from the old/i.test(error.message)) throw new Error('Choose a password different from your current one.')
-    if (error.code === 'reauthentication_needed') throw new Error('For your security, sign out and sign in again, then change your password.')
-    throw new Error(`Could not change your password: ${error.message}`)
+    if (error.code === 'same_password' || /different from the old/i.test(error.message)) throw localError('failPasswordSame')
+    if (error.code === 'reauthentication_needed') throw localError('failPasswordReauth')
+    throw localError('failChangePassword', error.message)
   }
   if (signOutOthers) await signOutOtherDevices()
 }
@@ -528,8 +542,8 @@ export async function signOutOtherDevices() {
   const { error } = await requireClient().auth.signOut({ scope: 'others' })
   if (error) {
     throw new Error(isNetworkError(error)
-      ? 'Connect to the internet to sign out your other devices.'
-      : `Could not sign out your other devices: ${error.message}`)
+      ? say('failSignOutOthersOffline')
+      : `${say('failSignOutOthers')}: ${error.message}`)
   }
 }
 
@@ -543,17 +557,17 @@ export async function signOutOtherDevices() {
 export async function getTwoStepStatus() {
   const client = requireClient()
   const { data: level, error: levelError } = await client.auth.mfa.getAuthenticatorAssuranceLevel()
-  if (levelError) throw new Error(`Could not check your sign-in: ${levelError.message}`)
+  if (levelError) throw localError('failCheckSignIn', levelError.message)
   if (level.currentLevel === 'aal2') return 'verified'
   const { data: factors, error } = await client.auth.mfa.listFactors()
-  if (error) throw new Error(`Could not check your sign-in: ${error.message}`)
+  if (error) throw localError('failCheckSignIn', error.message)
   return factors.totp.length ? 'challenge' : 'enroll'
 }
 
 export async function startTwoStepSetup() {
   const client = requireClient()
   const { data: factors, error: listError } = await client.auth.mfa.listFactors()
-  if (listError) throw new Error(`Could not start setup: ${listError.message}`)
+  if (listError) throw localError('failStartSetup', listError.message)
   // Remove setups that were started but never confirmed, so a fresh code can be made.
   for (const factor of factors.all) {
     if (factor.factor_type === 'totp' && factor.status !== 'verified') {
@@ -563,8 +577,8 @@ export async function startTwoStepSetup() {
   const { data, error } = await client.auth.mfa.enroll({ factorType: 'totp', friendlyName: `LIGTAS ${new Date().toISOString().slice(0, 16)}` })
   if (error) {
     throw new Error(/mfa.*(disabled|not enabled)/i.test(error.message)
-      ? 'Authenticator apps are turned off for this project. Turn on TOTP under Authentication → Multi-Factor in Supabase.'
-      : `Could not start setup: ${error.message}`)
+      ? say('failTotpOff')
+      : `${say('failStartSetup')}: ${error.message}`)
   }
   return { factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret }
 }
@@ -576,15 +590,15 @@ export async function verifyTwoStepCode(code, factorId = null) {
   let id = factorId
   if (!id) {
     const { data, error } = await client.auth.mfa.listFactors()
-    if (error) throw new Error(`Could not check your sign-in: ${error.message}`)
+    if (error) throw localError('failCheckSignIn', error.message)
     id = data.totp[0]?.id
-    if (!id) throw new Error('No authenticator app is set up for this account.')
+    if (!id) throw localError('failNoAuthenticator')
   }
   const { error } = await client.auth.mfa.challengeAndVerify({ factorId: id, code })
   if (error) {
     throw new Error(/invalid|expired|incorrect/i.test(error.message)
-      ? 'That code is not right or has expired. Enter the newest 6-digit code from your app.'
-      : `Could not confirm the code: ${error.message}`)
+      ? say('failCodeWrong')
+      : `${say('failConfirmCode')}: ${error.message}`)
   }
 }
 
@@ -600,7 +614,7 @@ async function uploadReportPhoto(userId, original) {
 
   if (error) {
     await failIfSessionEnded(error)
-    throw new Error(`Could not upload the photo: ${error.message}`)
+    throw localError('failUploadPhoto', error.message)
   }
 
   return path
@@ -675,17 +689,17 @@ export async function submitIncidentReport({
   }
   // The new categories need the report categories migration.
   if (error?.code === '23514' && /report_type/.test(error.message)) {
-    throw new Error('This kind of report is not accepted yet. Choose "Others" and describe it, or call MDRRMO Rescue at 0923 022 6973.')
+    throw localError('failReportTypeNotAccepted')
   }
 
   if (error) {
     await failIfSessionEnded(error)
-    throw new Error(`Could not submit incident report: ${error.message}`)
+    throw localError('failSubmitReport', error.message)
   }
   // The location check drops reports with an impossible position without an
   // error (so it can still record the problem), which leaves nothing returned.
   if (!data?.length) {
-    throw new Error('This report was blocked by the location check: the position is outside Santa Maria or too far from your last report. Pin the location on the map instead. In an emergency, use SOS or call MDRRMO Rescue at 0923 022 6973.')
+    throw localError('failLocationBlocked')
   }
   // Signed in the background: the report is already delivered, and an unsigned
   // report only shows as "Not signed" to staff.
@@ -733,7 +747,7 @@ export async function verifyReports(ids) {
     const { data, error } = await requireClient().functions.invoke('report-integrity', {
       body: { action: 'verify', ids: ids.slice(start, start + 300) },
     })
-    if (error) throw new Error(`Could not check report signatures: ${error.message}`)
+    if (error) throw localError('failCheckSignatures', error.message)
     Object.assign(statuses, data.statuses)
   }
   return statuses
@@ -753,10 +767,29 @@ async function loadMyReports(userId) {
     .limit(20))
 
   if (error) {
-    throw new Error(`Could not load your reports: ${error.message}`)
+    throw localError('failLoadYourReports', error.message)
   }
 
   return data
+}
+
+// The person's open SOS sent at or after `since` (an ISO time), or null. Used
+// before sending an SOS again after no answer came back: the first one may
+// have arrived, and a second would only be a duplicate. Never read from the
+// offline cache: only the server can say whether it arrived.
+export async function findMyOpenSosSince(since) {
+  const userId = await currentUserId()
+  const { data, error } = await requireClient()
+    .from('incident_reports')
+    .select('id, created_at, latitude')
+    .eq('reporter_id', userId)
+    .eq('report_type', 'SOS')
+    .in('status', ['Pending', 'Verified'])
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
+    .limit(1)
+  if (error) throw error
+  return data?.[0] ?? null
 }
 
 // Citizens can withdraw a report while it is still waiting for review.
@@ -769,10 +802,10 @@ export async function withdrawIncidentReport(reportId) {
     .select('id')
 
   if (error) {
-    throw new Error(`Could not withdraw the report: ${error.message}`)
+    throw localError('failWithdrawReport', error.message)
   }
   if (!data.length) {
-    throw new Error('This report was already reviewed, so it can no longer be withdrawn.')
+    throw localError('failAlreadyReviewed')
   }
 }
 
@@ -780,7 +813,7 @@ export async function getReportPhotoUrl(path) {
   const { data, error } = await requireClient().storage.from(PHOTO_BUCKET).createSignedUrl(path, 3600)
 
   if (error) {
-    throw new Error(`Could not load the photo: ${error.message}`)
+    throw localError('failLoadPhoto', error.message)
   }
 
   return data.signedUrl
@@ -793,7 +826,7 @@ export async function getIncidentReports() {
     .order('created_at', { ascending: false }))
 
   if (error) {
-    throw new Error(`Could not load incident reports: ${error.message}`)
+    throw localError('failLoadReports', error.message)
   }
 
   return data
@@ -811,7 +844,7 @@ async function loadRescuerIncidentReports() {
     .order('created_at', { ascending: false }))
 
   if (error) {
-    throw new Error(`Could not load verified incident reports: ${error.message}`)
+    throw localError('failLoadVerifiedReports', error.message)
   }
 
   return data
@@ -826,7 +859,7 @@ export async function updateIncidentReport(reportId, changes) {
     .single())
 
   if (error) {
-    throw new Error(`Could not update incident report: ${error.message}`)
+    throw localError('failUpdateReport', error.message)
   }
 
   requestPush('report', reportId)
@@ -868,7 +901,7 @@ async function getIncidentReport(reportId) {
     .select(columns)
     .eq('id', reportId)
     .single())
-  if (error) throw new Error(`Could not load the call: ${error.message}`)
+  if (error) throw localError('failLoadCall', error.message)
   return data
 }
 
@@ -903,7 +936,7 @@ const isMissingTable = (error) => error?.code === '42P01' || error?.code === 'PG
 // ---------------------------------------------------------------------------
 async function callTrustRpc(name, args) {
   const { data, error } = await requireClient().rpc(name, args)
-  if (error?.code === 'PGRST202') throw new Error('This needs the latest database update. Ask an admin to run it.')
+  if (error?.code === 'PGRST202') throw localError('failNeedsUpdate')
   if (error) {
     await failIfSessionEnded(error)
     throw new Error(error.message)
@@ -923,7 +956,7 @@ export async function getMyStanding() {
   const failed = answers.find((answer) => answer.error)
   if (failed) {
     if (isMissingTable(failed.error)) return null
-    throw new Error(`Could not load your account standing: ${failed.error.message}`)
+    throw localError('failLoadYourStanding', failed.error.message)
   }
   const [restriction, violations, appeals, settings] = answers.map((answer) => answer.data)
   return { restriction, violations, appeals, settings }
@@ -945,14 +978,14 @@ export async function getAccountStanding() {
   const failed = answers.find((answer) => answer.error)
   if (failed) {
     if (isMissingTable(failed.error)) return null
-    throw new Error(`Could not load account standing: ${failed.error.message}`)
+    throw localError('failLoadStanding', failed.error.message)
   }
   const [restrictions, violations, appeals, audit, settings] = answers.map((answer) => answer.data)
   const ids = [...new Set([...restrictions, ...violations, ...appeals].map((row) => row.user_id))]
   let people = []
   if (ids.length) {
     const { data, error } = await client.from('profiles').select('id, display_name, role, barangay, phone').in('id', ids.slice(0, 300))
-    if (error) throw new Error(`Could not load account names: ${error.message}`)
+    if (error) throw localError('failLoadNames', error.message)
     people = data
   }
   return { restrictions, violations, appeals, audit, settings, people }
@@ -972,7 +1005,7 @@ export async function getRescuerActions(days = 30) {
   if (error?.code === 'PGRST202') return null
   if (error) {
     await failIfSessionEnded(error)
-    throw new Error(`Could not load rescuer actions: ${error.message}`)
+    throw localError('failLoadRescuerActions', error.message)
   }
   return data ?? []
 }
@@ -988,7 +1021,7 @@ export async function getRescuerStatuses() {
   // Before the rescuer accountability migration there is no seen_at.
   if (isMissingColumn(error)) ({ data, error } = await requireClient().from('rescuer_status').select('rescuer_id, availability, updated_at'))
   if (isMissingTable(error)) return []
-  if (error) throw new Error(`Could not load team availability: ${error.message}`)
+  if (error) throw localError('failLoadAvailability', error.message)
   return data
 }
 
@@ -1005,10 +1038,10 @@ export async function setMyAvailability(availability) {
     .upsert({ rescuer_id: await currentUserId(), availability })
     .select('rescuer_id, availability, updated_at')
     .single()
-  if (isMissingTable(error)) throw new Error('Availability needs the latest database update. Ask an admin to run it.')
+  if (isMissingTable(error)) throw localError('failAvailabilityNeedsUpdate')
   if (error) {
     await failIfSessionEnded(error)
-    throw new Error(`Could not change your availability: ${error.message}`)
+    throw localError('failChangeAvailability', error.message)
   }
   return data
 }
@@ -1022,7 +1055,7 @@ export async function getFieldNotes(reportIds) {
     .eq('action', 'Field note')
     .in('report_id', reportIds.slice(0, 200))
     .order('created_at', { ascending: true })
-  if (error) throw new Error(`Could not load field notes: ${error.message}`)
+  if (error) throw localError('failLoadFieldNotes', error.message)
   return data
 }
 
@@ -1035,14 +1068,14 @@ export async function getSosUpdates(reportIds) {
     .eq('action', 'SOS update')
     .in('report_id', reportIds.slice(0, 200))
     .order('created_at', { ascending: true })
-  if (error) throw new Error(`Could not load SOS updates: ${error.message}`)
+  if (error) throw localError('failLoadSosUpdates', error.message)
   // Only the person's updates ever show as theirs, whatever else comes back.
   return data.filter((row) => row.action === 'SOS update')
 }
 
 export async function addFieldNote(reportId, note) {
   const { error } = await requireClient().rpc('add_field_note', { call_id: reportId, note })
-  if (error?.code === 'PGRST202') throw new Error('Field notes need the latest database update. Ask an admin to run it.')
+  if (error?.code === 'PGRST202') throw localError('failFieldNotesNeedUpdate')
   if (error) {
     await failIfSessionEnded(error)
     throw new Error(error.message)
@@ -1053,7 +1086,7 @@ export async function addFieldNote(reportId, note) {
 // ("water is rising, we are on the roof"), read live by rescuers.
 export async function addSosUpdate(reportId, note) {
   const { error } = await requireClient().rpc('add_sos_update', { sos: reportId, note })
-  if (error?.code === 'PGRST202') throw new Error('SOS updates need the latest database update. Call MDRRMO Rescue instead.')
+  if (error?.code === 'PGRST202') throw localError('failSosUpdatesNeedUpdate')
   if (error) {
     await failIfSessionEnded(error)
     throw new Error(error.message)
@@ -1072,7 +1105,7 @@ export async function getSosMessages(reportIds) {
     .order('created_at', { ascending: true })
   if (error) {
     if (isMissingTable(error)) return null
-    throw new Error(`Could not load the messages: ${error.message}`)
+    throw localError('failLoadMessages', error.message)
   }
   const byReport = Object.fromEntries(reportIds.map((id) => [id, []]))
   data.forEach((row) => { byReport[row.report_id]?.push(row) })
@@ -1085,7 +1118,7 @@ export async function getSosMessages(reportIds) {
 export async function sendSosMessage(reportId, kind, body, photoFile = null) {
   const photo = photoFile ? await uploadReportPhoto(await currentUserId(), photoFile) : null
   const { error } = await requireClient().rpc('send_sos_message', { sos: reportId, kind, body, photo })
-  if (error?.code === 'PGRST202') throw new Error('Messages need the latest database update. Call MDRRMO Rescue instead.')
+  if (error?.code === 'PGRST202') throw localError('failMessagesNeedUpdate')
   if (error) {
     await failIfSessionEnded(error)
     throw new Error(error.message)
@@ -1103,19 +1136,17 @@ export async function getRescuerActivity() {
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(200)
-  if (error) throw new Error(`Could not load recent activity: ${error.message}`)
+  if (error) throw localError('failLoadActivity', error.message)
   return data
 }
 
 // Puts a call the rescuer can no longer handle back in the open queue.
-// Handing a call back needs a reason (rescuer accountability migration); an
-// older database only has the one-argument version.
-export async function releaseIncidentReport(reportId, reason = null) {
-  let { error } = await requireClient().rpc('release_incident_report', reason ? { report_id: reportId, reason } : { report_id: reportId })
-  if (error?.code === 'PGRST202' && reason) ({ error } = await requireClient().rpc('release_incident_report', { report_id: reportId }))
+// Handing a call back always needs a reason; admins see it in the activity log.
+export async function releaseIncidentReport(reportId, reason) {
+  const { error } = await requireClient().rpc('release_incident_report', { report_id: reportId, reason })
 
   if (error) {
-    throw new Error(`Could not hand back the call: ${error.message}`)
+    throw localError('failHandBack', error.message)
   }
   requestPush('report', reportId)
 }
@@ -1136,7 +1167,7 @@ export async function getSecurityFlags() {
     .limit(500)
 
   if (error) {
-    throw new Error(`Could not load security flags: ${error.message}`)
+    throw localError('failLoadFlags', error.message)
   }
 
   const userIds = [...new Set(flags.map((flag) => flag.user_id))]
@@ -1147,7 +1178,7 @@ export async function getSecurityFlags() {
     .in('id', userIds)
 
   if (peopleError) {
-    throw new Error(`Could not load flagged accounts: ${peopleError.message}`)
+    throw localError('failLoadFlagged', peopleError.message)
   }
 
   return { flags, people }
@@ -1157,7 +1188,7 @@ export async function clearSecurityFlags(userId) {
   const { error } = await requireClient().rpc('clear_security_flags', { flagged_user: userId })
 
   if (error) {
-    throw new Error(`Could not clear the flags: ${error.message}`)
+    throw localError('failClearFlags', error.message)
   }
 }
 
@@ -1165,7 +1196,7 @@ export async function clearSecurityFlags(userId) {
 // pass that on (then the network check is off).
 export async function getRequestCountry() {
   const { data, error } = await requireClient().rpc('request_country')
-  if (error) throw new Error(`Could not check the network country: ${error.message}`)
+  if (error) throw localError('failCheckCountry', error.message)
   return data
 }
 
@@ -1194,14 +1225,14 @@ export async function getAnalyticsData({ since = null, until }) {
   })
   let reports = await reportPages(`${ANALYTICS_REPORT_COLUMNS}, report_type_other`)
   if (isMissingColumn(reports.error)) reports = await reportPages(ANALYTICS_REPORT_COLUMNS)
-  if (reports.error) throw new Error(`Could not load reports for analytics: ${reports.error.message}`)
+  if (reports.error) throw localError('failLoadAnalyticsReports', reports.error.message)
 
   const events = await readAllPages(() => {
     let query = client.from('report_events').select('id, report_id, created_at').eq('action', 'Verified')
     if (since) query = query.gte('created_at', since)
     return query.order('created_at').order('id')
   })
-  if (events.error) throw new Error(`Could not load the activity log for analytics: ${events.error.message}`)
+  if (events.error) throw localError('failLoadAnalyticsLog', events.error.message)
   return { reports: reports.rows, events: events.rows }
 }
 
@@ -1213,7 +1244,7 @@ export async function getReportEvents(limit = 40) {
     .limit(limit)
 
   if (error) {
-    throw new Error(`Could not load the activity log: ${error.message}`)
+    throw localError('failLoadLog', error.message)
   }
 
   return data
@@ -1248,7 +1279,7 @@ export async function getAlerts() {
     }
 
     if (error) {
-      throw new Error(`Could not load alerts: ${error.message}`)
+      throw localError('failLoadAlerts', error.message)
     }
 
     return data
@@ -1285,7 +1316,7 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
     const { error: uploadError } = await requireClient().storage.from(ALERT_PHOTO_BUCKET).upload(photoPath, photo, { contentType: photo.type })
     if (uploadError) {
       await failIfSessionEnded(uploadError)
-      throw Object.assign(new Error(`Could not upload the photo: ${uploadError.message}`), { messageKey: 'alertPhotoUploadFailed' })
+      throw Object.assign(localError('failUploadPhoto', uploadError.message), { messageKey: 'alertPhotoUploadFailed' })
     }
   }
   const removePhoto = () => (photoPath ? requireClient().storage.from(ALERT_PHOTO_BUCKET).remove([photoPath]).catch(() => {}) : null)
@@ -1310,7 +1341,7 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
       throw Object.assign(new Error('Photos on alerts need the latest database update (the alert-photos migration). Remove the photo to send the alert now.'), { messageKey: 'alertPhotoNeedsUpdate' })
     }
     if (isMissingColumn(error)) {
-      throw new Error('Alerts of another type need the latest database update (the alert-types migration). Until it is run, choose one of the listed types.')
+      throw localError('failAlertTypesNeedUpdate')
     }
     // The database's alert limits (rescuers: 5 an hour, 20 a day; everyone: 10
     // in 10 minutes), shown in the person's language.
@@ -1319,7 +1350,7 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
         : /many alerts in the last few minutes/.test(error.message) ? 'alertLimitBurst'
           : null
     if (limitKey) throw Object.assign(new Error(error.message), { messageKey: limitKey })
-    throw new Error(`Could not publish alert: ${error.message}`)
+    throw localError('failPublishAlert', error.message)
   }
   requestPush('alert', data.id)
 }
@@ -1338,7 +1369,7 @@ export async function endAlert(alertId) {
     .select('id')
 
   if (error) {
-    throw new Error(`Could not end the alert: ${error.message}`)
+    throw localError('failEndAlert', error.message)
   }
   if (!data?.length) throw alertNotChanged('end')
 }
@@ -1348,7 +1379,7 @@ export async function deleteAlert(alertId, photoPath = null) {
   const { data, error } = await requireClient().from('alerts').delete().eq('id', alertId).select('id')
 
   if (error) {
-    throw new Error(`Could not delete the alert: ${error.message}`)
+    throw localError('failDeleteAlert', error.message)
   }
   if (!data?.length) throw alertNotChanged('delete')
   if (photoPath) await requireClient().storage.from(ALERT_PHOTO_BUCKET).remove([photoPath]).catch(() => {})
@@ -1358,7 +1389,7 @@ export async function deleteAlert(alertId, photoPath = null) {
 // get one).
 export async function getAlertPhotoUrl(path) {
   const { data, error } = await requireClient().storage.from(ALERT_PHOTO_BUCKET).createSignedUrl(path, 3600)
-  if (error) throw new Error(`Could not load the photo: ${error.message}`)
+  if (error) throw localError('failLoadPhoto', error.message)
   return data.signedUrl
 }
 
@@ -1371,7 +1402,6 @@ const CENTER_COLUMNS_BASE = 'id, name, location, latitude, longitude, capacity, 
 // (evacuation center details migration).
 const CENTER_COLUMNS = `${CENTER_COLUMNS_BASE}, classification, facility_type, barangay, contact_numbers, capacity_status, capacity_max, capacity_source, location_status, location_source, source, remarks, verification_notes, suggested_latitude, suggested_longitude`
 let centerColumns = CENTER_COLUMNS
-const CENTER_MIGRATION_NEEDED = 'Saving these center details needs the latest database update (the evacuation center details migration). Ask whoever manages LIGTAS to run it.'
 
 export async function getEvacuationCenters() {
   return withOfflineCache('evacuation-centers', async () => {
@@ -1383,7 +1413,7 @@ export async function getEvacuationCenters() {
     }
 
     if (error) {
-      throw new Error(`Could not load evacuation centers: ${error.message}`)
+      throw localError('failLoadCenters', error.message)
     }
 
     return data
@@ -1391,10 +1421,10 @@ export async function getEvacuationCenters() {
 }
 
 const centerSaveError = (error) => {
-  if (isMissingColumn(error)) return new Error(CENTER_MIGRATION_NEEDED)
-  if (error.code === '23505') return new Error('This facility is already listed in this barangay. Edit the existing record instead of adding it again.')
-  if (error.code === '23514' && /occupants/.test(error.message)) return new Error('There are more occupants than the capacity allows. Lower the occupants or raise the capacity.')
-  return new Error(`Could not save the evacuation center: ${error.message}`)
+  if (isMissingColumn(error)) return localError('failCenterNeedsUpdate')
+  if (error.code === '23505') return localError('failCenterDuplicate')
+  if (error.code === '23514' && /occupants/.test(error.message)) return localError('failCenterOverCapacity')
+  return localError('failSaveCenter', error.message)
 }
 
 // Saves a center from the full form: every detail is written.
@@ -1453,7 +1483,7 @@ export async function deleteEvacuationCenter(id) {
   const { error } = await requireClient().from('evacuation_centers').delete().eq('id', id)
 
   if (error) {
-    throw new Error(`Could not remove the evacuation center: ${error.message}`)
+    throw localError('failRemoveCenter', error.message)
   }
 }
 
@@ -1465,7 +1495,7 @@ export async function getMapPoints() {
       .order('created_at', { ascending: false })
 
     if (error) {
-      throw new Error(`Could not load map points: ${error.message}`)
+      throw localError('failLoadMapPoints', error.message)
     }
 
     return data
@@ -1480,7 +1510,7 @@ export async function addMapPoint({ name, pointType, severity, description = nul
     .single()
 
   if (error) {
-    throw new Error(`Could not save the map point: ${error.message}`)
+    throw localError('failSaveMapPoint', error.message)
   }
 
   return data
@@ -1490,7 +1520,7 @@ export async function deleteMapPoint(id) {
   const { error } = await requireClient().from('map_points').delete().eq('id', id)
 
   if (error) {
-    throw new Error(`Could not remove the map point: ${error.message}`)
+    throw localError('failRemoveMapPoint', error.message)
   }
 }
 
@@ -1511,7 +1541,7 @@ async function loadMyCheckin(userId) {
     .maybeSingle()
 
   if (error) {
-    throw new Error(`Could not load your check-in: ${error.message}`)
+    throw localError('failLoadCheckIn', error.message)
   }
 
   return data
@@ -1524,7 +1554,7 @@ export async function saveCheckin({ status, note = null, latitude = null, longit
     .upsert({ user_id: userId, status, note, latitude, longitude })
 
   if (error) {
-    throw new Error(`Could not save your check-in: ${error.message}`)
+    throw localError('failSaveCheckIn', error.message)
   }
   // Tells the person's family (if any); the database asks too.
   requestPush('checkin', userId)
@@ -1540,39 +1570,39 @@ export async function getMyFamily() {
   return withOfflineCache('family', async () => {
     const { data, error } = await requireClient().rpc('my_family')
     if (error?.code === 'PGRST202') return { unavailable: true }
-    if (error) throw new Error(`Could not load your family: ${error.message}`)
+    if (error) throw localError('failLoadFamily', error.message)
     return data ?? null
   })
 }
 
-async function familyCall(name, params, failure) {
+async function familyCall(name, params, failureKey) {
   const { data, error } = await requireClient().rpc(name, params)
   if (error) {
     await failIfSessionEnded(error)
-    throw new Error(error.message.startsWith('Could not') ? error.message : `${failure}: ${error.message}`)
+    throw new Error(error.message.startsWith('Could not') ? error.message : `${say(failureKey)}: ${error.message}`)
   }
   return data
 }
 
 export function createFamily() {
-  return familyCall('create_family', {}, 'Could not start a family')
+  return familyCall('create_family', {}, 'failStartFamily')
 }
 
 // 'joined', 'not-found' or 'full'.
 export function joinFamily(code) {
-  return familyCall('join_family', { join_code: code }, 'Could not join the family')
+  return familyCall('join_family', { join_code: code }, 'failJoinFamily')
 }
 
 export function leaveFamily() {
-  return familyCall('leave_family', {}, 'Could not leave the family')
+  return familyCall('leave_family', {}, 'failLeaveFamily')
 }
 
 export function removeFamilyMember(memberId) {
-  return familyCall('remove_family_member', { member: memberId }, 'Could not remove this person')
+  return familyCall('remove_family_member', { member: memberId }, 'failRemovePerson')
 }
 
 export function renewFamilyCode() {
-  return familyCall('renew_family_code', {}, 'Could not make a new code')
+  return familyCall('renew_family_code', {}, 'failNewCode')
 }
 
 export async function getCheckins() {
@@ -1581,7 +1611,7 @@ export async function getCheckins() {
     .select('user_id, status, updated_at')
 
   if (error) {
-    throw new Error(`Could not load check-ins: ${error.message}`)
+    throw localError('failLoadCheckIns', error.message)
   }
 
   return data
@@ -1593,7 +1623,7 @@ export async function shareRescuerLocation({ latitude, longitude, accuracy = nul
     .upsert({ rescuer_id: await currentUserId(), latitude, longitude, accuracy_m: accuracy })
 
   if (error) {
-    throw new Error(`Could not share your location: ${error.message}`)
+    throw localError('failShareLocation', error.message)
   }
 }
 
@@ -1604,7 +1634,7 @@ export async function stopSharingRescuerLocation() {
     .eq('rescuer_id', await currentUserId())
 
   if (error) {
-    throw new Error(`Could not stop sharing your location: ${error.message}`)
+    throw localError('failStopSharing', error.message)
   }
 }
 
@@ -1614,7 +1644,7 @@ export async function getRescuerLocations() {
     .select('rescuer_id, latitude, longitude, accuracy_m, updated_at')
 
   if (error) {
-    throw new Error(`Could not load team locations: ${error.message}`)
+    throw localError('failLoadTeamLocations', error.message)
   }
 
   return data
@@ -1631,7 +1661,7 @@ export async function getRescuerLocations() {
 // [{ rescuerId, name, photoUrl, role: 'lead' | 'backup', stage }].
 export async function getMySosTeams(reportId) {
   const { data, error } = await requireClient().rpc('my_sos_responder', { report: reportId })
-  if (error) throw new Error(`Could not load your rescuer: ${error.message}`)
+  if (error) throw localError('failLoadYourRescuer', error.message)
   return Promise.all((data ?? []).map(async (row) => {
     let photoUrl = null
     if (row.avatar_path) {
@@ -1652,7 +1682,7 @@ export async function getTrackedRescuerPositions(rescuerIds) {
     .from('rescuer_locations')
     .select('rescuer_id, latitude, longitude, accuracy_m, updated_at')
     .in('rescuer_id', rescuerIds)
-  if (error) throw new Error(`Could not load the rescuer's location: ${error.message}`)
+  if (error) throw localError('failLoadRescuerLocation', error.message)
   return Object.fromEntries((data ?? []).map(({ rescuer_id: id, ...position }) => [id, position]))
 }
 
@@ -1668,13 +1698,13 @@ export async function getBackupTeams(reportIds = null) {
   }
   const { data, error } = await query
   if (isMissingTable(error)) return null
-  if (error) throw new Error(`Could not load backup teams: ${error.message}`)
+  if (error) throw localError('failLoadBackupTeams', error.message)
   return data
 }
 
 async function callTeamsRpc(name, args) {
   const { error } = await requireClient().rpc(name, args)
-  if (error?.code === 'PGRST202') throw new Error('Backup teams need the latest database update. Ask an admin to run it.')
+  if (error?.code === 'PGRST202') throw localError('failBackupNeedsUpdate')
   if (error) {
     await failIfSessionEnded(error)
     throw new Error(error.message)
@@ -1695,14 +1725,14 @@ export async function isSosAcknowledged(reportId) {
     .eq('report_id', reportId)
     .eq('action', 'Acknowledged')
     .limit(1)
-  if (error) throw new Error(`Could not check your SOS: ${error.message}`)
+  if (error) throw localError('failCheckSos', error.message)
   return data.length > 0
 }
 
 // Records, once, that a rescuer or admin has had this SOS on screen.
 export async function acknowledgeReport(reportId) {
   const { error } = await requireClient().rpc('acknowledge_report', { report: reportId })
-  if (error) throw new Error(`Could not record that the report was seen: ${error.message}`)
+  if (error) throw localError('failRecordSeen', error.message)
 }
 
 // ---------------------------------------------------------------------------
@@ -1720,16 +1750,16 @@ async function uploadPriorityProof(userId, original) {
     try {
       file = await compressPhoto(original)
     } catch {
-      throw new Error('Choose a photo (JPEG or PNG) or a PDF of the proof.')
+      throw localError('failProofType')
     }
   }
   if (file.size > MAX_PROOF_BYTES) {
-    throw new Error('The proof is larger than 5 MB. Take a photo of it instead, or use a smaller PDF.')
+    throw localError('failProofTooBig')
   }
   const extension = { [PDF_TYPE]: 'pdf', 'image/png': 'png', 'image/webp': 'webp' }[file.type] ?? 'jpg'
   const path = `${userId}/${crypto.randomUUID()}.${extension}`
   const { error } = await requireClient().storage.from(PROOF_BUCKET).upload(path, file, { contentType: file.type || 'image/jpeg' })
-  if (error) throw new Error(`Could not upload the proof: ${error.message}`)
+  if (error) throw localError('failUploadProof', error.message)
   return path
 }
 
@@ -1739,12 +1769,44 @@ function removeProofs(paths) {
 }
 
 export async function getMyPriorityMembers() {
+  const userId = await currentUserId()
+  const load = (columns) => requireClient().from('priority_members').select(columns).eq('user_id', userId).order('created_at')
+  let { data, error } = await load(PRIORITY_COLUMNS)
+  // Before the household migration: the one category becomes the list of needs.
+  if (isMissingColumn(error)) {
+    ;({ data, error } = await load(PRIORITY_COLUMNS_OLD))
+    if (!error) data = data.map((member) => ({ ...member, relationship: null, birth_date: null, needs: ['pwd', 'pregnant'].includes(member.category) ? [member.category] : [] }))
+  }
+  if (error) throw localError('failLoadHousehold', error.message)
+  return data
+}
+
+// The household's home pin and landmark, or null (household migration).
+export async function getMyHousehold() {
   const { data, error } = await requireClient()
-    .from('priority_members')
-    .select(PRIORITY_COLUMNS)
-    .eq('user_id', await currentUserId())
-    .order('created_at')
-  if (error) throw new Error(`Could not load your household list: ${error.message}`)
+    .from('households')
+    .select('home_latitude, home_longitude, home_landmark, updated_at')
+    .eq('owner_id', await currentUserId())
+    .maybeSingle()
+  if (error) {
+    if (error.code === '42P01' || error.code === 'PGRST205') return null
+    throw localError('failLoadHousehold', error.message)
+  }
+  return data
+}
+
+// Saves the home pin and landmark (both optional; no pin clears it).
+export async function saveMyHousehold({ latitude = null, longitude = null, landmark = '' }) {
+  const client = requireClient()
+  const row = { home_latitude: latitude, home_longitude: longitude, home_landmark: landmark.trim() || null }
+  const userId = await currentUserId()
+  const { data: existing, error: readError } = await client.from('households').select('owner_id').eq('owner_id', userId).maybeSingle()
+  if (readError) throw localError('failSaveHousehold', readError.message)
+  const request = existing
+    ? client.from('households').update(row).eq('owner_id', userId)
+    : client.from('households').insert(row)
+  const { data, error } = await request.select('home_latitude, home_longitude, home_landmark, updated_at').single()
+  if (error) throw localError('failSaveHousehold', error.message)
   return data
 }
 
@@ -1758,18 +1820,20 @@ export async function answerPriorityQuestion(hasPriority) {
   if (error) throw new Error(error.message)
 }
 
-// Adds a person, or edits one (which sends it back for review). A new proof
-// replaces the old file once the entry is saved.
-export async function savePriorityMember({ id = null, category, fullName, birthYear, dueDate, details, proofFile, oldProofPath = null }) {
+// Adds a household member, or edits one (an edit makes a verified member
+// unverified again). A proof is optional; a new one replaces the old file once
+// the member is saved. Age categories come from the birth date or year.
+export async function savePriorityMember({ id = null, fullName, relationship = '', birthDate = '', birthYear = '', needs = [], dueDate = '', details = '', proofFile = null, oldProofPath = null }) {
   const client = requireClient()
   const userId = await currentUserId()
   const proofPath = proofFile ? await uploadPriorityProof(userId, proofFile) : oldProofPath
-  if (!proofPath) throw new Error('Add a photo or PDF of the proof.')
   const row = {
-    category,
     full_name: fullName.trim(),
-    birth_year: birthYear ? Number(birthYear) : null,
-    due_date: category === 'pregnant' ? dueDate || null : null,
+    relationship: relationship || null,
+    birth_date: birthDate || null,
+    birth_year: birthDate ? Number(birthDate.slice(0, 4)) : birthYear ? Number(birthYear) : null,
+    needs,
+    due_date: needs.includes('pregnant') ? dueDate || null : null,
     details: details?.trim() || null,
     proof_path: proofPath,
   }
@@ -1787,21 +1851,21 @@ export async function savePriorityMember({ id = null, category, fullName, birthY
 
 export async function removePriorityMember(member) {
   const { error } = await requireClient().from('priority_members').delete().eq('id', member.id)
-  if (error) throw new Error(`Could not remove this person: ${error.message}`)
+  if (error) throw localError('failRemovePerson', error.message)
   removeProofs([member.proof_path])
 }
 
 // Withdraws consent: every entry and proof is deleted.
 export async function clearPriorityInformation() {
   const { data, error } = await requireClient().rpc('clear_priority_information')
-  if (error) throw new Error(`Could not remove the information: ${error.message}`)
+  if (error) throw localError('failRemoveInfo', error.message)
   removeProofs(data ?? [])
 }
 
 // Short-lived link, for the household or an admin checking the proof.
 export async function getPriorityProofUrl(path) {
   const { data, error } = await requireClient().storage.from(PROOF_BUCKET).createSignedUrl(path, 300)
-  if (error) throw new Error(`Could not open the proof: ${error.message}`)
+  if (error) throw localError('failOpenProof', error.message)
   return data.signedUrl
 }
 
@@ -1811,7 +1875,29 @@ export async function getPriorityReviewQueue() {
     .from('priority_members')
     .select(`${PRIORITY_COLUMNS}, household:profiles!priority_members_user_id_fkey(display_name, phone, barangay)`)
     .order('created_at')
-  if (error) throw new Error(`Could not load priority entries: ${error.message}`)
+  if (error) throw localError('failLoadPriority', error.message)
+  return data
+}
+
+// Admins: the household list (one row per household with its members,
+// counts, home pin, newest adjustment and open call). Each look is logged.
+export async function getStaffHouseholdList() {
+  const { data, error } = await requireClient().rpc('staff_household_list')
+  if (error) throw localError('failLoadHouseholds', error.message)
+  return data ?? []
+}
+
+// Admins: raise or lower a household on the priority list ('raised',
+// 'lowered') or put it back to automatic ('normal'), with a reason.
+export async function adjustHouseholdPriority(ownerId, level, reason) {
+  const { error } = await requireClient().rpc('adjust_household_priority', { household: ownerId, new_level: level, reason })
+  if (error) throw new Error(error.message)
+}
+
+// The household of a call, for the team on it (and admins). Logged.
+export async function getCallHousehold(reportId) {
+  const { data, error } = await requireClient().rpc('call_household', { call_id: reportId })
+  if (error) throw new Error(error.message)
   return data
 }
 
@@ -1822,7 +1908,7 @@ export async function reviewPriorityMember(id, status, note = null) {
     .eq('id', id)
     .select(PRIORITY_COLUMNS)
   if (error) throw new Error(error.message)
-  if (!data.length) throw new Error('Could not review this entry. Sign in again with your authenticator code.')
+  if (!data.length) throw localError('failReviewNeedsCode')
   return data[0]
 }
 

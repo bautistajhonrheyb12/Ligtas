@@ -49,7 +49,6 @@ import {
   LoadingCards,
   Logo,
   MapFullscreenButton,
-  OfflineBanner,
   ToastStack,
   directionsUrl,
   isCurrentAlert,
@@ -62,7 +61,6 @@ import {
   useFullscreenMap,
   useLivePosition,
   useAlertClock,
-  useOnlineStatus,
   useCoalesced,
   useRefreshOnReturn,
   useTabIndicator,
@@ -100,13 +98,14 @@ import { NotificationBell } from './rescuer/Notifications.jsx'
 import { AvailabilityPicker } from './rescuer/Availability.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
-import { AlertPhoto, AlertPhotoField, AlertTypeField, alertTypeProblem } from '../components/AlertFields.jsx'
+import { AlertPhoto, AlertPhotoField, AlertTypeField, ExpiryField, alertTypeProblem, expiryFor } from '../components/AlertFields.jsx'
 import { syncPush } from '../lib/push.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
 import { corroboration, incidentGroups } from '../lib/clusters.js'
 import { VERIFICATION_LABELS } from '../lib/verification.js'
 import { BARANGAYS } from '../lib/centers.js'
+import { MapLegend, staffLegend } from '../components/MapLegend.jsx'
 
 const nextStage = { Assigned: 'En route', 'En route': 'On scene', 'On scene': 'In progress' }
 const stageButton = { Assigned: ['rxOnTheWay', 'navigate'], 'En route': ['rxOnScene', 'pin'], 'On scene': ['rxRescueStarted', 'heart'] }
@@ -130,6 +129,10 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
   const mapRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const layerRef = useRef(null)
+  // Centers on their own layer, regrouped as the zoom changes (lib/map.js).
+  const centersLayerRef = useRef(null)
+  const drawCentersRef = useRef(() => {})
+  const [shown, setShown] = useState({ hazards: true, centers: true })
   const userLayerRef = useRef(null)
   const fittedCountRef = useRef(0)
   const userMovedRef = useRef(false)
@@ -140,6 +143,8 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     const map = createLigtasMap(mapRef.current, null, 13, { zoomPosition: 'topleft' })
     mapInstanceRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
+    centersLayerRef.current = L.layerGroup().addTo(map)
+    map.on('zoomend', () => drawCentersRef.current())
     // Kept apart so frequent location updates don't redraw every marker.
     userLayerRef.current = L.layerGroup().addTo(map)
     // Keep auto-framing new data until the person pans the map themselves.
@@ -148,6 +153,7 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     return () => {
       stopWatching()
       layerRef.current = null
+      centersLayerRef.current = null
       userLayerRef.current = null
       mapInstanceRef.current = null
       removeLigtasMap(map)
@@ -159,16 +165,22 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    drawMapPoints(layer, points, { lang })
-    drawEvacuationCenters(layer, centers, { labels: staffCenterLabels(lang) })
+    if (shown.hazards) drawMapPoints(layer, points, { lang })
     drawReports(layer, reports, { selectedId, onSelect: (report) => onSelectRef.current?.(report), lang })
+    drawCentersRef.current = () => {
+      const centersLayer = centersLayerRef.current
+      if (!centersLayer || !mapInstanceRef.current) return
+      centersLayer.clearLayers()
+      if (shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
+    }
+    drawCentersRef.current()
     const located = reports.filter((report) => report.latitude != null).map((report) => [report.latitude, report.longitude])
     const frame = located.length ? located : points.map((point) => [point.latitude, point.longitude])
     if (!userMovedRef.current && frame.length > fittedCountRef.current) {
       fitToContent(map, frame)
       fittedCountRef.current = frame.length
     }
-  }, [reports, points, centers, selectedId, lang])
+  }, [reports, points, centers, selectedId, lang, shown.hazards, shown.centers])
 
   // The selected call is brought into view where the call details do not
   // cover it: above them on phones, beside them on wider screens.
@@ -201,14 +213,14 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     </div>
     <div class="real-map" ref={mapRef} />
     {children}
-    <div class="map-legend">
-      <span><i class="legend-red" /> {t('rxLegendCritical')}</span>
-      <span><i class="legend-yellow" /> {t('rxLegendUrgent')}</span>
-      <span><i class="legend-blue" /> {t('rxLegendCall')}</span>
-      <span><i class="legend-priority" /> {t('rxLegendPriority')}</span>
-      <span><i class="legend-official" /> {t('legendOfficial')}</span>
-      <span><i class="legend-temporary" /> {t('legendTemporary')}</span>
-    </div>
+    <MapLegend
+      text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
+      groups={staffLegend(t, { reports, myPosition, points, centers })}
+      layers={[
+        { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
+        { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
+      ]}
+    />
   </section>
 }
 
@@ -218,7 +230,6 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   langRef.current = lang
   const tr = (key, vars) => translate(langRef.current, key, vars)
   const typeName = (report) => reportTypeLabel(report, langRef.current)
-  const isOnline = useOnlineStatus()
   const [toasts, pushToast, dismissToast] = useToasts()
   const [activeTab, setActiveTab] = useState('calls')
   const [myId, setMyId] = useState(null)
@@ -293,6 +304,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const [newAlertTypeOther, setNewAlertTypeOther] = useState('')
   // An optional photo for the new alert, ready to send (components/AlertFields.jsx).
   const [newAlertPhoto, setNewAlertPhoto] = useState(null)
+  // When the new alert ends: a rescuer's alert always ends (24 hours unless they choose).
+  const [newAlertExpiry, setNewAlertExpiry] = useState('24')
+  const [newAlertCustomEnd, setNewAlertCustomEnd] = useState('')
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -900,8 +914,10 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
     const typeProblem = alertTypeProblem(newAlertType, newAlertTypeOther, lang)
-    if (typeProblem) {
-      setAlertsError(typeProblem)
+    // Checked against the time of sending, as on the admin form.
+    const expiry = expiryFor(newAlertExpiry, newAlertCustomEnd, Date.now(), lang)
+    if (typeProblem || expiry.error) {
+      setAlertsError(typeProblem || expiry.error)
       return
     }
     setIsAlertSaving(true)
@@ -915,12 +931,15 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         message: formData.get('description').trim(),
         location: formData.get('location').trim(),
         targetRoles: ['citizen', 'rescuer'],
+        expiresAt: expiry.expiresAt,
         photo: newAlertPhoto,
       })
       setIsAlertFormOpen(false)
       setNewAlertType('Flood')
       setNewAlertTypeOther('')
       setNewAlertPhoto(null)
+      setNewAlertExpiry('24')
+      setNewAlertCustomEnd('')
       loadAlerts()
     } catch (error) {
       setAlertsError(error?.messageKey ? t(error.messageKey) : error instanceof Error ? error.message : tr('rxPublishFailed'))
@@ -1032,7 +1051,6 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     />}
 
     <div class="rx-main" id="rescuer-home">
-      <OfflineBanner isOnline={isOnline} label={t('offlineRescuer')} />
       {activeTab === 'calls' && <NotificationPrompt role="rescuer" lang={lang} />}
 
       {/* Never "All clear" when the calls simply could not be loaded. */}
@@ -1197,6 +1215,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             reports={reports}
             centers={centers}
             isTampered={integrity[selectedCall.id] === 'tampered'}
+            isOnCall={Boolean(myId && (selectedCall.assigned_to === myId || myBackupOn(selectedCall)))}
             actions={renderActions(selectedCall)}
             onClose={() => setSelectedCallId(null)}
             lang={lang}
@@ -1266,6 +1285,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           <label>{t('rxAlertTitle')}<input name="title" required minLength="2" maxLength="80" placeholder={t('rxAlertTitleExample')} /></label>
           <label>{t('rxSeverity')}<select name="severity" required value={newAlertSeverity} onChange={(event) => setNewAlertSeverity(event.currentTarget.value)}><option value="Low">{t('sevLow')}</option><option value="Moderate">{t('sevModerate')}</option><option value="High">{t('sevHigh')}</option></select></label>
           <label>{t('rxLocation')}<input name="location" required minLength="2" maxLength="160" placeholder={t('rxLocationExample')} /></label>
+          <ExpiryField choice={newAlertExpiry} onChoiceChange={(value) => { setNewAlertExpiry(value); setAlertsError('') }} custom={newAlertCustomEnd} onCustomChange={(value) => { setNewAlertCustomEnd(value); setAlertsError('') }} allowNoEnd={false} lang={lang} />
           <label>{t('rxDetails')}<textarea name="description" required maxLength="1000" rows="4" placeholder={t('rxDetailsExample')} /></label>
           <AlertPhotoField file={newAlertPhoto} onChange={(value) => { setNewAlertPhoto(value); setAlertsError('') }} disabled={isAlertSaving} lang={lang} />
           {alertsError && <p class="form-error" role="alert">{alertsError}</p>}

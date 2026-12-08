@@ -192,7 +192,7 @@ export async function requestRoutes({ origin, destination, mode = 'auto', avoid 
       body: JSON.stringify(body),
       signal: timeout.signal,
     })
-  } catch (error) {
+  } catch {
     if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
     throw new RoutingError('offline', timeout.signal.aborted
       ? 'The routing service took too long to answer. Check your connection and try again.'

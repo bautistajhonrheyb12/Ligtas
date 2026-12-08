@@ -44,7 +44,7 @@ export const TOURS = {
     },
     {
       // The bar above the tabs on phones, the top of the panel on larger screens.
-      target: '.sos-quick, .sos-trigger',
+      target: '.sos-quick, .sos-peek, .sos-trigger',
       prepare: 'home',
       icon: 'sos',
       title: { en: 'SOS: when your life is in danger', tl: 'SOS: kapag nasa panganib ang buhay mo' },
@@ -90,8 +90,8 @@ export const TOURS = {
       icon: 'grid',
       title: { en: 'The tabs', tl: 'Ang mga tab' },
       body: {
-        en: 'Map: this home screen. Alerts: warnings from MDRRMO. My reports: what happened to the reports you sent. Prepare: your safety check-in, hotlines, your family, priority rescue, a go-bag checklist and safety tips.',
-        tl: 'Mapa: ang home screen na ito. Alerto: mga babala mula sa MDRRMO. Aking ulat: ang nangyari sa mga ulat na ipinadala mo. Maghanda: mga hotline, ang pamilya mo, priority rescue, go-bag checklist at payo sa kaligtasan.',
+        en: 'Map: this home screen. Alerts: warnings from MDRRMO. My reports: what happened to the reports you sent. Prepare: your safety check-in, hotlines, a go-bag checklist and safety tips. Your household (family and who needs help first) is in your profile picture → My household.',
+        tl: 'Mapa: ang home screen na ito. Alerto: mga babala mula sa MDRRMO. Aking ulat: ang nangyari sa mga ulat na ipinadala mo. Maghanda: ang safety check-in, mga hotline, go-bag checklist at payo sa kaligtasan. Ang sambahayan mo (pamilya at sino ang uunahin) ay nasa larawan ng profile → Aking sambahayan.',
       },
     },
     {
@@ -281,8 +281,8 @@ export const TOURS = {
       icon: 'grid',
       title: { en: 'Pages', tl: 'Mga pahina' },
       body: {
-        en: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority rescue proofs, Analytics, and Security (warnings, confirmed false reports, appeals and rescuer actions to review). Red numbers show what needs attention.',
-        tl: 'Dashboard, Mga ulat na susuriin, Alerto, mga marka sa Mapa, Mga center (evacuation center), Mga team (rescue team), mga patunay para sa Priority rescue, Analytics, at Seguridad (mga babala, kumpirmadong pekeng ulat, apela at mga aksyon ng rescuer na susuriin). Ipinapakita ng pulang numero ang kailangang asikasuhin.',
+        en: 'Dashboard, Reports to verify, Alerts, Map points, evacuation Centers, rescue Teams, Priority (the household rescue list and optional proofs), Analytics, and Security (warnings, confirmed false reports, appeals and rescuer actions to review). Red numbers show what needs attention.',
+        tl: 'Dashboard, Mga ulat na susuriin, Alerto, mga marka sa Mapa, Mga center (evacuation center), Mga team (rescue team), Priority (listahan ng mga sambahayang uunahin at mga opsyonal na patunay), Analytics, at Seguridad (mga babala, kumpirmadong pekeng ulat, apela at mga aksyon ng rescuer na susuriin). Ipinapakita ng pulang numero ang kailangang asikasuhin.',
       },
     },
     {

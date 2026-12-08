@@ -183,14 +183,19 @@ export function useSosTracking({ reports }) {
   // such, no time) until the service answers or when it cannot; and, while the
   // rescuer's position is old or missing, the last road route kept on the map
   // (drawn faded, with no numbers: they would be guesses).
-  const straightLine = usable && { distanceM: distanceM([position.latitude, position.longitude], [citizen.latitude, citizen.longitude]), durationS: null, coords: null, straight: true }
+  // A time to arrive is only given from a live position while this phone is
+  // online: from a position minutes old (or with no new ones coming in) it
+  // would be a guess. The distance is then labelled as from the last known
+  // position (lastKnown), and "nearby" is not said from an old position.
+  const isLiveFix = freshness.state === 'live' && isOnline
+  const straightLine = usable && { distanceM: distanceM([position.latitude, position.longitude], [citizen.latitude, citizen.longitude]), durationS: null, coords: null, straight: true, lastKnown: !isLiveFix }
   const keptRoute = route?.coords && route.rescuerId === primaryId ? route : null
   const shownRoute = mode !== 'tracking' ? null
-    : ahead ? { distanceM: ahead.remainingM + (offRoute ? ahead.offRouteM : 0), durationS: ahead.remainingS, coords: ahead.coords, straight: false, old: false }
+    : ahead ? { distanceM: ahead.remainingM + (offRoute ? ahead.offRouteM : 0), durationS: isLiveFix ? ahead.remainingS : null, coords: ahead.coords, straight: false, old: false, lastKnown: !isLiveFix }
       : usable ? straightLine
-        : keptRoute ? { distanceM: null, durationS: null, coords: keptRoute.coords, straight: false, old: true }
+        : keptRoute ? { distanceM: null, durationS: null, coords: keptRoute.coords, straight: false, old: true, lastKnown: true }
           : null
-  const status = mode === 'resolved' ? 'completed' : open ? trackingStatus(open, usable ? shownRoute?.distanceM ?? null : null) : null
+  const status = mode === 'resolved' ? 'completed' : open ? trackingStatus(open, usable && isLiveFix ? shownRoute?.distanceM ?? null : null) : null
 
   return {
     mode,

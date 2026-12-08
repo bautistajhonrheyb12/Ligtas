@@ -4,6 +4,7 @@ import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 import { Icon, LoadingCards, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { sosTimeline } from '../../lib/sosTracking.js'
+import { isStaleQueued } from '../../lib/offlineQueue.js'
 
 const statusKey = { Pending: 'statusPending', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
 
@@ -53,7 +54,7 @@ function WithdrawButton({ t, onWithdraw }) {
   </ConfirmAction>
 }
 
-export function MyReports({ t, lang, reports, queued, loading, error, onRetry, onWithdraw }) {
+export function MyReports({ t, lang, reports, queued, loading, error, onRetry, onWithdraw, onSendQueued, onDeleteQueued }) {
   // "Others" reports show what the resident wrote, e.g. "Others: Gas leak".
   const typeName = (type, other) => {
     const name = t('types')[type] ?? type
@@ -66,12 +67,28 @@ export function MyReports({ t, lang, reports, queued, loading, error, onRetry, o
     <div class="my-report-list">
       {queued.map((report) => {
         const style = reportTypeStyle(report.reportType)
-        return <article class={`my-report rx-tone--${style.tone} is-queued`} key={report.queuedAt}>
+        // Old saved reports are not sent by themselves (lib/offlineQueue.js).
+        const isOld = isStaleQueued(report)
+        return <article class={`my-report rx-tone--${style.tone} is-queued${isOld ? ' is-held' : ''}`} key={report.queuedAt}>
           <div class="my-report-top">
             <span class="my-report-icon"><Icon name={style.icon} size={18} /></span>
-            <div><strong>{typeName(report.reportType, report.reportTypeOther)}</strong><small>{report.location}</small></div>
-            <span class="my-report-status my-report-status--queued"><Icon name="wifiOff" size={13} /> {t('statusQueued')}</span>
+            <div><strong>{typeName(report.reportType, report.reportTypeOther)}</strong><small>{report.location}{report.queuedAt ? ` · ${t('queuedSavedAt', { time: timeAgo(report.queuedAt, lang).toLowerCase() })}` : ''}</small></div>
+            <span class="my-report-status my-report-status--queued"><Icon name={isOld ? 'clock' : 'wifiOff'} size={13} /> {t(isOld ? 'statusHeld' : 'statusQueued')}</span>
           </div>
+          {isOld && <>
+            <p class="my-report-note">{t('queuedHeldNote')}</p>
+            <div class="my-report-actions">
+              <button type="button" class="my-report-send" onClick={() => onSendQueued?.(report)}><Icon name="send" size={14} /> {t('queuedSendNow')}</button>
+              <ConfirmAction class="my-report-withdraw" onConfirm={() => onDeleteQueued?.(report)} ask={{
+                title: t('queuedDeleteTitle'),
+                message: t('queuedDeleteText'),
+                confirmLabel: t('queuedDelete'),
+                cancelLabel: t('cancel'),
+                tone: 'warning',
+                icon: 'trash',
+              }}><Icon name="trash" size={14} /> {t('queuedDelete')}</ConfirmAction>
+            </div>
+          </>}
         </article>
       })}
       {!loading && reports.map((report) => {

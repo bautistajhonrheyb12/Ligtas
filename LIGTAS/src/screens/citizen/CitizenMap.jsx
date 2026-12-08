@@ -1,12 +1,14 @@
-import { useEffect, useRef } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import { Icon } from '../../lib/ui.jsx'
 import { centerMapLabels } from '../../components/CentersDirectory.jsx'
+import { MapLegend, SAMPLES, placeGroups } from '../../components/MapLegend.jsx'
 import { freshnessText, initialsOf } from './SosTracking.jsx'
 import {
   AREA_EDGE,
   createLigtasMap,
   createRescuerMarker,
+  isRoughFix,
   drawEvacuationCenters,
   drawMapPoints,
   drawRoute,
@@ -48,7 +50,7 @@ function overlayPadding(container) {
   const box = restingBox(container)
   const header = restingBox(document.querySelector('.citizen-ui > .citizen-header'))
   const sheet = restingBox(document.querySelector('.citizen-ui .citizen-sheet'))
-  const legend = restingBox(container.parentElement?.querySelector('.map-legend'))
+  const legend = restingBox(container.parentElement?.querySelector('.map-legend .map-key-bar') ?? container.parentElement?.querySelector('.map-legend'))
   let top = AREA_EDGE
   let right = AREA_EDGE
   let bottom = AREA_EDGE
@@ -78,13 +80,21 @@ function refit(map, container, wholeTown) {
   refitArea(map, overlayPadding(container), wholeTown)
 }
 
-export function CitizenMap({ points, centers, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, t, lang = 'en', onNavigateCenter, onCenterDetails, tracking = null }) {
+// isSheetOpen: the panel is pulled up over the map (on phones the key then
+// steps aside instead of hiding under it).
+export function CitizenMap({ points, centers, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, isSheetOpen = false, t, lang = 'en', onNavigateCenter, onCenterDetails, tracking = null }) {
   // The popup buttons always call the latest handlers.
   const centerActionsRef = useRef({})
   centerActionsRef.current = { navigate: onNavigateCenter, details: onCenterDetails }
   const mapRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const layerRef = useRef(null)
+  // Evacuation centers on their own layer: redrawn as the zoom changes, since
+  // nearby centers are grouped when zoomed out (lib/map.js clusterCenters).
+  const centersLayerRef = useRef(null)
+  const drawCentersRef = useRef(() => {})
+  // Map layers the person switched off in the map key (for this visit only).
+  const [shown, setShown] = useState({ hazards: true, centers: true })
   const userLayerRef = useRef(null)
   const trackLayerRef = useRef(null)
   const framedSosRef = useRef(null)
@@ -104,6 +114,8 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     frameArea(map, overlayPadding(container))
     mapInstanceRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
+    centersLayerRef.current = L.layerGroup().addTo(map)
+    map.on('zoomend', () => drawCentersRef.current())
     // Kept apart so frequent location updates don't redraw every marker.
     userLayerRef.current = L.layerGroup().addTo(map)
     // The rescuer coming to the person's open SOS, the route and the SOS spot.
@@ -114,6 +126,7 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     return () => {
       stopWatching()
       layerRef.current = null
+      centersLayerRef.current = null
       userLayerRef.current = null
       trackLayerRef.current = null
       trackPartsRef.current.teams.forEach((marker) => cancelAnimationFrame(marker.ligtas?.frame ?? 0))
@@ -139,15 +152,23 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    drawMapPoints(layer, points, { lang })
-    drawEvacuationCenters(layer, centers, {
-      labels: centerMapLabels(t, lang),
-      actions: [
-        { key: 'navigate', label: t('navigate'), icon: 'navigate', run: (center) => centerActionsRef.current.navigate?.(center) },
-        { key: 'details', label: t('centerDetails'), run: (center) => centerActionsRef.current.details?.(center) },
-      ],
-    })
-  }, [points, centers, lang])
+    if (shown.hazards) drawMapPoints(layer, points, { lang })
+    drawCentersRef.current = () => {
+      const centersLayer = centersLayerRef.current
+      if (!centersLayer || !mapInstanceRef.current) return
+      centersLayer.clearLayers()
+      if (!shown.centers) return
+      drawEvacuationCenters(centersLayer, centers, {
+        map: mapInstanceRef.current,
+        labels: centerMapLabels(t, lang),
+        actions: [
+          { key: 'navigate', label: t('navigate'), icon: 'navigate', run: (center) => centerActionsRef.current.navigate?.(center) },
+          { key: 'details', label: t('centerDetails'), run: (center) => centerActionsRef.current.details?.(center) },
+        ],
+      })
+    }
+    drawCentersRef.current()
+  }, [points, centers, lang, shown.hazards, shown.centers])
 
   useEffect(() => {
     const map = mapInstanceRef.current
@@ -170,7 +191,7 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
   // the person are framed once per SOS, when its tracking starts; after that
   // the person can move the map freely ("Show the rescuer" frames them again).
   const trackingMode = tracking?.mode === 'tracking' || tracking?.mode === 'waiting' ? tracking.mode : null
-  const isShown = (freshness) => freshness?.state === 'live' || freshness?.state === 'stale'
+  const isShown = (freshness) => freshness?.state === 'live' || freshness?.state === 'stale' || freshness?.state === 'lost'
   useEffect(() => {
     const map = mapInstanceRef.current
     const layer = trackLayerRef.current
@@ -202,8 +223,9 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
       parts.sos = null
     }
 
-    // The teams with a recent position: the main one and any others coming.
-    // An old position is labelled in the panel, never shown on the map.
+    // The teams with a position: the main one and any others coming. A
+    // position more than ten minutes old stays on the map greyed out, labelled
+    // as the last known location (never shown as where the team is now).
     const teams = []
     if (responder && position && isShown(freshness)) teams.push({ id: responder.rescuerId, name: responder.name, photoUrl: responder.photoUrl, position, freshness })
     for (const team of tracking.otherTeams ?? []) {
@@ -262,15 +284,33 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     {canShowRescuer && <button type="button" class="map-locate map-find-rescuer" onClick={showRescuer} aria-label={t('trackShowRescuer')} title={t('trackShowRescuer')}>
       <Icon name="navigate" size={20} />
     </button>}
-    <div class="map-legend">
-      <span><i class="legend-red" /> {t('legendDanger')}</span>
-      <span><i class="legend-yellow" /> {t('legendClosed')}</span>
-      <span><i class="legend-official" /> {t('legendOfficial')}</span>
-      <span><i class="legend-temporary" /> {t('legendTemporary')}</span>
-      {userPosition && <span><i class="legend-blue" /> {t('legendYou')}</span>}
-      {trackingMode && <span><i class="legend-sos" /> {t('legendSosPoint')}</span>}
-      {trackingMode && tracking.position && (tracking.freshness.state === 'live' || tracking.freshness.state === 'stale') && <span><i class="legend-rescuer" /> {t('legendRescuer')}</span>}
-      <small class="map-credit">© OpenStreetMap contributors</small>
-    </div>
+    <MapLegend
+      text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
+      credit="© OpenStreetMap contributors"
+      isHidden={isSheetOpen}
+      groups={citizenLegend({ t, points, centers, userPosition, trackingMode, tracking, isShown })}
+      layers={[
+        { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
+        { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
+      ]}
+    />
   </div>
+}
+
+// What the key lists: only what can be on this map now (the SOS group only
+// while the person's SOS is open, closed centers only if there are any).
+function citizenLegend({ t, points, centers, userPosition, trackingMode, tracking, isShown }) {
+  const teamState = tracking?.freshness?.state
+  const hasTeam = trackingMode && Boolean(tracking?.position) && isShown(tracking?.freshness)
+  return [
+    trackingMode && { id: 'sos', title: t('legendGroupSos'), items: [
+      tracking?.citizen && { id: 'sos', sample: SAMPLES.sosPoint(), label: t('legendSosPoint') },
+      hasTeam && { id: 'team', sample: SAMPLES.rescuer(teamState === 'lost' ? 'lost' : teamState === 'stale' ? 'stale' : 'live'), label: teamState === 'lost' ? t('legendRescuerLastKnown') : t('legendRescuer') },
+      tracking?.route?.coords?.length > 1 && { id: 'route', sample: SAMPLES.route(Boolean(tracking.route.old)), label: tracking.route.old ? t('legendRouteOld') : t('legendRoute') },
+    ].filter(Boolean) },
+    ...placeGroups(t, { points, centers }),
+    userPosition && { id: 'you', title: t('legendGroupYou'), items: [
+      { id: 'you', sample: isRoughFix(userPosition.accuracy) ? SAMPLES.youRough() : SAMPLES.you(), label: isRoughFix(userPosition.accuracy) ? t('legendYouRough') : t('legendYou') },
+    ] },
+  ].filter(Boolean)
 }

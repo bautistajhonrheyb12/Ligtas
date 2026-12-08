@@ -1,0 +1,138 @@
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { Icon } from '../lib/ui.jsx'
+import { isRoughFix, pointStyles, reportMarkerColors } from '../lib/map.js'
+import { hasPin } from '../lib/centers.js'
+import { isPriorityHousehold } from '../lib/rescue.js'
+
+// The map key: a small "Legend" button that opens a grouped list of what is
+// on the map. Each sample is drawn with the map's own marker classes (or the
+// same colours), so it always looks like the marker it explains. Groups are
+// passed in by each map, which knows what it is showing right now.
+//
+//   groups: [{ id, title, items: [{ id, sample, label }] }]
+//   layers: optional switches [{ id, label, on, onToggle }]
+//   credit: the map data credit, kept visible beside the button.
+
+// Samples for the markers the maps share (lib/map.js).
+export const SAMPLES = {
+  point: (type) => <span class="map-key-dot" style={{ '--stroke': pointStyles[type].stroke, '--fill': pointStyles[type].fill }} />,
+  official: () => <span class="map-key-marker center-marker is-official"><span><Icon name="home" size={11} /></span></span>,
+  temporary: () => <span class="map-key-marker center-marker is-temporary"><span><Icon name="home" size={11} /></span></span>,
+  closedCenter: () => <span class="map-key-marker center-marker is-official is-closed"><span><Icon name="home" size={11} /></span></span>,
+  you: () => <span class="map-key-marker user-marker"><span /></span>,
+  youRough: () => <span class="map-key-marker user-marker is-approximate"><span /></span>,
+  sosPoint: () => <span class="map-key-marker sos-point-marker"><span /></span>,
+  rescuer: (state = 'live') => <span class={`map-key-marker rescuer-marker is-${state}`}><span class="rescuer-marker-face">RT</span></span>,
+  route: (old = false) => <svg class="map-key-line" viewBox="0 0 36 12" aria-hidden="true"><path class={`sos-route${old ? ' is-old' : ''}`} d="M3 6 H33" /></svg>,
+  report: (stroke, fill, { label = '', priority = false } = {}) => <span class={`map-key-marker report-marker${priority ? ' is-priority' : ''}`}><span style={{ '--stroke': stroke, '--fill': fill }}><b>{label}</b></span></span>,
+  searchArea: () => <span class="map-key-area" />,
+  team: (stale = false) => <span class={`map-key-marker team-marker${stale ? ' is-stale' : ''}`}><span>RT</span></span>,
+}
+
+// The groups shared by every map: hazards and evacuation centers, listing
+// only what is there (other information and closed centers when present).
+export function placeGroups(t, { points = [], centers = [] }) {
+  const pinned = centers.filter(hasPin)
+  return [
+    { id: 'hazards', title: t('legendGroupHazards'), items: [
+      { id: 'danger', sample: SAMPLES.point('Danger zone'), label: t('legendDanger') },
+      { id: 'closed', sample: SAMPLES.point('Closed road'), label: t('legendClosed') },
+      points.some((point) => point.point_type === 'Other info') && { id: 'info', sample: SAMPLES.point('Other info'), label: t('legendInfo') },
+    ].filter(Boolean) },
+    { id: 'centers', title: t('legendGroupCenters'), items: [
+      { id: 'official', sample: SAMPLES.official(), label: t('legendOfficial') },
+      { id: 'temporary', sample: SAMPLES.temporary(), label: t('legendTemporary') },
+      pinned.some((center) => !center.is_open) && { id: 'closed', sample: SAMPLES.closedCenter(), label: t('legendCenterClosed') },
+      pinned.length > 1 && { id: 'cluster', sample: <span class="map-key-marker center-cluster is-mixed"><span><b>3</b></span></span>, label: t('legendCluster') },
+    ].filter(Boolean) },
+  ]
+}
+
+// Rescuer and admin maps: the calls (by urgency, as drawn), teams for the
+// admin, the rescuer's own position, then hazards and centers.
+export function staffLegend(t, { reports = [], teams = null, myPosition = null, points = [], centers = [] }) {
+  const placed = reports.filter((report) => report.latitude != null)
+  const open = placed.filter((report) => report.status !== 'Resolved')
+  const pin = (priority, extra) => SAMPLES.report(reportMarkerColors[priority][0], reportMarkerColors[priority][1], extra)
+  return [
+    { id: 'calls', title: t('legendGroupCalls'), items: [
+      { id: 'critical', sample: pin('Critical'), label: t('legendCallCritical') },
+      { id: 'urgent', sample: pin('Urgent'), label: t('legendCallUrgent') },
+      { id: 'normal', sample: pin('Normal'), label: t('legendCallNormal') },
+      open.some(isPriorityHousehold) && { id: 'priority', sample: pin('Normal', { priority: true }), label: t('legendCallPriority') },
+      placed.some((report) => report.status === 'Resolved') && { id: 'resolved', sample: <span class="map-key-marker report-marker is-resolved"><span><b /></span></span>, label: t('legendCallResolved') },
+      open.some((report) => report.accuracy >= 10) && { id: 'area', sample: SAMPLES.searchArea(), label: t('legendSearchArea') },
+    ].filter(Boolean) },
+    teams && { id: 'teams', title: t('legendGroupTeams'), items: [
+      { id: 'team', sample: SAMPLES.team(), label: t('legendTeam') },
+      teams.some((team) => Date.now() - new Date(team.updated_at).getTime() > 10 * 60000) && { id: 'stale', sample: SAMPLES.team(true), label: t('legendTeamStale') },
+    ].filter(Boolean) },
+    myPosition && { id: 'you', title: t('legendGroupYou'), items: [
+      { id: 'you', sample: isRoughFix(myPosition.accuracy) ? SAMPLES.youRough() : SAMPLES.you(), label: isRoughFix(myPosition.accuracy) ? t('legendYouRough') : t('legendYou') },
+    ] },
+    ...placeGroups(t, { points, centers }),
+  ].filter(Boolean)
+}
+
+export function MapLegend({ groups, layers = [], credit = '', text, isHidden = false }) {
+  const [isOpen, setIsOpen] = useState(false)
+  // The list never reaches past the top of the map (or under the citizen
+  // header): it scrolls inside the room above the button instead.
+  const [room, setRoom] = useState(null)
+  const rootRef = useRef(null)
+  const panelId = useRef(`map-key-${Math.random().toString(36).slice(2, 8)}`).current
+  // Escape or a tap on the map closes it.
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const onKey = (event) => { if (event.key === 'Escape') setIsOpen(false) }
+    const onPointer = (event) => { if (!rootRef.current?.contains(event.target)) setIsOpen(false) }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPointer)
+    }
+  }, [isOpen])
+  useEffect(() => { if (isHidden) setIsOpen(false) }, [isHidden])
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const measure = () => {
+      const bar = rootRef.current?.querySelector('.map-key-bar')
+      if (!bar) return
+      const map = rootRef.current.closest('.ops-map-frame, .citizen-map-shell')?.querySelector('.real-map')
+      const header = rootRef.current.closest('.citizen-map-shell') ? document.querySelector('.citizen-ui > .citizen-header') : null
+      const top = Math.max(map?.getBoundingClientRect().top ?? 0, header?.getBoundingClientRect().bottom ?? 0, 0)
+      setRoom(Math.max(120, Math.floor(bar.getBoundingClientRect().top - top - 14)))
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [isOpen])
+  const shown = groups.filter((group) => group.items.length > 0)
+
+  return <div ref={rootRef} class={`map-legend map-key${isOpen ? ' is-open' : ''}${isHidden ? ' is-hidden' : ''}`}>
+    {isOpen && <div class="map-key-panel" id={panelId} role="region" aria-label={text.title} style={room ? { maxHeight: `min(56vh, 460px, ${room}px)` } : undefined}>
+      {shown.map((group) => <section class="map-key-group" key={group.id}>
+        <h4>{group.title}</h4>
+        <ul>
+          {group.items.map((item) => <li key={item.id}><span class="map-key-sample" aria-hidden="true">{item.sample}</span><span>{item.label}</span></li>)}
+        </ul>
+      </section>)}
+      {layers.length > 0 && <section class="map-key-group map-key-layers">
+        <h4>{text.layers}</h4>
+        {layers.map((layer) => <label key={layer.id} class="map-key-switch">
+          <input type="checkbox" checked={layer.on} onChange={() => layer.onToggle(!layer.on)} />
+          <span>{layer.label}</span>
+        </label>)}
+      </section>}
+    </div>}
+    <div class="map-key-bar">
+      <button type="button" class="map-key-toggle" aria-expanded={isOpen} aria-controls={isOpen ? panelId : undefined} onClick={() => setIsOpen((open) => !open)}>
+        <Icon name="layers" size={16} />
+        <span>{text.title}</span>
+        {layers.some((layer) => !layer.on) && <b class="map-key-hidden-count" aria-label={text.someHidden}>{layers.filter((layer) => !layer.on).length}</b>}
+      </button>
+      {credit && <small class="map-credit">{credit}</small>}
+    </div>
+  </div>
+}

@@ -6,6 +6,7 @@
 import { distanceKm } from './ui.jsx'
 import { translate } from './i18n.js'
 import { DEFAULT_CHECK_FILTERS, matchesCheckFilters } from './verification.js'
+import { priorityPeopleOf } from './priority.js'
 
 // Pending (verified, no team yet) → Accepted → En route → On scene → Resolved.
 // The label here is English; stepLabel() gives it in the person's language.
@@ -61,13 +62,14 @@ export const AVAILABILITY = [
 ]
 export const availabilityOf = (statuses, rescuerId) => statuses.find((status) => status.rescuer_id === rescuerId) ?? null
 
-// Most urgent first. Within the same priority: households with verified
-// priority people (PWD, pregnant, senior citizen, child), then any other
-// vulnerable people, then the call waiting longest.
+// Most urgent first. Within the same priority: households with more priority
+// people (bedridden, limited mobility, PWD, pregnant, infant, senior citizen,
+// child; declared by the household, verified or not: help never waits for a
+// proof), then any other vulnerable people, then the call waiting longest.
 const priorityRank = { Critical: 0, Urgent: 1, Normal: 2 }
 export function byUrgency(a, b) {
   return (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2)
-    || (b.priority_needs?.length ?? 0) - (a.priority_needs?.length ?? 0)
+    || priorityPeopleOf(b) - priorityPeopleOf(a)
     || Number(b.vulnerable_people) - Number(a.vulnerable_people)
     || new Date(a.created_at) - new Date(b.created_at)
 }

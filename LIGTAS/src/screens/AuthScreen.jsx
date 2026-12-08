@@ -441,7 +441,7 @@ onInput={(e) => setEmail(e.currentTarget.value)}
 <div class="input-icon">
 
 <img
-    src="/icons/lock.png" width="26" height="26"
+    src="/icons/lock.svg" width="26" height="26"
     alt=""
 />
 
@@ -490,7 +490,7 @@ onClick={(e) => {
 <div class="input-icon">
 
 <img
-    src="/icons/lock.png" width="26" height="26"
+    src="/icons/lock.svg" width="26" height="26"
     alt=""
 />
 

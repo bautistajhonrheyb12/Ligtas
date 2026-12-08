@@ -688,11 +688,6 @@ export function ToastStack({ toasts, onDismiss, lang = 'en' }) {
   </div>
 }
 
-export function OfflineBanner({ isOnline, label = 'You are offline. Showing the last saved information.' }) {
-  if (isOnline) return null
-  return <div class="offline-banner" role="status"><Icon name="wifiOff" size={16} /> {label}</div>
-}
-
 export function downloadCsv(filename, rows) {
   const escape = (value) => {
     let text = value == null ? '' : String(value)

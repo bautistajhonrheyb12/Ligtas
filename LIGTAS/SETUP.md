@@ -236,12 +236,21 @@ two had been skipped on the live project, so run all three there, in that
 order. To check a project for skipped migrations, compare what each
 migration creates (functions, triggers, policies) with what the database has.
 
+`20261208100000_audit_low_fixes.sql` (also from the audit) keeps the MDRRMO
+Rescue number in one place in the database, `rescue_hotline()`: the messages
+that tell people to call it read the number from there. If the number changes,
+change it there and in `src/lib/hotlines.js` (the app reads it only from that
+file). It also ends a rescuer's alert after 24 hours when no end time is sent
+(the rescuer form now always asks when the alert ends; admins can still send
+one that stays until they end it), and removes the old way of handing back a
+call without a reason.
+
 **Remove staff by deactivating them** (admin → Teams → Deactivate), not by
 deleting their account in the Supabase dashboard. Deactivating keeps their name
 on the calls they handled and signs them out everywhere.
 
 Apply every migration, in order. Screens built for a newer migration than the
-database has fail with a "column does not exist" error, except the last nine
+database has fail with a "column does not exist" error, except the last ten
 above (the inventory and its locations need the details migration).
 
 Apply each migration with either option:
@@ -1030,7 +1039,12 @@ Every screen shows these the same way, from `src/components/States.jsx`
 - **Connection badge** (staff headers, `ConnectionStatus`): *Live* (green) when
   live updates are flowing, *Reconnecting…* (amber) when they have stopped for
   more than 4 seconds, *Offline · last updated 3:58 PM* (grey) with no
-  connection. Every role also gets the offline banner.
+  connection.
+- **Offline notice** (`src/components/OfflineNotice.jsx`, on every screen):
+  when the connection drops, a notice at the top says so and what still works
+  for that person (citizens and visitors also get a button to call MDRRMO
+  Rescue). Hide folds it into a small *Offline* chip; it opens again on the next
+  drop, and *Back online* shows for a few seconds when the connection returns.
 - Their text is in `src/lib/i18n.js` in English and Filipino, in the language
   each screen is shown in.
 

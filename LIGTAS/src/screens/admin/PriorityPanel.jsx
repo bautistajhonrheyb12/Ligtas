@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks'
 import { getPriorityProofUrl } from '../../lib/supabase.js'
 import { useConfirm } from '../../components/ConfirmDialog.jsx'
 import { Icon, LoadingCards, timeAgo, useFreshIds } from '../../lib/ui.jsx'
-import { CHILD_MAX_AGE, PRIORITY_ICONS, SENIOR_AGE, STAFF_LABELS, ageFromBirthYear } from '../../lib/priority.js'
+import { CHILD_MAX_AGE, PRIORITY_ICONS, SENIOR_AGE, STAFF_LABELS, ageOf, memberCategories } from '../../lib/priority.js'
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
 
@@ -60,31 +60,32 @@ function ReviewCard({ member, busy, onReview, lang, isFresh = false }) {
     })
     if (reason) onReview(member, 'rejected', reason)
   }
-  const age = ageFromBirthYear(member.birth_year)
-  // A child turns 18, or a pregnancy is long past its due date: no longer counted.
-  const lapsed = (member.category === 'child' && age > CHILD_MAX_AGE)
-    || (member.category === 'pregnant' && member.due_date && new Date(`${member.due_date}T00:00:00`).getTime() < Date.now() - 60 * 86400000)
+  const age = ageOf(member)
+  // Worked out now, as the database does: a child turns 18, a pregnancy ends.
+  const categories = memberCategories(member)
+  const lapsed = categories.length === 0
+  const proofNeeded = t('adProofNeeded')
   const household = member.household ?? {}
   return <article class={`priority-review-card is-${member.status}${isFresh ? ' is-fresh' : ''}`}>
     <div class="priority-review-head">
-      <span class="priority-review-icon"><Icon name={PRIORITY_ICONS[member.category]} size={20} /></span>
+      <span class="priority-review-icon"><Icon name={categories.length ? PRIORITY_ICONS[categories[0]] : 'user'} size={20} /></span>
       <div>
         <strong>{member.full_name}</strong>
         <small>
-          {categoryLabel(member.category, lang)}
-          {age !== null ? ` · ${t('adAgeBorn', { age, year: member.birth_year })}` : ''}
+          {categories.map((category) => categoryLabel(category, lang)).join(', ') || t('adHhNoCategory')}
+          {age !== null ? ` · ${member.birth_date ? t('priorityAge', { age }) : t('adAgeBorn', { age, year: member.birth_year })}` : ''}
           {member.due_date ? ` · ${t('adDue', { date: formatDate(member.due_date, lang) })}` : ''}
         </small>
       </div>
       <span class={`priority-review-status is-${member.status}`}>{t('adPriorityStatus')[member.status]}</span>
     </div>
-    {lapsed && <p class="priority-review-lapsed"><Icon name="clock" size={14} /> {t('adLapsed', { reason: member.category === 'child' ? t('adLapsedChild') : t('adLapsedDue') })}</p>}
+    {lapsed && <p class="priority-review-lapsed"><Icon name="clock" size={14} /> {t('adHhLapsed')}</p>}
     <dl class="priority-review-facts">
       <div><dt>{t('adHousehold')}</dt><dd>
         {household.display_name || t('adUnnamedAccount')}{household.barangay ? ` · ${household.barangay}` : ''}
         {household.phone && <a href={`tel:${household.phone}`}><Icon name="phone" size={12} /> {household.phone}</a>}
       </dd></div>
-      <div><dt>{t('adProofToLookFor')}</dt><dd>{t('adProofNeeded')[member.category]}</dd></div>
+      {categories.some((category) => proofNeeded[category]) && <div><dt>{t('adProofToLookFor')}</dt><dd>{categories.map((category) => proofNeeded[category]).filter(Boolean).join('; ')}</dd></div>}
       {member.details && <div><dt>{t('adDetails')}</dt><dd>{member.details}</dd></div>}
       <div><dt>{member.status === 'pending' ? t('adSent') : t('adReviewed')}</dt><dd>{timeAgo(member.status === 'pending' ? member.updated_at : member.reviewed_at ?? member.updated_at, lang)}</dd></div>
       {member.review_note && <div><dt>{member.status === 'rejected' ? t('adReasonGiven') : t('adNote')}</dt><dd>{member.review_note}</dd></div>}
@@ -98,8 +99,9 @@ function ReviewCard({ member, busy, onReview, lang, isFresh = false }) {
   </article>
 }
 
-// Proofs for priority rescue (persons with disability, pregnant women, senior
-// citizens, children). Verified categories appear on that household's calls.
+// Optional proofs sent by households (persons with disability, pregnant women,
+// senior citizens, children...). Verifying adds a mark; help never waits for it
+// and an unverified person still counts on the household's calls.
 export function PriorityPanel({ members, loading, error, onRetry, busyId, onReview, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const filterLabels = t('adPriorityFilters')
@@ -110,7 +112,7 @@ export function PriorityPanel({ members, loading, error, onRetry, busyId, onRevi
   const query = search.trim().toLowerCase()
   const shown = members
     .filter((member) => filter === 'all' || member.status === filter)
-    .filter((member) => !query || `${member.full_name} ${member.household?.display_name ?? ''} ${member.household?.barangay ?? ''} ${STAFF_LABELS[member.category]} ${categoryLabel(member.category, lang)}`.toLowerCase().includes(query))
+    .filter((member) => !query || `${member.full_name} ${member.household?.display_name ?? ''} ${member.household?.barangay ?? ''} ${memberCategories(member).map((category) => `${STAFF_LABELS[category]} ${categoryLabel(category, lang)}`).join(' ')}`.toLowerCase().includes(query))
     // Waiting: oldest first, so nobody waits longest. Others: most recent first.
     .sort((a, b) => filter === 'pending'
       ? new Date(a.updated_at) - new Date(b.updated_at)

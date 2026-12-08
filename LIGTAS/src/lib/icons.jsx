@@ -2,6 +2,7 @@ import { render } from 'preact'
 import {
   Accessibility,
   Ambulance,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
@@ -9,6 +10,7 @@ import {
   ArrowUpRight,
   Baby,
   Backpack,
+  BedSingle,
   Ban,
   Bell,
   BellOff,
@@ -30,6 +32,7 @@ import {
   ExternalLink,
   FileText,
   Flag,
+  HandHelping,
   Flame,
   Globe,
   Moon,
@@ -39,6 +42,7 @@ import {
   Info,
   KeyRound,
   LayoutGrid,
+  Layers,
   LifeBuoy,
   List,
   LocateFixed,
@@ -46,6 +50,7 @@ import {
   Mail,
   Map,
   MapPin,
+  Milk,
   Maximize2,
   Merge,
   Minimize2,
@@ -128,6 +133,10 @@ const ICONS = {
   pregnant: Pregnant,
   child: Baby,
   senior: Senior,
+  // Household categories: an infant (a bottle), bedridden, limited mobility.
+  infant: Milk,
+  bed: BedSingle,
+  mobilityHelp: HandHelping,
   // Actions and status
   check: Check,
   x: X,
@@ -182,6 +191,9 @@ const ICONS = {
   roundabout: RotateCcw,
   merge: Merge,
   flag: Flag,
+  layers: Layers,
+  raise: ArrowUp,
+  lower: ArrowDown,
 }
 
 export function Icon({ name, size = 20, strokeWidth = 2 }) {

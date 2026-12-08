@@ -29,6 +29,8 @@ import {
   getMapPoints,
   getMyProfile,
   getPriorityReviewQueue,
+  getStaffHouseholdList,
+  adjustHouseholdPriority,
   getReportEvents,
   getRequestCountry,
   getRescuerLocations,
@@ -45,7 +47,6 @@ import {
   Icon,
   LoadingCards,
   Logo,
-  OfflineBanner,
   ToastStack,
   isCurrentAlert,
   playAlertChime,
@@ -54,7 +55,6 @@ import {
   timeAgo,
   toAlertView,
   useAlertClock,
-  useOnlineStatus,
   useRefreshOnReturn,
   useCoalesced,
   useFreshIds,
@@ -70,6 +70,8 @@ import { centerLoad, centerTitle } from '../lib/centers.js'
 import { ActivityFeed, AlertForm, AlertList, CentersPanel, TeamsPanel } from './admin/AdminPanels.jsx'
 import { AnalyticsPanel } from './admin/AnalyticsPanel.jsx'
 import { PriorityPanel } from './admin/PriorityPanel.jsx'
+import { HouseholdsPanel } from './admin/HouseholdsPanel.jsx'
+import { hazardZones } from '../lib/hazards.js'
 import { useConfirm } from '../components/ConfirmDialog.jsx'
 import { rejectQuestion } from './admin/reportDecisions.js'
 import { placeReport } from '../lib/callLocation.js'
@@ -131,7 +133,6 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [centers, setCenters] = useState([])
   const [centersLoading, setCentersLoading] = useState(true)
   const [centersLoadError, setCentersLoadError] = useState(null)
-  const isOnline = useOnlineStatus()
   const [staff, setStaff] = useState([])
   const [locations, setLocations] = useState([])
   const [events, setEvents] = useState([])
@@ -158,6 +159,9 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [networkCountry, setNetworkCountry] = useState(null)
   const [priority, setPriority] = useState({ members: [], loading: true, error: '' })
   const [reviewingId, setReviewingId] = useState(null)
+  // The household list loads when the Priority tab opens or on Refresh (each
+  // look is recorded), and is marked out of date when a household changes.
+  const [households, setHouseholds] = useState({ list: null, loading: false, error: '', stale: false })
   const integrity = useReportIntegrity(reports)
 
   const [addingPoint, setAddingPoint] = useState('')
@@ -232,6 +236,15 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       .catch(() => {})
   }
   const reloadPriority = useCoalesced(loadPriority)
+  const loadHouseholds = () => {
+    setHouseholds((current) => ({ ...current, loading: true, error: '' }))
+    return getStaffHouseholdList()
+      .then((list) => setHouseholds({ list, loading: false, error: '', stale: false }))
+      .catch((error) => setHouseholds((current) => ({ ...current, loading: false, error })))
+  }
+  useEffect(() => {
+    if (activeTab === 'priority') loadHouseholds()
+  }, [activeTab])
   const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); loadReports() }
   const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
   const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); loadAlerts() }
@@ -307,6 +320,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('priority_members', (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
         reloadPriority()
+        setHouseholds((current) => (current.list ? { ...current, stale: true } : current))
       }),
     ]
     const closeOnEscape = (event) => { if (event.key === 'Escape') setIsAdminNavOpen(false) }
@@ -460,6 +474,12 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     }
   }
 
+  const handleHouseholdAdjust = async (household, level, reason) => {
+    await adjustHouseholdPriority(household.owner_id, level, reason)
+    showNotice(t('adHhAdjusted', { name: household.display_name || t('adUnnamedAccount') }))
+    loadHouseholds()
+  }
+
   const handlePriorityReview = async (member, status, note = null) => {
     setReviewingId(member.id)
     setNotice('')
@@ -513,6 +533,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
   const flaggedAccounts = new Set(security.flags.filter((flag) => !flag.cleared_at).map((flag) => flag.user_id)).size
 
+  // Proofs are optional: only people sent with one wait for a check.
+  const proofQueue = priority.members.filter((member) => member.proof_path)
   const navLabels = t('adNav')
   const adminNavItems = [
     { id: 'dashboard', icon: 'grid' },
@@ -521,7 +543,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     { id: 'map', icon: 'map' },
     { id: 'centers', icon: 'home' },
     { id: 'teams', icon: 'users' },
-    { id: 'priority', icon: 'accessible', count: priority.members.filter((member) => member.status === 'pending').length },
+    { id: 'priority', icon: 'accessible', count: proofQueue.filter((member) => member.status === 'pending').length },
     { id: 'analytics', icon: 'chart' },
     { id: 'security', icon: 'shield', count: flaggedAccounts + openAppeals },
   ]
@@ -593,7 +615,6 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         {activeTab === 'dashboard' && <button type="button" class="admin-send-alert" onClick={() => { selectAdminTab('alerts'); setIsAlertFormOpen(true) }}><Icon name="plus" size={16} /> {t('adSendAlert')}</button>}
       </div>
     </section>
-    <OfflineBanner isOnline={isOnline} label={t('offlineAdmin')} />
 
     {activeTab === 'dashboard' && <>
       {noticeBanner}
@@ -732,7 +753,18 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'priority' && <>
         {noticeBanner}
-        <PriorityPanel members={priority.members} loading={priority.loading} error={priority.error} onRetry={retryPriority} busyId={reviewingId} onReview={handlePriorityReview} lang={lang} />
+        <HouseholdsPanel
+          households={households.list}
+          loading={households.loading}
+          error={households.error}
+          stale={households.stale}
+          onRefresh={loadHouseholds}
+          onAdjust={handleHouseholdAdjust}
+          zones={hazardZones({ points, reports })}
+          alerts={alerts}
+          lang={lang}
+        />
+        <PriorityPanel members={proofQueue} loading={priority.loading} error={priority.error} onRetry={retryPriority} busyId={reviewingId} onReview={handlePriorityReview} lang={lang} />
       </>}
 
       {activeTab === 'security' && <>

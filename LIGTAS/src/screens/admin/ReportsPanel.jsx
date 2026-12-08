@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { getReportPhotoUrl } from '../../lib/supabase.js'
 import { Icon, LoadingCards, REPORT_CATEGORIES, downloadCsv, reportTypeLabel, reportTypeStyle, timeAgo, useFreshIds } from '../../lib/ui.jsx'
-import { STAFF_LABELS, countCategories } from '../../lib/priority.js'
+import { STAFF_LABELS, countCategories, splitPriority } from '../../lib/priority.js'
 import { PriorityTags } from '../../components/PriorityTags.jsx'
 import { useConfirm } from '../../components/ConfirmDialog.jsx'
 import { assignQuestion, rejectQuestion, statusQuestion } from './reportDecisions.js'
@@ -256,8 +256,8 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
       report.longitude ?? '',
       report.people_affected ?? '',
       report.vulnerable_people ? 'Yes' : 'No',
-      categories(report.priority_needs),
-      categories(report.priority_pending),
+      categories(splitPriority(report).verified),
+      categories(splitPriority(report).unverified),
       report.notes,
       report.contact_name ?? '',
       report.contact_phone ?? '',
@@ -329,7 +329,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         </p>}
         <div class="admin-report-tags">
           {report.people_affected > 0 && <span><Icon name="users" size={13} /> {t('adAffected', { n: report.people_affected })}</span>}
-          <PriorityTags needs={report.priority_needs} pending={report.priority_pending} lang={lang} />
+          <PriorityTags report={report} lang={lang} />
           {report.vulnerable_people && !report.priority_needs?.length && <span class="is-vulnerable"><Icon name="heart" size={13} /> {t('adVulnerable')}</span>}
           {report.photo_path && <ReportPhotoLink path={report.photo_path} lang={lang} />}
           <PhotoSourceNote report={report} lang={lang} />

@@ -1,18 +1,22 @@
 /* ==========================================================
    Shared states (components/States.jsx): the connection badge,
    empty lists and load errors look the same on every screen.
-   Loaded last. Loading skeletons are in motion.css (.skeleton-*),
-   the offline banner in citizen.css (.offline-banner).
+   Loaded last. Loading skeletons are in motion.css (.skeleton-*).
+   The offline notice is at the end of this file.
    ========================================================== */
 
 /* Connection badge: Live (green, pulsing), Connecting / Reconnecting
    (amber), Offline (grey). Builds on .ops-updated. */
 .conn-status { white-space: nowrap; }
 .conn-status.is-connecting i,
-.conn-status.is-reconnecting i { background: rgb(var(--orange-69-bg)); box-shadow: none; }
+.conn-status.is-reconnecting i,
+.conn-status.is-unstable i { background: rgb(var(--orange-69-bg)); box-shadow: none; }
 .conn-status.is-offline i { background: rgb(var(--green-72-bg)); box-shadow: none; }
+.conn-status.is-serverDown i { background: rgb(var(--color-danger)); box-shadow: none; }
 .conn-status:not(.is-live) i::after { display: none; }
-.conn-status.is-reconnecting { color: rgb(var(--color-warning-strong)); }
+.conn-status.is-reconnecting,
+.conn-status.is-unstable { color: rgb(var(--color-warning-strong)); }
+.conn-status.is-serverDown { color: rgb(var(--color-danger-strong)); }
 
 /* Empty: a card with an icon, title and hint when a whole list is empty;
    one muted line when a filter or a small section is. */
@@ -119,3 +123,136 @@ li.empty-state { list-style: none; }
 .date-range-form .secondary-action { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; }
 .date-range-form small { flex-basis: 100%; color: var(--ui-muted); font-size: var(--text-xs); }
 .date-range-form .form-error { flex-basis: 100%; margin: 0; }
+
+/* ==========================================================
+   Offline notice (components/OfflineNotice.jsx): at the top of every
+   screen when the connection drops, folded into a small chip by
+   "Hide", and a short "Back online" when it returns. Toasts move
+   down below it (--offline-notice-space, set by the component).
+   ========================================================== */
+.offline-notice {
+  position: fixed;
+  z-index: 2001;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  width: min(480px, calc(100% - 24px));
+  padding: 14px 14px 14px 16px;
+  border: 1px solid rgb(var(--amber-75-line));
+  border-left: 5px solid rgb(var(--amber-61-bg));
+  border-radius: 16px;
+  color: var(--ui-ink-text);
+  background: rgb(var(--amber-98-bg));
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.22);
+  translate: -50% 0;
+  animation: toast-in .4s var(--ease-spring) backwards;
+}
+.offline-notice-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 50%;
+  color: rgb(var(--amber-42-text));
+  background: rgb(var(--amber-91-bg));
+}
+.offline-notice-text { display: grid; gap: 4px; min-width: 0; }
+.offline-notice-text strong { color: rgb(var(--amber-42-text)); font-size: 16px; line-height: 1.25; }
+.offline-notice-text p { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.45; }
+.offline-notice-call {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 40px;
+  margin-top: 6px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(var(--red-51-bg));
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+}
+.offline-notice-hide {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--amber-75-line));
+  border-radius: 999px;
+  color: rgb(var(--amber-42-text));
+  background: transparent;
+  font: 700 13px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.offline-notice.is-folded,
+.offline-notice.is-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: auto;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-left-width: 1px;
+  border-radius: 999px;
+  font: 700 13px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.offline-notice.is-folded { color: rgb(var(--amber-42-text)); }
+.offline-notice.is-back {
+  border-color: rgb(var(--green-85-line));
+  color: rgb(var(--green-45-text));
+  background: rgb(var(--green-94-bg));
+  cursor: default;
+}
+.toast-stack { top: calc(14px + env(safe-area-inset-top) + var(--offline-notice-space, 0px)); }
+@media (pointer: coarse) {
+  .offline-notice-hide, .offline-notice.is-folded, .offline-notice-call { min-height: 44px; }
+}
+@media print { .offline-notice { display: none; } }
+
+/* Can't reach the server (online, but no answers): red instead of amber. */
+.offline-notice.is-serverDown {
+  border-color: rgb(var(--red-86-line));
+  border-left-color: rgb(var(--red-56-bg));
+  background: rgb(var(--red-96-bg));
+}
+.offline-notice.is-serverDown .offline-notice-icon { color: rgb(var(--red-51-text)); background: rgb(var(--red-92-bg)); }
+.offline-notice.is-serverDown .offline-notice-text strong,
+.offline-notice.is-folded.is-serverDown { color: rgb(var(--red-51-text)); }
+.offline-notice.is-serverDown .offline-notice-hide { border-color: rgb(var(--red-86-line)); color: rgb(var(--red-51-text)); }
+
+/* The connection chip in a screen's header (OfflineNotice.jsx,
+   ConnectionChip): only while something is wrong. */
+.conn-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  max-width: 128px;
+  padding: 0 10px;
+  border: 1px solid rgb(var(--amber-75-line));
+  border-radius: 999px;
+  color: rgb(var(--amber-42-text));
+  background: rgb(var(--amber-98-bg));
+  font: 800 12px 'DM Sans', sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  animation: toast-in .35s var(--ease-spring) backwards;
+}
+.conn-chip span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.conn-chip.is-serverDown { border-color: rgb(var(--red-86-line)); color: rgb(var(--red-51-text)); background: rgb(var(--red-96-bg)); }
+.conn-chip.is-reconnecting { cursor: default; }
+.conn-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(var(--orange-69-bg));
+  animation: conn-chip-blink 1.2s ease-in-out infinite;
+}
+@keyframes conn-chip-blink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .conn-chip, .conn-chip-dot { animation: none; } }
+@media (pointer: coarse) { .conn-chip { position: relative; } .conn-chip::after { content: ''; position: absolute; inset: -6px -2px; } }

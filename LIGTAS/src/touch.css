@@ -64,9 +64,16 @@
   .my-report-withdraw,
   .phone-primary,
   .phone-quiet,
-  .checklist label {
+  .checklist label,
+  .map-key-toggle,
+  .priority-link,
+  .priority-withdraw,
+  .hh-inline-link {
     min-height: 44px !important;
   }
+  .hh-proof summary { min-height: 44px; line-height: 44px; }
+  .hh-admin-panel .admin-chip-button { min-height: 44px !important; padding-inline: 12px; }
+  .hh-admin-more > summary { min-height: 44px; line-height: 44px; }
 
   /* Text links and labels that are not flex boxes: centre the text in the taller box. */
   .legal-switch > a,
@@ -115,6 +122,28 @@
     height: 44px;
     line-height: 44px;
   }
+
+  /* Public pages (audit LIG-12). Buttons with room around them grow to 44 px. */
+  .legal-top,
+  .install-button,
+  .nav-cta { min-height: 44px !important; }
+
+  /* Links in tight rows keep their look; an invisible area above and below
+     makes them 44 px to tap: footer links, the hotline numbers on the Terms
+     page and the partners' privacy links on the Privacy page. */
+  .site-footer nav a,
+  .legal-hotlines a,
+  .legal-providers a { position: relative; }
+  .site-footer nav a::after,
+  .legal-hotlines a::after,
+  .legal-providers a::after {
+    position: absolute;
+    content: '';
+  }
+  /* Each just reaches 44 px, so neighbouring rows do not overlap. */
+  .site-footer nav a::after { inset: -4px 0; }
+  .legal-hotlines a::after { inset: -5px 0; }
+  .legal-providers a::after { inset: -12px 0; }
 
   /* Slide dots keep their look; an invisible strip above and below makes them tappable. */
   .progress button { overflow: visible; }

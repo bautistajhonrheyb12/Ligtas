@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
-import { isRoughFix, mapTileUrl } from '../lib/map.js'
+import { escapeHtml, isRoughFix, mapTileUrl } from '../lib/map.js'
 import { avoidAreas, hazardZones, hazardsAlongRoute, routeExposure } from '../lib/hazards.js'
+import { rescueHotline } from '../lib/hotlines.js'
 import {
   bearing,
   createDeviationTracker,
@@ -15,7 +16,7 @@ import {
   routeProgress,
 } from '../lib/navigation.js'
 import { ROUTING_ATTRIBUTION, requestRoutes } from '../lib/routing.js'
-import { Icon, directionsUrl, useWakeLock, useDialogFocus } from '../lib/ui.jsx'
+import { Icon, directionsUrl, reportTypeLabel, useWakeLock, useDialogFocus } from '../lib/ui.jsx'
 
 const TEXT = {
   en: {
@@ -35,7 +36,7 @@ const TEXT = {
     via: 'via {road}',
     start: 'Start navigation',
     startUnsafe: 'Start anyway (not safe)',
-    noSafeRoute: 'No safe route was found. Every road route passes through a reported hazard. Call MDRRMO Rescue at 0923 022 6973 if you need help to get there.',
+    noSafeRoute: 'No safe route was found. Every road route passes through a reported hazard. Call MDRRMO Rescue at {rescueNumber} if you need help to get there.',
     insideZone: 'Your start or destination is inside: {zones}. Take extra care there.',
     tooMany: 'There are more reported hazards than the route planner can check at once; the nearest ones were avoided first.',
     openGoogle: 'Open in Google Maps',
@@ -62,6 +63,12 @@ const TEXT = {
     then: 'Then',
     hazardAhead: 'Caution: {label} ahead in {distance} – {source}.',
     hazardHere: 'Caution: you are passing {label} – {source}.',
+    srcClosedRoad: 'Closed road (official map point)',
+    srcDangerZone: '{level} risk danger zone (official map point)',
+    srcDangerZoneNoLevel: 'Danger zone (official map point)',
+    srcUnverified: 'Unverified {type} report',
+    srcVerified: 'Verified {type} report',
+    levels: { High: 'High', Medium: 'Medium', Low: 'Low' },
     report: 'Report',
     reportTitle: 'Report at your location',
     reportTypes: { 'Blocked road': 'Road Obstruction', Flooding: 'Flooding', 'Vehicular accident': 'Vehicular Accident', 'Downed power line': 'Downed Power Line' },
@@ -86,7 +93,7 @@ const TEXT = {
     via: 'sa {road}',
     start: 'Simulan ang nabigasyon',
     startUnsafe: 'Simulan pa rin (hindi ligtas)',
-    noSafeRoute: 'Walang nakitang ligtas na ruta. Lahat ng daan ay dumadaan sa naiulat na panganib. Tumawag sa MDRRMO Rescue: 0923 022 6973 kung kailangan mo ng tulong.',
+    noSafeRoute: 'Walang nakitang ligtas na ruta. Lahat ng daan ay dumadaan sa naiulat na panganib. Tumawag sa MDRRMO Rescue: {rescueNumber} kung kailangan mo ng tulong.',
     insideZone: 'Nasa loob ng {zones} ang simula o destinasyon mo. Mag-ingat doon.',
     tooMany: 'Mas marami ang naiulat na panganib kaysa kayang suriin nang sabay; inuna ang pinakamalapit.',
     openGoogle: 'Buksan sa Google Maps',
@@ -113,6 +120,12 @@ const TEXT = {
     then: 'Pagkatapos',
     hazardAhead: 'Mag-ingat: {label} sa unahan, {distance} – {source}.',
     hazardHere: 'Mag-ingat: dumadaan ka sa {label} – {source}.',
+    srcClosedRoad: 'Saradong daan (opisyal na map point)',
+    srcDangerZone: 'Danger zone na {level} ang panganib (opisyal na map point)',
+    srcDangerZoneNoLevel: 'Danger zone (opisyal na map point)',
+    srcUnverified: 'Hindi pa beripikadong ulat ng {type}',
+    srcVerified: 'Beripikadong ulat ng {type}',
+    levels: { High: 'mataas', Medium: 'katamtaman', Low: 'mababa' },
     report: 'Mag-ulat',
     reportTitle: 'Mag-ulat sa lokasyon mo',
     reportTypes: { 'Blocked road': 'Nakaharang sa Daan / Puno', Flooding: 'Baha', 'Vehicular accident': 'Aksidente sa Daan', 'Downed power line': 'Nakalaylay na Kable' },
@@ -161,10 +174,23 @@ function speak(text) {
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '')
 
+// A hazard's name and where it comes from, in the person's language.
+function zoneName(zone, lang) {
+  return zone.reportType ? reportTypeLabel({ report_type: zone.reportType }, lang) : zone.label
+}
+function zoneSource(zone, t, lang) {
+  if (zone.sourceKind === 'closedRoad') return t.srcClosedRoad
+  if (zone.sourceKind === 'dangerZone') return zone.severity ? fill(t.srcDangerZone, { level: t.levels[zone.severity] ?? zone.severity }) : t.srcDangerZoneNoLevel
+  if (zone.sourceKind === 'unverifiedReport' || zone.sourceKind === 'verifiedReport') {
+    return fill(zone.sourceKind === 'unverifiedReport' ? t.srcUnverified : t.srcVerified, { type: zoneName(zone, lang).toLowerCase() })
+  }
+  return zone.source
+}
+
 // "Flash flood (3 areas), Closed road" instead of repeating each name.
-function summarize(zones, areasWord) {
+function summarize(zones, areasWord, lang) {
   const counts = new Map()
-  zones.forEach((zone) => counts.set(zone.label, (counts.get(zone.label) ?? 0) + 1))
+  zones.forEach((zone) => { const name = zoneName(zone, lang); counts.set(name, (counts.get(name) ?? 0) + 1) })
   return [...counts.entries()].map(([label, count]) => (count > 1 ? `${label} (${count} ${areasWord})` : label)).join(', ')
 }
 
@@ -262,9 +288,9 @@ export function NavigationView({ destination, points = [], reports = [], initial
         dashArray: zone.kind === 'caution' ? '5 5' : null,
         fillColor: color,
         fillOpacity: zone.kind === 'caution' ? 0.12 : 0.22,
-      }).bindTooltip(`${zone.label}: ${zone.source}`).addTo(group)
+      }).bindTooltip(escapeHtml(`${zoneName(zone, lang)}: ${zoneSource(zone, t, lang)}`)).addTo(group)
     })
-  }, [zones])
+  }, [zones, lang])
 
   // ---------------------------------------------------------------- planning
   async function planRoutes({ origin, heading = null, reroute = false, reason = '' }) {
@@ -395,10 +421,11 @@ export function NavigationView({ destination, points = [], reports = [], initial
       const distance = startsAt - alongM
       if (distance > lookAhead || distance < -zone.radiusM || current.warned.has(zone.id)) continue
       current.warned.add(zone.id)
-      const source = zone.source.charAt(0).toLowerCase() + zone.source.slice(1)
+      const sourceText = zoneSource(zone, t, lang)
+      const source = sourceText.charAt(0).toLowerCase() + sourceText.slice(1)
       const message = distance > 20
-        ? fill(t.hazardAhead, { label: zone.label, source, distance: formatMeters(distance) })
-        : fill(t.hazardHere, { label: zone.label, source })
+        ? fill(t.hazardAhead, { label: zoneName(zone, lang), source, distance: formatMeters(distance) })
+        : fill(t.hazardHere, { label: zoneName(zone, lang), source })
       setBanner(message)
       setTimeout(() => setBanner((value) => (value === message ? '' : value)), 9000)
       if (s.voiceOn) speak(distance > 20 ? `Caution. ${zone.label} ahead in ${spokenDistance(distance)}.` : `Caution. You are passing ${zone.label}.`)
@@ -554,7 +581,7 @@ export function NavigationView({ destination, points = [], reports = [], initial
     if (!live.current.navigating || !route || !fix || live.current.rerouting) return
     const ahead = route.coords.slice(live.current.hint)
     const blocking = routeExposure(ahead, zones).filter((zone) => zone.kind !== 'caution' && !plan?.containingIds?.has(zone.id) && !route.blocking?.some((known) => known.id === zone.id))
-    if (blocking.length) planRoutes({ origin: fix.point, heading: fix.heading, reroute: true, reason: fill(t.reroutedHazard, { label: blocking[0].label }) })
+    if (blocking.length) planRoutes({ origin: fix.point, heading: fix.heading, reroute: true, reason: fill(t.reroutedHazard, { label: zoneName(blocking[0], lang) }) })
   }, [zones])
 
   // Map rotation follows the direction of travel only while following.
@@ -716,8 +743,8 @@ export function NavigationView({ destination, points = [], reports = [], initial
           <button type="button" class={mode === 'auto' ? 'is-active' : ''} onClick={() => changeMode('auto')}>{t.drive}</button>
           <button type="button" class={mode === 'pedestrian' ? 'is-active' : ''} onClick={() => changeMode('pedestrian')}>{t.walk}</button>
         </div>
-        {plan?.unsafeOnly && <p class="nav-warning is-danger" role="alert">{t.noSafeRoute}</p>}
-        {plan?.containing?.length > 0 && <p class="nav-warning">{fill(t.insideZone, { zones: summarize(plan.containing, t.areas) })}</p>}
+        {plan?.unsafeOnly && <p class="nav-warning is-danger" role="alert">{fill(t.noSafeRoute, { rescueNumber: rescueHotline.display })}</p>}
+        {plan?.containing?.length > 0 && <p class="nav-warning">{fill(t.insideZone, { zones: summarize(plan.containing, t.areas, lang) })}</p>}
         {plan?.skipped?.length > 0 && <p class="nav-warning">{t.tooMany}</p>}
         <div class="nav-route-list">
           {routes.map((route, index) => <button type="button" key={index} class={`nav-route${index === selected ? ' is-selected' : ''}${route.safe ? '' : ' is-unsafe'}`} onClick={() => { setSelected(index); drawPreview(routes, index) }}>
@@ -725,8 +752,8 @@ export function NavigationView({ destination, points = [], reports = [], initial
             <span class="nav-route-meta">{formatMeters(route.distanceM)}{route.via ? ` · ${fill(t.via, { road: route.via })}` : ''}</span>
             <span class="nav-route-label">{!route.safe ? t.notRecommended : index === 0 ? t.recommended : t.alternative}</span>
             <span class={`nav-route-safety${route.safe ? (route.cautions.length ? ' is-caution' : ' is-safe') : ' is-unsafe'}`}>
-              {!route.safe ? `${t.unsafe} ${summarize(route.blocking, t.areas)}`
-                : route.cautions.length ? `${t.caution} ${summarize(route.cautions, t.areas)}`
+              {!route.safe ? `${t.unsafe} ${summarize(route.blocking, t.areas, lang)}`
+                : route.cautions.length ? `${t.caution} ${summarize(route.cautions, t.areas, lang)}`
                   : plan?.avoided ? fill(t.avoided, { count: plan.avoided }) : t.safe}
             </span>
           </button>)}

@@ -11,6 +11,7 @@ import { priorityLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
 import { acknowledgeOnce } from '../../lib/useAcknowledgeOnView.js'
 import { ContentFlagsNote } from '../../components/ReportChecks.jsx'
+import { CallHousehold } from './CallHousehold.jsx'
 
 // A call picked on the field map: where exactly it is and how sure that is,
 // how long it takes to get there by road, who is involved, and the same
@@ -47,7 +48,8 @@ function nearestCenters(centers, target, count = 2) {
     .slice(0, count)
 }
 
-export function CallSheet({ report, myPosition, points, reports, centers = [], isTampered, actions, onClose, lang = 'en' }) {
+// isOnCall: this team leads the call or is a backup on it (it sees the household).
+export function CallSheet({ report, myPosition, points, reports, centers = [], isTampered, isOnCall = false, actions, onClose, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [address, setAddress] = useState({ status: 'idle', label: '' })
   const [road, setRoad] = useState({ status: 'idle' })
@@ -133,10 +135,11 @@ export function CallSheet({ report, myPosition, points, reports, centers = [], i
     {report.location_flag && <p class="location-warning" role="note"><Icon name="alert" size={15} /><span><b>{t('rxCheckFirst')}</b> {report.location_flag}. {t('rxCheckFirstText')}</span></p>}
 
     {(report.priority_needs?.length || report.priority_pending?.length || report.people_affected > 0) ? <div class="rx-call-tags">
-      <PriorityTags needs={report.priority_needs} pending={report.priority_pending} lang={lang} />
+      <PriorityTags report={report} lang={lang} />
       {report.people_affected > 0 && <span><Icon name="users" size={14} /> {t(report.people_affected === 1 ? 'personCount' : 'peopleCount', { n: report.people_affected })}</span>}
     </div> : null}
     {report.notes && <p class="rx-sheet-notes">{report.notes}</p>}
+    {isOnCall && report.status === 'Verified' && <CallHousehold report={report} lang={lang} />}
 
     {(report.contact_name || report.contact_phone) && <div class="rx-call-contact">
       <span><Icon name="user" size={14} /> {report.contact_name || t('reporter')}</span>

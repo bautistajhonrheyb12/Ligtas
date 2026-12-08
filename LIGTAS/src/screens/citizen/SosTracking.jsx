@@ -4,13 +4,14 @@ import { rescueHotline } from '../../lib/hotlines.js'
 import { GettingWorseButton, SosConversation } from '../../components/SosConversation.jsx'
 import { Portal } from '../../components/Portal.jsx'
 import { formatMeters, formatMinutes } from '../../lib/navigation.js'
+import { useConnectionState } from '../../components/States.jsx'
 
 // How fresh the rescuer's position is, in words (also used on the map).
 export function freshnessText(freshness, t) {
   return {
     live: t('trackLive'),
     stale: t('trackLastSeen', { n: freshness.minutes }),
-    lost: t('trackNotUpdating'),
+    lost: freshness.minutes != null ? t('trackLastKnown', { n: freshness.minutes }) : t('trackNotUpdating'),
     none: t('trackNotShared'),
   }[freshness.state]
 }
@@ -43,8 +44,8 @@ function TeamDetails({ team, isPrimary, tracking, t, lang, onClose }) {
   const updatedAt = isPrimary ? tracking.position?.updated_at : team.position?.updated_at
   const route = isPrimary ? tracking.route : null
   const status = isPrimary ? t('trackStatus')[tracking.status] ?? '' : t('sosSteps')[team.step]
-  const arrival = route?.durationS != null ? `${clockTime(new Date(Date.now() + route.durationS * 1000).toISOString(), lang)} (${t('trackAbout', { time: formatMinutes(route.durationS) })})` : t('trackDetailsUnknown')
-  const distance = route?.distanceM != null ? (route.straight ? t('trackStraight', { distance: formatMeters(route.distanceM) }) : formatMeters(route.distanceM)) : t('trackDetailsUnknown')
+  const arrival = route?.durationS != null ? `${clockTime(new Date(Date.now() + route.durationS * 1000).toISOString(), lang)} (${t('trackAbout', { time: formatMinutes(route.durationS) })})` : t(route?.lastKnown ? 'trackNoEtaOld' : 'trackDetailsUnknown')
+  const distance = route?.distanceM != null ? routeDistanceText(route, t) : t('trackDetailsUnknown')
   return <Portal><div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section ref={dialogRef} class="alert-modal sos-team-details" role="dialog" aria-modal="true" aria-labelledby="sos-team-details-title">
       <div class="alert-modal-heading">
@@ -73,14 +74,57 @@ function TeamDetails({ team, isPrimary, tracking, t, lang, onClose }) {
   </div></Portal>
 }
 
+// The distance to the team coming: by road, or straight-line, and said to be
+// from their last known position when that is not live.
+function routeDistanceText(route, t) {
+  const text = route.straight ? t('trackStraight', { distance: formatMeters(route.distanceM) }) : formatMeters(route.distanceM)
+  return route.lastKnown ? t('trackFromLastKnown', { distance: text }) : text
+}
+
+// The connection, while it is not live: updates may be late or stopped.
+const CONNECTION_LINE = { offline: 'trackOffline', serverDown: 'trackServerDown', unstable: 'trackWeak', reconnecting: 'trackReconnecting' }
+
+// The open SOS in one line, for the bar that stays in view when the sheet is
+// closed: who is coming (photo or initials), their status, distance and time
+// when known, and whether updates are live. Tapping it opens the full card.
+export function SosPeek({ tracking, t, onOpen }) {
+  const connection = useConnectionState()
+  const { mode, responder, freshness, route } = tracking
+  if (mode !== 'waiting' && mode !== 'tracking') return null
+  const isTracking = mode === 'tracking'
+  const name = isTracking ? responder?.name || t('trackRescuer') : t('trackTitleWaiting')
+  const current = tracking.timeline?.find((step) => step.current)
+  const status = isTracking ? t('trackStatus')[tracking.status] ?? (current ? t('sosSteps')[current.key] : '') : t('sosPeekWaiting')
+  const metrics = isTracking && route?.distanceM != null
+    ? `${routeDistanceText(route, t)}${route.durationS != null ? ` · ${t('trackAbout', { time: formatMinutes(route.durationS) })}` : ''}`
+    : ''
+  // The connection first (updates may be stopped), then how fresh the position is.
+  const isDown = Boolean(CONNECTION_LINE[connection])
+  const signal = isDown
+    ? { state: connection, text: t(connection === 'offline' ? 'connOffline' : connection === 'serverDown' ? 'connServerDown' : connection === 'unstable' ? 'connUnstable' : 'connReconnectingShort') }
+    : isTracking ? { state: freshness.state, text: freshnessText(freshness, t) } : null
+  return <button type="button" class={`sos-peek is-${mode}`} aria-label={t('sosPeekOpen', { name, status })} onClick={onOpen}>
+    {isTracking
+      ? <TeamAvatar team={responder} fallbackName={t('trackRescuer')} size="small" />
+      : <span class="sos-peek-icon" aria-hidden="true"><Icon name="sos" size={20} /></span>}
+    <span class="sos-peek-text">
+      <strong>{name}</strong>
+      <small>{status}</small>
+      {metrics && <small class="sos-peek-metrics">{metrics}</small>}
+    </span>
+    {signal && <span class={`sos-peek-signal is-${signal.state}`}><i aria-hidden="true" />{signal.text}</span>}
+  </button>
+}
+
 // "Help is on the way": the citizen's open SOS, its seven steps and, once a
 // rescuer is assigned, who is coming, how far, roughly when, and how fresh the
 // position is. tracking comes from lib/useSosTracking.js. Never shows a time
 // the route service did not give, nor an old position as live.
-export function SosTracking({ tracking, t, lang = 'en' }) {
+export function SosTracking({ tracking, t, lang = 'en', onUpdate = null }) {
   // The team whose details are open (its rescuer id), or null.
   const [detailsId, setDetailsId] = useState(null)
-  const { mode, timeline, responder, freshness, route, offline, close } = tracking
+  const connection = useConnectionState()
+  const { mode, timeline, responder, freshness, route, close } = tracking
   if (!mode) return null
 
   const labels = t('sosSteps')
@@ -132,19 +176,20 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
     </div>}
 
     {/* Distance and time are only shown when they are known: never guessed. */}
-    {mode === 'tracking' && route?.distanceM != null && <p class="sos-track-metrics">
-      {route.straight
-        ? t('trackStraight', { distance: formatMeters(route.distanceM) })
-        : <>{formatMeters(route.distanceM)}{route.durationS != null && <> · {t('trackAbout', { time: formatMinutes(route.durationS) })}</>}</>}
+    {mode === 'tracking' && route?.distanceM != null && <p class={`sos-track-metrics${route.lastKnown ? ' is-last-known' : ''}`}>
+      {routeDistanceText(route, t)}{route.durationS != null && <> · {t('trackAbout', { time: formatMinutes(route.durationS) })}</>}
     </p>}
 
-    {offline && mode !== 'resolved' && <p class="sos-track-offline" role="status"><Icon name="wifiOff" size={14} /> {t('trackOffline')}</p>}
+    {CONNECTION_LINE[connection] && mode !== 'resolved' && <p class={`sos-track-offline is-${connection}`} role="status"><Icon name={connection === 'serverDown' ? 'alert' : 'wifiOff'} size={14} /> {t(CONNECTION_LINE[connection])}</p>}
 
     {/* Small actions: the hotline stays one tap away while help is on its way,
         and more about the team coming (the card above opens the same). */}
     {mode !== 'resolved' && <div class="sos-track-actions">
       <a class="sos-track-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={16} /> {t('sosCall')}</a>
       {mode === 'tracking' && responder && <button type="button" class="sos-track-details" onClick={() => setDetailsId(responder.rescuerId)}><Icon name="info" size={16} /> {t('trackDetailsButton')}</button>}
+      {/* The open-SOS window (add a note to the SOS), which the SOS button in
+          the bar opened before the bar showed this summary instead. */}
+      {onUpdate && <button type="button" class="sos-track-update" onClick={onUpdate}><Icon name="edit" size={16} /> {t('trackUpdateButton')}</button>}
     </div>}
 
     {/* The seven steps fold into one line with a bar; tap it for the full list. */}

@@ -6,6 +6,7 @@ import {
   getMapPoints,
   getMyCheckin,
   getMyFamily,
+  getMyHousehold,
   getMyPriorityMembers,
   getMyProfile,
   getMyReports,
@@ -16,15 +17,15 @@ import {
   withdrawIncidentReport,
 } from '../lib/supabase.js'
 import { useLanguage } from '../lib/i18n.js'
-import { EmptyState, LoadError } from '../components/States.jsx'
-import { flushQueuedReports, getQueuedReports } from '../lib/offlineQueue.js'
+import { EmptyState, LoadError, useConnectionState } from '../components/States.jsx'
+import { ConnectionChip } from '../components/OfflineNotice.jsx'
+import { flushQueuedReports, getQueuedReports, removeQueuedReport } from '../lib/offlineQueue.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import {
   CountUp,
   Icon,
   LoadingCards,
   Logo,
-  OfflineBanner,
   REPORT_TYPE_LABELS,
   ToastStack,
   alertSymbol,
@@ -58,7 +59,7 @@ import { useSosLiveShare } from '../lib/useSosLiveShare.js'
 import { useSosTracking } from '../lib/useSosTracking.js'
 import { SOS_FALLBACK_MS } from '../lib/sosTracking.js'
 import { StandingBanner } from '../components/AccountStanding.jsx'
-import { SosTracking } from './citizen/SosTracking.jsx'
+import { SosPeek, SosTracking } from './citizen/SosTracking.jsx'
 import { ConfirmAction } from '../components/ConfirmDialog.jsx'
 import { TermsGate } from '../components/TermsGate.jsx'
 import { LEGAL_VERSION, needsTermsAcceptance } from '../lib/legal.js'
@@ -67,6 +68,7 @@ import { reportLimitReached } from '../lib/limits.js'
 import { SosDialog } from './citizen/SosDialog.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { FamilyStatus } from './citizen/Family.jsx'
+import { HouseholdPage, consentIsOld } from './citizen/Household.jsx'
 import { Tour } from '../components/Tour.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
@@ -89,6 +91,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   tRef.current = t
   const tr = (...args) => tRef.current(...args)
   const isOnline = useOnlineStatus()
+  // Offline, can't reach the server, weak or reconnecting (header chip, SOS panel).
+  const connection = useConnectionState()
   const [toasts, pushToast, dismissToast] = useToasts()
   // A message from the app shell, shown once (e.g. "Email confirmed" after
   // the confirmation link).
@@ -98,7 +102,12 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     onNoticeShown?.()
   }, [notice])
   const [activeTab, setActiveTab] = useState('home')
-  const [isSheetExpanded, setIsSheetExpanded] = useState(false)
+  // The sheet on phones: 'collapsed' (SOS/Report bar and tabs), 'partial'
+  // (about half the screen, the map still in view) or 'full'. It changes only
+  // when the person moves it or picks a tab, never on a GPS or tracking update.
+  const [sheetState, setSheetState] = useState('collapsed')
+  const isSheetExpanded = sheetState !== 'collapsed'
+  const setIsSheetExpanded = (open) => setSheetState(open ? 'full' : 'collapsed')
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
   const citizenNavRef = useTabIndicator(activeTab)
   const sheetTouchStartRef = useRef(null)
@@ -130,6 +139,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   const [isSavingCheckin, setIsSavingCheckin] = useState(false)
   // People in the household who need priority rescue, with their review status.
   const [priorityMembers, setPriorityMembers] = useState([])
+  // The household's home pin and landmark (null until saved).
+  const [household, setHousehold] = useState(null)
   const priorityMembersRef = useRef([])
 
   // Followed continuously so the person always sees themselves on the map.
@@ -196,9 +207,12 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); loadAlerts() }
   const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
   const retryMyReports = () => { setReportsError(''); setReportsLoading(true); loadMyReports() }
-  const loadPriority = () => getMyPriorityMembers()
-    .then((data) => { priorityMembersRef.current = data; setPriorityMembers(data) })
-    .catch(() => {})
+  const loadPriority = () => {
+    getMyHousehold().then(setHousehold).catch(() => {})
+    return getMyPriorityMembers()
+      .then((data) => { priorityMembersRef.current = data; setPriorityMembers(data) })
+      .catch(() => {})
+  }
   // Live changes come in bursts (centers filling up during an evacuation);
   // each list is read again at most about once a second. A new alert at once.
   const reloadAlerts = useCoalesced(loadAlerts)
@@ -237,21 +251,32 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     const timer = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) loadFamily() }, 60000)
     return () => clearInterval(timer)
   }, [])
-  const openFamily = () => {
-    selectTab('prepare')
-    setTimeout(() => document.getElementById('my-family')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 350)
-  }
+  // The family and the household live in the profile menu (My household).
+  const openHousehold = () => setProfileView('household')
 
-  const flushQueue = async () => {
+  // Saved reports go out when the connection returns, except old ones (more
+  // than two hours): those wait in My reports for Send now or Delete.
+  const heldToldRef = useRef(false)
+  const flushQueue = async (only = null) => {
     const owner = myIdRef.current
     if (!owner) return
-    const { sent, failed } = await flushQueuedReports(submitIncidentReport, owner)
+    const { sent, failed, held } = await flushQueuedReports(submitIncidentReport, owner, { only })
     setQueuedReports(getQueuedReports(owner))
     if (sent > 0) {
       pushToast(tr('queuedSent', { count: sent }), 'success')
       loadMyReports()
+    } else if (only && !failed.length) {
+      pushToast(tr('queuedStillWaiting'), 'info')
+    }
+    if (held > 0 && !heldToldRef.current) {
+      heldToldRef.current = true
+      pushToast(tr('queuedHeld', { count: held }), 'info')
     }
     failed.forEach(({ message }) => pushToast(tr('queuedFailed', { message }), 'urgent'))
+  }
+  const deleteQueued = (report) => {
+    removeQueuedReport(report.queuedAt, myIdRef.current)
+    setQueuedReports(getQueuedReports(myIdRef.current))
   }
 
   useEffect(() => {
@@ -300,20 +325,20 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
         reloadPriority()
       }),
     ]
-    window.addEventListener('online', flushQueue)
+    const flushOnReturn = () => flushQueue()
+    window.addEventListener('online', flushOnReturn)
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe())
-      window.removeEventListener('online', flushQueue)
+      window.removeEventListener('online', flushOnReturn)
     }
   }, [])
 
   const areaAlerts = alerts.filter((alert) => alertMatchesArea(alert, profile?.barangay))
   const warningAlerts = areaAlerts.filter((alert) => alert.severity !== 'Low Severity')
   const visibleAlerts = alertFilter === 'warnings' ? warningAlerts : areaAlerts
-  const urgentAlert = areaAlerts.find((alert) => alert.accent === 'red')
   // While the person's own SOS is open the home sheet keeps to the rescue: the
-  // alert banner (the Alerts tab has its count), the family list (in Prepare)
-  // and the community numbers step aside until it is resolved.
+  // family list and the community numbers step aside until it is resolved.
+  // Alerts are not on the sheet at all (the Alerts tab has its count).
   const sosActive = sosTracking.mode === 'waiting' || sosTracking.mode === 'tracking'
 
   const openCenters = centers.filter((center) => center.is_open)
@@ -460,6 +485,14 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     setIsSheetExpanded(tab !== 'home')
   }
 
+  // From the SOS summary in the bar: Home, the sheet at least half open, and
+  // the SOS card scrolled into view.
+  const openSosCard = () => {
+    setActiveTab('home')
+    setSheetState((state) => (state === 'collapsed' ? 'partial' : state))
+    requestAnimationFrame(() => document.querySelector('.citizen-sheet-scroll .sos-track')?.scrollIntoView({ block: 'nearest' }))
+  }
+
   const tabs = [
     { id: 'home', icon: 'map', label: t('tabHome') },
     { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: warningAlerts.length },
@@ -471,6 +504,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     <header class={`ops-header citizen-header${isMapFullscreen ? ' is-map-fullscreen' : ''}`}>
       <a class="ops-brand" href="#citizen-home" aria-label="LIGTAS citizen dashboard"><Logo small /><span>LIGTAS <i>/ CITIZEN</i></span></a>
       <div class="citizen-header-actions">
+        <ConnectionChip state={connection} text={t} />
         <button type="button" class="lang-toggle" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
         <button
           type="button"
@@ -486,15 +520,16 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
     </header>
     <div class="map-section">
       <div class={`map-frame${isMapFullscreen ? ' is-fullscreen' : ''}`}>
-        <CitizenMap points={points} centers={centers} userPosition={isOutsideArea ? null : userPosition} focusTarget={focusTarget} locationError={livePosition.error} isLocating={isLocating} onLocate={locateMe} isFullscreen={isMapFullscreen} t={t} lang={lang} onNavigateCenter={(center) => setNavTarget(center)} onCenterDetails={(center) => { setCentersFocus(center.id); setDialog('centers') }} tracking={sosTracking} />
+        <CitizenMap points={points} centers={centers} userPosition={isOutsideArea ? null : userPosition} focusTarget={focusTarget} locationError={livePosition.error} isLocating={isLocating} onLocate={locateMe} isFullscreen={isMapFullscreen} isSheetOpen={isSheetExpanded} t={t} lang={lang} onNavigateCenter={(center) => setNavTarget(center)} onCenterDetails={(center) => { setCentersFocus(center.id); setDialog('centers') }} tracking={sosTracking} />
       </div>
     </div>
 
-    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}${activeTab === 'home' ? ' is-home' : ''}`} aria-label="Citizen information and actions">
+    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${sheetState === 'partial' ? ' is-partial' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}${activeTab === 'home' ? ' is-home' : ''}`} aria-label="Citizen information and actions">
+      {/* Tap: closed → half → full → closed. Drag up or down: one step that way. */}
       <button
         type="button"
         class="citizen-sheet-handle"
-        aria-label={isSheetExpanded ? t('collapsePanel') : t('expandPanel')}
+        aria-label={sheetState === 'full' ? t('collapsePanel') : t('expandPanel')}
         aria-expanded={isSheetExpanded}
         onPointerDown={(event) => {
           sheetTouchStartRef.current = event.clientY
@@ -505,7 +540,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
           if (sheetTouchStartRef.current === null) return
           const distance = event.clientY - sheetTouchStartRef.current
           if (Math.abs(distance) > 36) {
-            setIsSheetExpanded(distance < 0)
+            const steps = ['collapsed', 'partial', 'full']
+            setSheetState((state) => steps[Math.max(0, Math.min(2, steps.indexOf(state) + (distance < 0 ? 1 : -1)))])
             sheetWasDraggedRef.current = true
           }
           sheetTouchStartRef.current = null
@@ -516,7 +552,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
             sheetWasDraggedRef.current = false
             return
           }
-          setIsSheetExpanded((expanded) => !expanded)
+          setSheetState((state) => ({ collapsed: 'partial', partial: 'full', full: 'collapsed' })[state])
         }}
       >
         <span />
@@ -524,23 +560,26 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
       {/* On phones SOS and Report stay in view above the tabs whether the sheet
           is open or closed, on every tab (larger screens show them at the top
           of the panel instead). SOS opens the confirmation; nothing is sent by
-          this tap alone. */}
-      <div class="citizen-sheet-peek citizen-quick-actions">
-        <button type="button" class="sos-quick" onClick={() => setDialog('sos')}>
-          <span class="sos-quick-icon" aria-hidden="true"><Icon name="sos" size={22} /></span>
-          <span><strong>{t('sosButton')}</strong><small>{t('sosHint')}</small></span>
-        </button>
+          this tap alone. While an SOS is open the SOS button becomes its one-line
+          summary (who is coming, how far, live or not); tapping it shows the
+          full card on Home. */}
+      <div class={`citizen-sheet-peek citizen-quick-actions${sosActive ? ' has-sos' : ''}`}>
+        {sosActive
+          ? <SosPeek tracking={sosTracking} t={t} onOpen={openSosCard} />
+          : <button type="button" class="sos-quick" onClick={() => setDialog('sos')}>
+            <span class="sos-quick-icon" aria-hidden="true"><Icon name="sos" size={22} /></span>
+            <span><strong>{t('sosButton')}</strong><small>{t('sosHint')}</small></span>
+          </button>}
         <button type="button" class="report-quick" onClick={() => setDialog('report')}>
-          <Icon name="camera" size={20} />
+          <Icon name="flag" size={20} />
           <span>{t('reportIncident')}</span>
         </button>
       </div>
 
       <div class="citizen-sheet-scroll">
-        <OfflineBanner isOnline={isOnline} label={t('offline')} />
 
         {activeTab === 'home' && <>
-          <SosTracking tracking={sosTracking} t={t} lang={lang} />
+          <SosTracking tracking={sosTracking} t={t} lang={lang} onUpdate={() => setDialog('sos')} />
           {sosLive.sharing && <div class="sos-live-banner" role="status">
             <span class="sos-live-dot" aria-hidden="true" />
             <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt, lang).toLowerCase() })}</small></span>
@@ -565,21 +604,16 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
               <span><strong>{t('sosButton')}</strong><small>{t('sosHint')}</small></span>
             </button>
             <button type="button" class="report-trigger" onClick={() => setDialog('report')}>
-              <span class="report-trigger-icon"><Icon name="camera" size={22} /></span>
+              <span class="report-trigger-icon"><Icon name="flag" size={22} /></span>
               <span><strong>{t('reportIncident')}</strong><small>{t('reportHint')}</small></span>
             </button>
           </div>
-          {!sosActive && <FamilyStatus t={t} lang={lang} family={family} onManage={openFamily} />}
+          {!sosActive && <FamilyStatus t={t} lang={lang} family={family} onlyUrgent onManage={openHousehold} />}
           <NotificationPrompt role="citizen" lang={lang} />
 
-          {urgentAlert && !sosActive && <button class="alert-banner citizen-sheet-alert" type="button" onClick={() => selectTab('alerts')}>
-            <div class="alert-icon">{alertSymbol(urgentAlert)}</div>
-            <div><strong>{urgentAlert.title}</strong><span>{alertTypeLabel(urgentAlert, lang)} · {urgentAlert.location} · {timeAgo(urgentAlert.createdAt, lang)}</span></div>
-          </button>}
-
-          {priorityMembers.some((member) => member.status === 'rejected') && <button class="priority-attention" type="button" onClick={() => selectTab('prepare')}>
-            <Icon name="alert" size={18} />
-            <span><strong>{t('priorityAttention')}</strong><small>{t('priorityAttentionHint')}</small></span>
+          {!sosActive && consentIsOld(profile) && priorityMembers.length > 0 && <button class="priority-attention is-review" type="button" onClick={openHousehold}>
+            <Icon name="users" size={18} />
+            <span><strong>{t('hhReviewTitle')}</strong><small>{t('hhReviewHint')}</small></span>
           </button>}
 
           <LoadError title={t('hazardsLoadFailed')} error={pointsLoadError} onRetry={retryPoints} text={t} />
@@ -678,21 +712,13 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
           </div>
         </div>}
 
-        {activeTab === 'reports' && <MyReports t={t} lang={lang} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} onRetry={retryMyReports} onWithdraw={withdrawReport} />}
+        {activeTab === 'reports' && <MyReports t={t} lang={lang} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} onRetry={retryMyReports} onWithdraw={withdrawReport} onSendQueued={(report) => flushQueue(report.queuedAt)} onDeleteQueued={deleteQueued} />}
 
         {activeTab === 'prepare' && <PreparePanel
           t={t}
           lang={lang}
           checkin={{ status: checkin, saving: isSavingCheckin, onMarkSafe: markSafe }}
-          family={{ family, onChanged: loadFamily, onToast: pushToast }}
-          profile={profile}
-          priority={{
-            members: priorityMembers,
-            onReload: loadPriority,
-            onConsented: () => updateProfile({ priority_consent_at: new Date().toISOString() }),
-            onWithdrawn: () => { updateProfile({ priority_consent_at: null }); loadPriority() },
-            onToast: pushToast,
-          }}
+          household={{ members: priorityMembers, onOpen: openHousehold }}
         />}
       </div>
       <nav class="footer-controls citizen-tabs" aria-label="Citizen sections" ref={citizenNavRef}>
@@ -763,6 +789,26 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
       setLang={setLang}
       profile={profile}
       initialView={profileView}
+      extraViews={[{
+        key: 'household',
+        group: t('hhGroup'),
+        icon: 'users',
+        title: t('hhTitle'),
+        hint: t('hhMenuHint'),
+        render: () => <HouseholdPage
+          t={t}
+          lang={lang}
+          profile={profile}
+          members={priorityMembers}
+          household={household}
+          family={{ family, onChanged: loadFamily, onToast: pushToast }}
+          onReload={loadPriority}
+          onHouseholdSaved={setHousehold}
+          onConsented={() => updateProfile({ priority_consent_at: new Date().toISOString() })}
+          onWithdrawn={() => { updateProfile({ priority_consent_at: null }); setHousehold(null); loadPriority() }}
+          onToast={pushToast}
+        />,
+      }]}
       onProfileSaved={updateProfile}
       onClose={() => setProfileView(null)}
       onSignOut={onSignOut}

@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks'
 import { Icon, timeAgo } from '../../lib/ui.jsx'
 import { CallCard, ResponseSteps } from './CallCard.jsx'
 import { EmptyState } from '../../components/States.jsx'
+import { CallHousehold } from './CallHousehold.jsx'
 import { translate } from '../../lib/i18n.js'
 
 // Field notes on one call: the log so far (oldest first) and a box to add one.
@@ -85,7 +86,10 @@ export function ActiveOps({ calls, loading, myId, myPosition, integrity, staffNa
       conversation={conversationFor(call)}
       backups={backupsFor(call.id)}
       lang={lang}
-      footer={<FieldNotes call={call} notes={notesFor(call.id) ?? []} staffName={staffName} myId={myId} canAdd onAdd={onAddNote} lang={lang} />}
+      footer={<>
+        {call.status === 'Verified' && <CallHousehold report={call} lang={lang} />}
+        <FieldNotes call={call} notes={notesFor(call.id) ?? []} staffName={staffName} myId={myId} canAdd onAdd={onAddNote} lang={lang} />
+      </>}
     >
       <div class="rx-active-progress">
         <ResponseSteps report={call} lang={lang} />

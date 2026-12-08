@@ -216,6 +216,7 @@ export function staffCenterLabels(lang = 'en') {
     temporary: t('centerTemporaryLong'),
     center: t('legendCenter'),
     closed: t('closed'),
+    cluster: (n, official, temporary) => t('centerClusterTitle', { n, official, temporary }),
     type: (type) => facilityTypeLabel(type, lang),
     capacity: (center, load) => (load.status === 'documented'
       ? t('mapSpacesAvailable', { left: load.spaceLow, capacity: center.capacity })
@@ -230,8 +231,48 @@ export const centerPopupLabels = staffCenterLabels('en')
 // Official centers are solid green squares; temporary sites are white circles
 // with a dashed green edge, so the two differ in shape as well as colour.
 // `actions` adds buttons to the popup: [{ key, label, icon?, run(center) }].
-export function drawEvacuationCenters(layer, centers, { onSelect, labels = centerPopupLabels, actions = [] } = {}) {
-  centers.filter(hasPin).forEach((center) => {
+// Zoomed out, centers close together on screen are shown as one numbered
+// circle (no data is dropped: tapping it zooms in until they separate). From
+// CLUSTER_UNTIL_ZOOM in, every center has its own marker. SOS points, teams,
+// reports and the person's own position are never grouped.
+export const CLUSTER_UNTIL_ZOOM = 16
+const CLUSTER_PX = 46
+export function clusterCenters(map, centers) {
+  const pinned = centers.filter(hasPin)
+  if (!map || map.getZoom() >= CLUSTER_UNTIL_ZOOM) return pinned.map((center) => [center])
+  const zoom = map.getZoom()
+  const groups = []
+  for (const center of pinned) {
+    const point = map.project([center.latitude, center.longitude], zoom)
+    const near = groups.find((group) => group.point.distanceTo(point) < CLUSTER_PX)
+    if (near) near.items.push(center)
+    else groups.push({ point, items: [center] })
+  }
+  return groups.map((group) => group.items)
+}
+
+function drawCenterCluster(layer, map, items, labels) {
+  const official = items.filter((center) => classificationOf(center) === 'official').length
+  const temporary = items.filter((center) => classificationOf(center) === 'temporary').length
+  const tone = temporary === 0 ? 'is-official' : official === 0 ? 'is-temporary' : 'is-mixed'
+  const bounds = L.latLngBounds(items.map((center) => [center.latitude, center.longitude]))
+  const middle = bounds.getCenter()
+  const title = labels.cluster ? labels.cluster(items.length, official, temporary) : `${items.length} evacuation centers`
+  const split = official && temporary ? `<small><i class="is-official">${official}</i><i class="is-temporary">${temporary}</i></small>` : ''
+  L.marker(middle, {
+    icon: L.divIcon({ className: `center-cluster ${tone}`, html: `<span><b>${items.length}</b>${split}</span>`, iconSize: [40, 40] }),
+    title,
+    alt: title,
+    zIndexOffset: -100,
+  })
+    .on('click', () => map.fitBounds(bounds.pad(0.3), { maxZoom: CLUSTER_UNTIL_ZOOM, ...(map.ligtasPadding ?? {}) }))
+    .addTo(layer)
+}
+
+export function drawEvacuationCenters(layer, centers, { onSelect, labels = centerPopupLabels, actions = [], map = null } = {}) {
+  const groups = clusterCenters(map, centers)
+  groups.filter((group) => group.length > 1).forEach((group) => drawCenterCluster(layer, map, group, labels))
+  groups.filter((group) => group.length === 1).map((group) => group[0]).forEach((center) => {
     const kind = classificationOf(center)
     const capacityText = labels.capacity(center, centerLoad(center))
     const tag = !center.is_open ? labels.closed : kind === 'official' ? labels.official : kind === 'temporary' ? labels.temporary : labels.center
@@ -308,7 +349,7 @@ export function drawUserPosition(layer, position) {
   }).addTo(layer)
 }
 
-const reportMarkerColors = {
+export const reportMarkerColors = {
   Critical: ['#b93a37', '#e2615d'],
   Urgent: ['#c26a1a', '#efa04e'],
   Normal: ['#2f78b7', '#7fb6e2'],
@@ -380,7 +421,7 @@ function rescuerIcon(team) {
   })
 }
 
-// team = { position, initials, photoUrl, state ('live' | 'stale'), label, heading }
+// team = { position, initials, photoUrl, state ('live' | 'stale' | 'lost'), label, heading }
 export function createRescuerMarker(layer, team) {
   const marker = L.marker([team.position.latitude, team.position.longitude], {
     icon: rescuerIcon(team),
@@ -390,7 +431,7 @@ export function createRescuerMarker(layer, team) {
   }).addTo(layer)
   marker.ligtas = { face: faceHtml(team), shown: [team.position.latitude, team.position.longitude], frame: 0 }
   watchFacePhoto(marker, team.initials)
-  setMarkerHeading(marker, team.heading)
+  setMarkerHeading(marker, headingToShow(team))
   return marker
 }
 
@@ -405,9 +446,11 @@ export function updateRescuerMarker(marker, team) {
   if (element) {
     element.classList.toggle('is-live', team.state === 'live')
     element.classList.toggle('is-stale', team.state === 'stale')
+    // A last known position (not updating) is greyed, so it never looks live.
+    element.classList.toggle('is-lost', team.state === 'lost')
     element.title = team.label
   }
-  setMarkerHeading(marker, team.heading)
+  setMarkerHeading(marker, headingToShow(team))
   glideMarker(marker, [team.position.latitude, team.position.longitude])
 }
 
@@ -415,6 +458,10 @@ export function removeRescuerMarker(layer, marker) {
   cancelAnimationFrame(marker.ligtas?.frame ?? 0)
   layer.removeLayer(marker)
 }
+
+// No arrow on a last known position: it would say the team is heading that
+// way now.
+const headingToShow = (team) => (team.state === 'lost' ? null : team.heading)
 
 function setMarkerHeading(marker, heading) {
   const arrow = marker.getElement()?.querySelector('.rescuer-marker-heading')

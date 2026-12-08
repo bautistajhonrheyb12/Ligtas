@@ -1,6 +1,6 @@
 /* ==========================================================
-   Citizen features + shared components (toasts, offline banner,
-   map markers). Loaded after polish.css.
+   Citizen features + shared components (toasts, map markers).
+   The offline notice is in states.css. Loaded after polish.css.
    ========================================================== */
 
 /* Toasts */
@@ -52,19 +52,6 @@
   to { opacity: 1; translate: none; scale: none; }
 }
 
-.offline-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid rgb(var(--amber-88-line));
-  border-radius: 12px;
-  color: rgb(var(--amber-48-text));
-  background: rgb(var(--amber-98-bg));
-  font-size: 12px;
-  font-weight: 700;
-}
 .form-notice.is-warning { border-color: rgb(var(--amber-88-line)); color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }
 
 /* Map markers */
@@ -324,6 +311,9 @@
 .sos-track-fresh.is-none { color: rgb(var(--red-45-text)); background: rgb(var(--red-96-bg)); }
 .sos-track-metrics { margin: 0; color: var(--ui-ink-text); font: 800 18px/1.3 Manrope, sans-serif; }
 .sos-track-offline { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--amber-48-text)); font-size: 12.5px; font-weight: 700; }
+.sos-track-offline.is-serverDown { color: rgb(var(--red-45-text)); }
+/* From an old position: smaller and muted, never read as live. */
+.sos-track-metrics.is-last-known { color: var(--ui-muted); font-size: 14px; }
 .sos-track-call { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; border: 1px solid rgb(var(--red-86-line)); border-radius: 999px; color: rgb(var(--red-45-text)); background: rgb(var(--red-96-bg)); font: 800 13.5px 'DM Sans', sans-serif; text-decoration: none; }
 .sos-track-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .sos-track-steps li { display: flex; align-items: center; gap: 8px; color: var(--ui-muted); font-size: 13px; }
@@ -336,9 +326,11 @@
 .sos-track-actions .sos-track-call { padding: 6px 14px; line-height: 1.25; text-align: center; }
 .sos-track-actions .sos-track-call svg { flex: none; }
 .sos-track-actions .sos-track-call:only-child { grid-column: 1 / -1; }
-.sos-track-details { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 6px; padding: 0 16px; border: 1px solid var(--ui-border-line); border-radius: 999px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 800 13.5px 'DM Sans', sans-serif; cursor: pointer; }
-.sos-track-details:hover { background: rgb(var(--green-97-bg)); }
-.sos-track-details:focus-visible, .sos-track-progress > summary:focus-visible { outline: 3px solid rgb(var(--blue-56-line) / 0.4); outline-offset: 1px; }
+.sos-track-actions .sos-track-update,
+.sos-track-actions .sos-track-call:has(+ .sos-track-update) { grid-column: 1 / -1; }
+.sos-track-details, .sos-track-update { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 6px; padding: 0 16px; border: 1px solid var(--ui-border-line); border-radius: 999px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 800 13.5px 'DM Sans', sans-serif; cursor: pointer; }
+.sos-track-details:hover, .sos-track-update:hover { background: rgb(var(--green-97-bg)); }
+.sos-track-details:focus-visible, .sos-track-update:focus-visible, .sos-track-progress > summary:focus-visible { outline: 3px solid rgb(var(--blue-56-line) / 0.4); outline-offset: 1px; }
 /* The steps folded into one line: "Step 4 of 7: En route" and a bar. */
 .sos-track-progress > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; min-height: 44px; padding: 4px 0; list-style: none; cursor: pointer; }
 .sos-track-progress > summary::-webkit-details-marker { display: none; }
@@ -501,6 +493,80 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
    height: the map key sits just above it (motion.css). */
 @media (max-width: 600px) {
   .citizen-ui .citizen-sheet:not(.is-expanded) { height: calc(161px + env(safe-area-inset-bottom)); }
+  /* Half open: the content scrolls between the handle and the bar while the
+     top half of the map stays in view (dragging the handle up opens it fully). */
+  .citizen-ui .citizen-sheet.is-expanded.is-partial { height: min(calc(52dvh + env(safe-area-inset-bottom)), 470px); }
+}
+
+/* The open SOS in the bar (in place of the SOS button): same size and place,
+   a calmer look, so the person sees who is coming without opening the sheet. */
+.citizen-quick-actions .sos-peek {
+  display: flex;
+  min-width: 0;
+  min-height: 58px;
+  flex: 1.7 1 0;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1.5px solid rgb(var(--red-45-text) / 0.35);
+  border-radius: 14px;
+  color: var(--ui-ink-text);
+  background: rgb(var(--red-96-bg));
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.citizen-quick-actions .sos-peek.is-tracking {
+  border-color: rgb(var(--green-91-line));
+  background: rgb(var(--green-97-bg));
+}
+.sos-peek .sos-track-avatar { flex: none; }
+.sos-peek-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: rgb(var(--gray-100-text));
+  background: linear-gradient(135deg, rgb(var(--red-53-bg)), rgb(var(--red-59-bg)));
+}
+/* Name, status, then distance and time: three short lines fit the 58 px bar. */
+.sos-peek-text { display: grid; min-width: 0; flex: 1 1 auto; }
+.sos-peek-text strong,
+.sos-peek-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sos-peek-text strong { font: 800 14px/1.2 Manrope, sans-serif; }
+.sos-peek-text small { font-size: 11.5px; font-weight: 700; line-height: 1.2; opacity: .85; }
+.sos-peek-text .sos-peek-metrics { color: rgb(var(--green-45-text)); opacity: 1; font-weight: 800; }
+/* While an SOS is open its summary gets the room; Report keeps its label. */
+.citizen-quick-actions.has-sos .sos-peek { flex: 1 1 auto; }
+.citizen-quick-actions.has-sos .report-quick { flex: 0 0 auto; padding: 0 14px; }
+.sos-peek-signal {
+  display: inline-flex;
+  max-width: 34%;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.sos-peek-signal i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: currentColor; }
+.sos-peek-signal.is-live { color: rgb(var(--green-47-2-text)); }
+.sos-peek-signal.is-live i { background: rgb(var(--green-62-bg)); animation: live-pulse 1.6s ease-out infinite; }
+.sos-peek-signal.is-stale,
+.sos-peek-signal.is-unstable,
+.sos-peek-signal.is-reconnecting,
+.sos-peek-signal.is-offline { color: rgb(var(--amber-48-text)); }
+.sos-peek-signal.is-lost,
+.sos-peek-signal.is-none,
+.sos-peek-signal.is-serverDown { color: rgb(var(--red-45-text)); }
+.citizen-quick-actions .sos-peek:focus-visible { outline: 3px solid rgb(var(--blue-33-line)); outline-offset: 2px; }
+/* Small phones: "Live" gives way to the name and status; a problem
+   (offline, weak, old position) still shows. */
+@media (max-width: 360px) {
+  .sos-peek-signal.is-live { display: none; }
 }
 
 /* Four citizen tabs */
@@ -774,6 +840,24 @@ p.sos-outside a { display: inline-flex; align-items: center; gap: 4px; min-heigh
 .sos-update-status:empty { min-height: 0; }
 .sos-active-close { width: 100%; }
 p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
+/* No answer yet, or a retry: shown as not sent until the server has it. */
+.sos-retry {
+  display: inline-flex;
+  width: 100%;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+  border: 1px solid var(--ui-border-line);
+  border-radius: 14px;
+  color: var(--ui-ink-text);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 800;
+}
+.sos-send-slow { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--amber-42-text)); font-size: 13px; font-weight: 700; }
+.sos-send-error a { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: inherit; font-weight: 800; white-space: nowrap; }
 
 /* My reports */
 .citizen-panel { display: grid; gap: 10px; margin-bottom: 12px; }
@@ -1000,6 +1084,21 @@ p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
 .my-report-withdraw:hover:not(:disabled) { background: rgb(var(--red-96-bg)); }
 .my-report-withdraw.is-confirming { border-color: rgb(var(--red-62-line)); color: rgb(var(--gray-100-text)); background: rgb(var(--red-62-bg)); }
 .report-steps li.is-withdrawn { color: rgb(var(--green-62-2-text)); }
+/* A saved report too old to send by itself: Send now or Delete. */
+.my-report-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  color: rgb(var(--gray-100-text));
+  background: var(--ui-green-bg);
+  font-size: 12px;
+  font-weight: 800;
+}
+@media (pointer: coarse) { .my-report-send { min-height: 44px; } }
 .report-steps li.is-withdrawn i { background: rgb(var(--green-81-2-bg)); }
 
 .report-phone-hint {

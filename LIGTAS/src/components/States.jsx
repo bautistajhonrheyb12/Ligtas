@@ -1,16 +1,30 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Icon, useOnlineStatus } from '../lib/ui.jsx'
 import { isNetworkError, onRealtimeHealth, realtimeHealth } from '../lib/supabase.js'
+import { onRequestHealth, requestHealth } from '../lib/connection.js'
 
 // The shared connection, empty and error states, so every screen shows them
-// the same way (loading uses LoadingCards in lib/ui.jsx, offline uses
-// OfflineBanner). Text comes from lib/i18n.js through `text`: the screen's `t`
+// the same way (loading uses LoadingCards in lib/ui.jsx; going offline shows
+// components/OfflineNotice.jsx). Text comes from lib/i18n.js through `text`: the screen's `t`
 // from useLanguage().
 
-// 'offline', 'connecting' (live updates not started yet), 'reconnecting'
-// (they stopped for more than a few seconds) or 'live'.
+// How the server requests are doing (lib/connection.js): 'ok', 'unstable' or 'down'.
+export function useRequestHealth() {
+  const [value, setValue] = useState(requestHealth)
+  useEffect(() => {
+    setValue(requestHealth())
+    return onRequestHealth(setValue)
+  }, [])
+  return value
+}
+
+// 'offline' (the phone has no connection), 'serverDown' (online, but LIGTAS's
+// server is not answering), 'connecting' (live updates not started yet),
+// 'reconnecting' (they stopped for more than a few seconds), 'unstable' (live,
+// but requests are failing or very slow) or 'live'.
 export function useConnectionState() {
   const isOnline = useOnlineStatus()
+  const requests = useRequestHealth()
   const [health, setHealth] = useState(realtimeHealth)
   const [wasLive, setWasLive] = useState(() => realtimeHealth() === 'live')
   const [dropped, setDropped] = useState(false)
@@ -26,8 +40,11 @@ export function useConnectionState() {
     return () => clearTimeout(timer)
   }, [health])
   if (!isOnline) return 'offline'
-  if (health === 'live' || (wasLive && !dropped)) return 'live'
-  return wasLive ? 'reconnecting' : 'connecting'
+  if (requests === 'down') return 'serverDown'
+  const isLive = health === 'live' || (wasLive && !dropped)
+  if (!isLive && wasLive) return 'reconnecting'
+  if (requests === 'unstable') return 'unstable'
+  return isLive ? 'live' : 'connecting'
 }
 
 const clock = (date) => date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -37,20 +54,23 @@ const clock = (date) => date.toLocaleTimeString([], { hour: 'numeric', minute: '
 export function ConnectionStatus({ text, lastUpdated, as: Tag = 'span', className = '' }) {
   const state = useConnectionState()
   // Read out to screen readers only when live updates stop and when they come
-  // back (going offline is read out by the offline banner), not on every refresh.
+  // back (going offline is read out by the offline notice), not on every refresh.
   const [announcement, setAnnouncement] = useState('')
   const previous = useRef(state)
   useEffect(() => {
     const before = previous.current
     previous.current = state
     if (state === 'reconnecting') setAnnouncement(text('connReconnecting'))
-    else if (state === 'live' && (before === 'reconnecting' || before === 'offline')) setAnnouncement(text('connLive'))
+    else if (state === 'serverDown') setAnnouncement(text('connServerDown'))
+    else if (state === 'live' && (before === 'reconnecting' || before === 'offline' || before === 'serverDown')) setAnnouncement(text('connLive'))
   }, [state])
   const time = lastUpdated ? clock(lastUpdated) : ''
   const label = state === 'offline' ? text(time ? 'connOfflineSince' : 'connOffline', { time })
-    : state === 'reconnecting' ? text('connReconnecting')
-      : state === 'connecting' ? text('connConnecting')
-        : text(time ? 'connLiveSince' : 'connLive', { time })
+    : state === 'serverDown' ? text(time ? 'connServerDownSince' : 'connServerDown', { time })
+      : state === 'unstable' ? text('connUnstable')
+        : state === 'reconnecting' ? text('connReconnecting')
+          : state === 'connecting' ? text('connConnecting')
+            : text(time ? 'connLiveSince' : 'connLive', { time })
   return <>
     <Tag class={`ops-updated conn-status is-${state}${className ? ` ${className}` : ''}`}><i aria-hidden="true" /> {label}</Tag>
     <span class="sr-only" role="status">{announcement}</span>

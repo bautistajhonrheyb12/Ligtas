@@ -49,7 +49,7 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
             <label>
               {t('newPasswordLabel')}
               <div class="input-group">
-                <div class="input-icon"><img src="/icons/lock.png" width="26" height="26" alt="" /></div>
+                <div class="input-icon"><img src="/icons/lock.svg" width="26" height="26" alt="" /></div>
                 <input type={showPassword ? 'text' : 'password'} name="new-password" autoComplete="new-password" required minLength="8" maxLength="72" placeholder={t('newPasswordPlaceholder')} value={password} onInput={(event) => setPassword(event.currentTarget.value)} />
                 <button type="button" class={`eye-button ${showPassword ? 'is-visible' : ''}`} aria-label={showPassword ? t('hidePassword') : t('showPassword')} aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>
                   <img src={showPassword ? '/icons/eye.png' : '/icons/eye-off.png'} width="48" height="48" alt="" />
@@ -60,7 +60,7 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
             <label>
               {t('confirmPasswordLabel')}
               <div class="input-group">
-                <div class="input-icon"><img src="/icons/lock.png" width="26" height="26" alt="" /></div>
+                <div class="input-icon"><img src="/icons/lock.svg" width="26" height="26" alt="" /></div>
                 <input type={showPassword ? 'text' : 'password'} name="confirm-password" autoComplete="new-password" required placeholder={t('typeAgain')} value={confirmPassword} onInput={(event) => setConfirmPassword(event.currentTarget.value)} />
               </div>
             </label>
