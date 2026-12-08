@@ -249,6 +249,15 @@ dashboard open *Authentication → URL Configuration* and:
 
 Google sign-in also returns to these addresses.
 
+**The live address** is `https://www.ligtassmb.com` (since 8 Dec 2026). The domain is
+registered at Cloudflare (auto-renew on) and points to Vercel with two **CNAME**
+records, `@` and `www`, both to the address Vercel shows under *Domains*, both
+**DNS only** (grey cloud: Cloudflare's proxy would break Vercel's certificate and
+cache old copies of the app). Vercel sends `ligtassmb.com` on to `www.ligtassmb.com`.
+The old `https://ligtas-self.vercel.app` keeps working; keep it in the lists below
+too. Phones that installed the app from the old address keep that copy (signed in
+separately); new installs should come from the new one.
+
 ### Continue with Google (citizens only)
 
 The citizen login and sign-up screens offer *Continue with Google*, using Google's
@@ -269,7 +278,8 @@ It stays broken until Google is turned on in Supabase:
    open *APIs & Services → OAuth consent screen* and set it up (External, app name
    LIGTAS, your support email).
 2. Open *Credentials → Create credentials → OAuth client ID*, type **Web application**.
-   - **Authorized JavaScript origins:** the app address (for example
+   - **Authorized JavaScript origins:** every address the app is opened at
+     (`https://www.ligtassmb.com`, `https://ligtassmb.com`,
      `https://ligtas-self.vercel.app`) and `http://localhost:5173`. Google's button
      refuses to work on any address missing from this list.
    - **Authorized redirect URIs:** `https://<project-ref>.supabase.co/auth/v1/callback`
