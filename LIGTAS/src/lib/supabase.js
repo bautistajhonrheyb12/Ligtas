@@ -1312,6 +1312,13 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
     if (isMissingColumn(error)) {
       throw new Error('Alerts of another type need the latest database update (the alert-types migration). Until it is run, choose one of the listed types.')
     }
+    // The database's alert limits (rescuers: 5 an hour, 20 a day; everyone: 10
+    // in 10 minutes), shown in the person's language.
+    const limitKey = /at most 5 alerts an hour/.test(error.message) ? 'alertLimitHour'
+      : /at most 20 alerts a day/.test(error.message) ? 'alertLimitDay'
+        : /many alerts in the last few minutes/.test(error.message) ? 'alertLimitBurst'
+          : null
+    if (limitKey) throw Object.assign(new Error(error.message), { messageKey: limitKey })
     throw new Error(`Could not publish alert: ${error.message}`)
   }
   requestPush('alert', data.id)

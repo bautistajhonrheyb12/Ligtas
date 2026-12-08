@@ -226,8 +226,22 @@ its alert; no one can overwrite one; deleting an alert removes its photo. Until
 it is run, alerts work as before, and choosing a photo says the database needs
 the update.
 
+`20261208090000_alert_limits_and_kept_alerts.sql` (from the 8 December audit)
+limits rescuers to 5 alerts an hour and 20 a day; everyone, admins included,
+keeps the limit of 10 alerts in 10 minutes. It also keeps an alert when the
+account that sent it is deleted (the sender is emptied), and fills in the name
+of accounts made with Google that were saved without one. It needs
+`20261105090000` and `20261106090000` applied first. The audit found that those
+two had been skipped on the live project, so run all three there, in that
+order. To check a project for skipped migrations, compare what each
+migration creates (functions, triggers, policies) with what the database has.
+
+**Remove staff by deactivating them** (admin → Teams → Deactivate), not by
+deleting their account in the Supabase dashboard. Deactivating keeps their name
+on the calls they handled and signs them out everywhere.
+
 Apply every migration, in order. Screens built for a newer migration than the
-database has fail with a "column does not exist" error, except the last eight
+database has fail with a "column does not exist" error, except the last nine
 above (the inventory and its locations need the details migration).
 
 Apply each migration with either option:
@@ -452,6 +466,12 @@ Production builds (`npm run build`) register `public/sw.js`, which keeps the app
 recently viewed map tiles available offline. The app also keeps the last alerts,
 evacuation centers and map points on the device, and queues reports written offline
 until the connection returns. Service workers only run over HTTPS (or `localhost`).
+
+After an update, the phone keeps the code files (`/assets/…`) of the current and
+the previous version and removes older ones, so storage does not grow with every
+update. Files whose names never change (icons, logo, fonts, `theme-init.js`, the
+manifest) are shown from the phone at once and refreshed in the background, so a
+changed icon or theme script arrives by the next visit.
 
 ## 9. Security settings
 

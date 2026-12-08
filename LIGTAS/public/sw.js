@@ -29,6 +29,55 @@ async function oldTileCopy(cache, url) {
   return undefined
 }
 
+// Built code files (/assets/…) get new names with every LIGTAS update, so old
+// ones would pile up on the phone. After each page load, the files of the
+// current version (named in the page, and in the saved code files it loads)
+// and of the version before it are kept; other saved /assets/ files are
+// removed. Files saved while this runs are never removed, so a code file the
+// new page is loading right now stays for offline use.
+const ASSET_LISTS = '/__ligtas/asset-lists'
+const ASSET_REF = /[\w-]+(?:\.[\w-]+)*\.(?:js|css|woff2|webp|png|jpe?g|svg)/g
+
+async function pruneAssets(html) {
+  const cache = await caches.open(SHELL_CACHE)
+  const before = await cache.keys()
+  const queue = [...html.matchAll(/\/assets\/([\w.-]+)/g)].map((match) => match[1])
+  const entry = queue.find((name) => /^index-[\w-]+\.js$/.test(name))
+  // Without the main code file's name the version is unknown: keep everything.
+  if (!entry) return
+  const keep = new Set()
+  while (queue.length) {
+    const name = queue.pop()
+    if (keep.has(name)) continue
+    keep.add(name)
+    if (!/\.(?:js|css)$/.test(name)) continue
+    let saved = await cache.match(`/assets/${name}`)
+    // The main code file names every other one. On a first visit it loaded
+    // before this helper took over, so it may not be saved yet: save it now
+    // (the page needs it anyway), or keep everything if it cannot be read.
+    if (!saved && name === entry) {
+      const response = await fetch(`/assets/${name}`).catch(() => null)
+      if (!response?.ok) return
+      await cache.put(`/assets/${name}`, response.clone())
+      saved = response
+    }
+    if (!saved) continue
+    for (const match of (await saved.text()).matchAll(ASSET_REF)) queue.push(match[0])
+  }
+  const savedLists = await cache.match(ASSET_LISTS)
+  const lists = savedLists ? await savedLists.json().catch(() => ({})) : {}
+  const previous = lists.entry && lists.entry !== entry ? lists.current : lists.previous
+  const next = { entry, current: [...keep], previous: previous ?? [] }
+  await cache.put(ASSET_LISTS, new Response(JSON.stringify(next), { headers: { 'content-type': 'application/json' } }))
+  const allowed = new Set([...next.current, ...next.previous])
+  await Promise.all(before
+    .filter((request) => {
+      const { pathname } = new URL(request.url)
+      return pathname.startsWith('/assets/') && !allowed.has(pathname.slice('/assets/'.length))
+    })
+    .map((request) => cache.delete(request)))
+}
+
 async function trimCache(name, maxEntries) {
   const cache = await caches.open(name)
   const keys = await cache.keys()
@@ -47,6 +96,9 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           const copy = response.clone()
           caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy))
+          if (response.ok && (response.headers.get('content-type') ?? '').includes('text/html')) {
+            event.waitUntil(response.clone().text().then(pruneAssets).catch(() => {}))
+          }
           return response
         })
         .catch(() => caches.match('/')),
@@ -71,17 +123,29 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Built assets have hashed names, so a cached copy never goes stale.
-  if (url.origin === self.location.origin && (url.pathname.startsWith('/assets/') || SHELL_FILES.includes(url.pathname) || /\.(png|svg|webp|woff2)$/.test(url.pathname))) {
-    event.respondWith(
-      caches.match(request).then((cached) => cached ?? fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone()
-          caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy))
-        }
-        return response
-      })),
-    )
+  if (url.origin !== self.location.origin) return
+  const save = (response) => {
+    if (response.ok) {
+      const copy = response.clone()
+      caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy))
+    }
+    return response
+  }
+
+  // Built code files have new names with every update, so a saved copy never
+  // goes stale: use it.
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(caches.match(request).then((cached) => cached ?? fetch(request).then(save)))
+    return
+  }
+
+  // Files that keep their name (icons, logo, fonts, the theme script, the
+  // manifest): use the saved copy at once and refresh it in the background, so
+  // a changed file reaches the phone by the next visit.
+  if (SHELL_FILES.includes(url.pathname) || /\.(png|svg|webp|woff2)$/.test(url.pathname)) {
+    const refresh = fetch(request, { cache: 'no-cache' }).then(save)
+    event.respondWith(caches.match(request).then((cached) => cached ?? refresh))
+    event.waitUntil(refresh.catch(() => {}))
   }
 })
 
