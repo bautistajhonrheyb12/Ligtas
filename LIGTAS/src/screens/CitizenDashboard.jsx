@@ -311,6 +311,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
   const warningAlerts = areaAlerts.filter((alert) => alert.severity !== 'Low Severity')
   const visibleAlerts = alertFilter === 'warnings' ? warningAlerts : areaAlerts
   const urgentAlert = areaAlerts.find((alert) => alert.accent === 'red')
+  // While the person's own SOS is open the home sheet keeps to the rescue: the
+  // alert banner (the Alerts tab has its count), the family list (in Prepare)
+  // and the community numbers step aside until it is resolved.
+  const sosActive = sosTracking.mode === 'waiting' || sosTracking.mode === 'tracking'
 
   const openCenters = centers.filter((center) => center.is_open)
   // Free spaces count documented capacity and the low end of estimates (never
@@ -565,10 +569,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
               <span><strong>{t('reportIncident')}</strong><small>{t('reportHint')}</small></span>
             </button>
           </div>
-          <FamilyStatus t={t} lang={lang} family={family} onManage={openFamily} />
+          {!sosActive && <FamilyStatus t={t} lang={lang} family={family} onManage={openFamily} />}
           <NotificationPrompt role="citizen" lang={lang} />
 
-          {urgentAlert && <button class="alert-banner citizen-sheet-alert" type="button" onClick={() => selectTab('alerts')}>
+          {urgentAlert && !sosActive && <button class="alert-banner citizen-sheet-alert" type="button" onClick={() => selectTab('alerts')}>
             <div class="alert-icon">{alertSymbol(urgentAlert)}</div>
             <div><strong>{urgentAlert.title}</strong><span>{alertTypeLabel(urgentAlert, lang)} · {urgentAlert.location} · {timeAgo(urgentAlert.createdAt, lang)}</span></div>
           </button>}
@@ -579,12 +583,12 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown }) {
           </button>}
 
           <LoadError title={t('hazardsLoadFailed')} error={pointsLoadError} onRetry={retryPoints} text={t} />
-          <div class="citizen-stats-row" aria-label="Community safety overview">
+          {!sosActive && <div class="citizen-stats-row" aria-label="Community safety overview">
             <div class="citizen-sheet-stat stat-blue"><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={stats.openCenters} />}</strong><span>{t('statOpenCenters')}</span></div>
             <div class="citizen-sheet-stat stat-green"><strong>{centersLoading || centersLoadError ? '–' : <>{stats.slotsEstimated ? '~' : ''}<CountUp value={stats.slots} /></>}</strong><span>{stats.slotsEstimated ? t('statSlotsEst') : t('statSlots')}</span></div>
             <div class="citizen-sheet-stat stat-orange"><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={stats.sheltered} />}</strong><span>{t('statSheltered')}</span></div>
             <div class="citizen-sheet-stat stat-red"><strong>{pointsLoading || pointsLoadError ? '–' : <CountUp value={stats.danger} />}</strong><span>{t('statDanger')}</span></div>
-          </div>
+          </div>}
 
           <button type="button" class="evacuate-now" onClick={goToNearestSafeCenter} disabled={isFindingSafeCenter}>
             {isFindingSafeCenter ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="navigate" size={20} />}

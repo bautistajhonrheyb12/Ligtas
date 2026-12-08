@@ -376,7 +376,7 @@ function rescuerIcon(team) {
   return L.divIcon({
     className: `rescuer-marker is-${team.state}`,
     html: `<span class="rescuer-marker-heading" hidden></span><span class="rescuer-marker-face">${faceHtml(team)}</span>`,
-    iconSize: [40, 40],
+    iconSize: [44, 44],
   })
 }
 

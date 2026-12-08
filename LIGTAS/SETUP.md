@@ -1147,6 +1147,16 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
   status, arrival time, distance and when the location last came in. Nothing
   else about the rescuer is shown (no phone number); the hotline stays one tap
   away. A photo that cannot be shown becomes the initials, never an empty circle.
+  The photo is the same 44 px circle on the card and on the map (white ring on
+  the map; amber when the location is old), always filling the circle from its
+  centre.
+- **A sheet that keeps to the rescue:** while the person's SOS is open, the
+  home sheet shows the tracking card first: the team, distance and time,
+  **Call** and **Details** side by side, the steps folded into one line
+  (*Step 4 of 7: En route* with a bar; tap it for all seven), *My situation is
+  getting worse* and the messages. The urgent-alert banner (the Alerts tab keeps
+  its count), the family list (still in **Prepare → My family**) and the
+  community numbers step aside until the SOS is resolved; nothing else moves.
 - **Following on the map:** the rescuer's marker moves smoothly to each new
   position and shows an arrow for the direction of travel. The road route is
   drawn from where the rescuer is now, and the distance and time shrink as they

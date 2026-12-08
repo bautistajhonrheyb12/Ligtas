@@ -85,6 +85,10 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
 
   const labels = t('sosSteps')
   const current = timeline.find((step) => step.current)
+  // Where the SOS is now: the current step, else the last one done.
+  const reached = current ?? [...timeline].reverse().find((step) => step.done) ?? timeline[0]
+  const stepNumber = Math.max(1, timeline.indexOf(reached) + 1)
+  const stepLabel = reached ? labels[reached.key] : ''
   const title = mode === 'resolved' ? t('trackTitleResolved') : mode === 'tracking' ? t('trackTitleComing') : t('trackTitleWaiting')
   const name = responder?.name || t('trackRescuer')
   const freshText = freshnessText(freshness, t)
@@ -136,15 +140,27 @@ export function SosTracking({ tracking, t, lang = 'en' }) {
 
     {offline && mode !== 'resolved' && <p class="sos-track-offline" role="status"><Icon name="wifiOff" size={14} /> {t('trackOffline')}</p>}
 
-    {/* The hotline stays one tap away while help is on its way. */}
-    {mode !== 'resolved' && <a class="sos-track-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={16} /> {t('sosCall')}</a>}
+    {/* Small actions: the hotline stays one tap away while help is on its way,
+        and more about the team coming (the card above opens the same). */}
+    {mode !== 'resolved' && <div class="sos-track-actions">
+      <a class="sos-track-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={16} /> {t('sosCall')}</a>
+      {mode === 'tracking' && responder && <button type="button" class="sos-track-details" onClick={() => setDetailsId(responder.rescuerId)}><Icon name="info" size={16} /> {t('trackDetailsButton')}</button>}
+    </div>}
 
-    <ol class="sos-track-steps">
-      {timeline.map((step) => <li key={step.key} class={`${step.done ? 'is-done' : ''}${step.current ? ' is-current' : ''}`.trim()} aria-current={step.current ? 'step' : undefined}>
-        <span class="sos-track-dot" aria-hidden="true">{step.done && <Icon name="check" size={11} />}</span>
-        {labels[step.key]}
-      </li>)}
-    </ol>
+    {/* The seven steps fold into one line with a bar; tap it for the full list. */}
+    <details class="sos-track-progress">
+      <summary>
+        <span class="sos-track-progress-text">{t('trackStepOf', { n: stepNumber, total: timeline.length, step: stepLabel })}</span>
+        <span class="sos-track-bar" aria-hidden="true">{timeline.map((step) => <i key={step.key} class={step.done ? 'is-done' : ''} />)}</span>
+        <Icon name="chevron" size={16} />
+      </summary>
+      <ol class="sos-track-steps">
+        {timeline.map((step) => <li key={step.key} class={`${step.done ? 'is-done' : ''}${step.current ? ' is-current' : ''}`.trim()} aria-current={step.current ? 'step' : undefined}>
+          <span class="sos-track-dot" aria-hidden="true">{step.done && <Icon name="check" size={11} />}</span>
+          {labels[step.key]}
+        </li>)}
+      </ol>
+    </details>
     {/* SOS messaging: say it is getting worse, and talk with responders (nothing is required). */}
     {mode !== 'resolved' && tracking.messages && <div class="sos-track-chat">
       <GettingWorseButton onSend={tracking.sendMessage} lang={lang} />

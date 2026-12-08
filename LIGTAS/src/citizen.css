@@ -312,7 +312,7 @@
 .sos-track-note { margin: 0; color: var(--ui-muted); font-size: 13px; line-height: 1.45; }
 .sos-track-rescuer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .sos-track-avatar { display: grid; width: 44px; height: 44px; overflow: hidden; place-items: center; border-radius: 50%; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); font: 800 15px Manrope, sans-serif; }
-.sos-track-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.sos-track-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .sos-track-who { min-width: 0; }
 .sos-track-who strong { display: block; overflow-wrap: anywhere; color: var(--ui-ink-text); font-size: 15px; }
 .sos-track-who small { display: block; color: var(--ui-muted); font-size: 12.5px; }
@@ -331,6 +331,25 @@
 .sos-track-steps li.is-current { color: rgb(var(--green-47-2-text)); font-weight: 800; }
 .sos-track-dot { display: grid; width: 18px; height: 18px; flex: 0 0 auto; place-items: center; border: 2px solid rgb(var(--green-91-line)); border-radius: 50%; }
 .sos-track-steps li.is-done .sos-track-dot { border-color: var(--ui-green-line); color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); }
+/* Call and Details side by side; a long Call label wraps inside its button. */
+.sos-track-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.sos-track-actions .sos-track-call { padding: 6px 14px; line-height: 1.25; text-align: center; }
+.sos-track-actions .sos-track-call svg { flex: none; }
+.sos-track-actions .sos-track-call:only-child { grid-column: 1 / -1; }
+.sos-track-details { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 6px; padding: 0 16px; border: 1px solid var(--ui-border-line); border-radius: 999px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 800 13.5px 'DM Sans', sans-serif; cursor: pointer; }
+.sos-track-details:hover { background: rgb(var(--green-97-bg)); }
+.sos-track-details:focus-visible, .sos-track-progress > summary:focus-visible { outline: 3px solid rgb(var(--blue-56-line) / 0.4); outline-offset: 1px; }
+/* The steps folded into one line: "Step 4 of 7: En route" and a bar. */
+.sos-track-progress > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; min-height: 44px; padding: 4px 0; list-style: none; cursor: pointer; }
+.sos-track-progress > summary::-webkit-details-marker { display: none; }
+.sos-track-progress-text { color: rgb(var(--green-47-2-text)); font-size: 13px; font-weight: 800; }
+.sos-track-progress > summary svg { grid-column: 2; grid-row: 1; color: var(--ui-muted); transition: transform .2s ease; }
+.sos-track-progress[open] > summary svg { transform: rotate(90deg); }
+.sos-track-bar { display: grid; grid-column: 1 / -1; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 4px; }
+.sos-track-bar i { height: 5px; border-radius: 999px; background: rgb(var(--green-91-line)); }
+.sos-track-bar i.is-done { background: var(--ui-green-bg); }
+.sos-track-progress[open] .sos-track-steps { margin-top: 8px; }
+.sos-track.is-resolved .sos-track-progress-text { color: var(--ui-ink-text); }
 @media (max-width: 360px) {
   .sos-track-rescuer { grid-template-columns: auto minmax(0, 1fr); }
   .sos-track-fresh { grid-column: 2; justify-self: start; }
@@ -346,9 +365,13 @@
   .sos-track-others li .sos-track-fresh { grid-column: 2; justify-self: start; }
 }
 /* On the map (lib/map.js drawRescuer, drawRoute, drawSosPoint) */
-.rescuer-marker-face { display: grid; width: 40px; height: 40px; overflow: hidden; place-items: center; border: 3px solid rgb(var(--gray-100-line)); border-radius: 50%; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); box-shadow: 0 4px 12px rgb(var(--green-20) / 0.3); font: 800 14px Manrope, sans-serif; }
-.rescuer-marker-face img { width: 100%; height: 100%; object-fit: cover; }
-.rescuer-marker.is-stale .rescuer-marker-face { border-color: rgb(var(--amber-88-line)); opacity: 0.8; }
+.rescuer-marker-face { display: grid; width: 44px; height: 44px; overflow: hidden; place-items: center; border: 3px solid rgb(var(--gray-100)); border-radius: 50%; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); box-shadow: 0 4px 12px rgb(var(--green-20) / 0.3); font: 800 14px Manrope, sans-serif; }
+/* Leaflet's own ".leaflet-container .leaflet-marker-pane img { width: auto }"
+   is stronger than a plain ".rescuer-marker-face img" and showed the 320px
+   photo at full size, so the circle held a blown-up corner of it. */
+.leaflet-container .rescuer-marker-face img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+/* An older location: an amber ring (the face stays clear). */
+.rescuer-marker.is-stale .rescuer-marker-face { border-color: rgb(var(--amber-48-text)); }
 .rescuer-marker.is-lost .rescuer-marker-face { filter: grayscale(1); opacity: 0.6; }
 .sos-point-marker span { display: block; width: 26px; height: 26px; border: 3px solid rgb(var(--gray-100-line)); border-radius: 50%; background: rgb(var(--red-53-bg)); box-shadow: 0 0 0 6px rgb(var(--red-53) / 0.25); }
 path.sos-route { fill: none; stroke: rgb(var(--green-50-line)); stroke-width: 6px; stroke-opacity: 0.85; stroke-linecap: round; stroke-linejoin: round; }
