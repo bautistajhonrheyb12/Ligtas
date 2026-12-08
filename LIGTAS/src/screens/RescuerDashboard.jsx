@@ -215,7 +215,7 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     {children}
     <MapLegend
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
-      groups={staffLegend(t, { reports, myPosition, points, centers })}
+      groups={staffLegend(t, { reports, myPosition, points, centers, rescuer: true })}
       layers={[
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },

@@ -24,7 +24,7 @@ export const SAMPLES = {
   sosPoint: () => <span class="map-key-marker sos-point-marker"><span /></span>,
   rescuer: (state = 'live') => <span class={`map-key-marker rescuer-marker is-${state}`}><span class="rescuer-marker-face">RT</span></span>,
   route: (old = false) => <svg class="map-key-line" viewBox="0 0 36 12" aria-hidden="true"><path class={`sos-route${old ? ' is-old' : ''}`} d="M3 6 H33" /></svg>,
-  report: (stroke, fill, { label = '', priority = false } = {}) => <span class={`map-key-marker report-marker${priority ? ' is-priority' : ''}`}><span style={{ '--stroke': stroke, '--fill': fill }}><b>{label}</b></span></span>,
+  report: (stroke, fill, { label = '', priority = false, live = false } = {}) => <span class={`map-key-marker report-marker${priority ? ' is-priority' : ''}${live ? ' is-live' : ''}`}>{live && <i class="report-live-ring" />}<span style={{ '--stroke': stroke, '--fill': fill }}><b>{label}</b></span></span>,
   searchArea: () => <span class="map-key-area" />,
   team: (stale = false) => <span class={`map-key-marker team-marker${stale ? ' is-stale' : ''}`}><span>RT</span></span>,
 }
@@ -49,17 +49,21 @@ export function placeGroups(t, { points = [], centers = [] }) {
 }
 
 // Rescuer and admin maps: the calls (by urgency, as drawn), teams for the
-// admin, the rescuer's own position, then hazards and centers.
-export function staffLegend(t, { reports = [], teams = null, myPosition = null, points = [], centers = [] }) {
+// admin, the rescuer's own position, then hazards and centers. The rescuer's
+// key always explains the SOS pin and the priority-household ring (the marks
+// a rescuer acts on first) and the ring of a phone still sending its place.
+export function staffLegend(t, { reports = [], teams = null, myPosition = null, points = [], centers = [], rescuer = false }) {
   const placed = reports.filter((report) => report.latitude != null)
   const open = placed.filter((report) => report.status !== 'Resolved')
   const pin = (priority, extra) => SAMPLES.report(reportMarkerColors[priority][0], reportMarkerColors[priority][1], extra)
   return [
     { id: 'calls', title: t('legendGroupCalls'), items: [
+      rescuer && { id: 'sos', sample: pin('Critical', { label: 'SOS' }), label: t('legendCallSos') },
       { id: 'critical', sample: pin('Critical'), label: t('legendCallCritical') },
       { id: 'urgent', sample: pin('Urgent'), label: t('legendCallUrgent') },
       { id: 'normal', sample: pin('Normal'), label: t('legendCallNormal') },
-      open.some(isPriorityHousehold) && { id: 'priority', sample: pin('Normal', { priority: true }), label: t('legendCallPriority') },
+      (rescuer || open.some(isPriorityHousehold)) && { id: 'priority', sample: pin('Normal', { priority: true }), label: t('legendCallPriority') },
+      rescuer && open.some((report) => report.isLive) && { id: 'live', sample: pin('Critical', { label: 'SOS', live: true }), label: t('legendCallLive') },
       placed.some((report) => report.status === 'Resolved') && { id: 'resolved', sample: <span class="map-key-marker report-marker is-resolved"><span><b /></span></span>, label: t('legendCallResolved') },
       open.some((report) => report.accuracy >= 10) && { id: 'area', sample: SAMPLES.searchArea(), label: t('legendSearchArea') },
     ].filter(Boolean) },

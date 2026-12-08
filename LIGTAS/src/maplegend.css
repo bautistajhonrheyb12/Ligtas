@@ -53,7 +53,9 @@
 /* Samples: the map's own marker classes, drawn smaller. */
 .map-key-marker { display: grid; place-items: center; scale: .72; pointer-events: none; }
 .map-key-marker.rescuer-marker { scale: .58; }
-.map-key-marker.report-marker { margin-top: -6px; }
+.map-key-marker.report-marker { position: relative; margin-top: -6px; }
+/* The live-location ring, held still (as with reduced motion on the map). */
+.map-key-marker .report-live-ring { width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; animation: none; opacity: .85; }
 .map-key-marker.user-marker span::after { animation: none; }
 .map-key-dot { box-sizing: border-box; display: block; width: 18px; height: 18px; border: 2px solid var(--stroke); border-radius: 50%; background: var(--fill); opacity: .95; }
 .map-key-line { display: block; width: 36px; height: 12px; overflow: visible; }
@@ -78,6 +80,36 @@
 .ops-map-frame .map-legend.map-key { position: relative; display: flex; flex-wrap: nowrap; align-items: center; padding: 6px 10px; }
 .ops-map-frame .map-key-panel { position: absolute; z-index: 1000; bottom: calc(100% + 6px); left: 10px; }
 .ops-map-frame .map-key-toggle { min-height: 36px; box-shadow: none; }
+
+/* Rescuer map: the key floats over the map's lower left corner, like the
+   citizen's. As a strip under the map it read as empty space, and it sat at
+   the bottom of a box sized by a guess, where the tab bar could cover it.
+   Inside the map it is always where the map is. Bottom 26px clears Leaflet's
+   credit line; above Leaflet's controls (800) and below the call card (1100)
+   until opened, when the list may lie over the card. */
+.rx-map .ops-map-frame .map-legend.map-key {
+  position: absolute;
+  z-index: 1000;
+  bottom: 26px;
+  left: 10px;
+  display: grid;
+  max-width: calc(100% - 20px);
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.rx-map .ops-map-frame .map-legend.map-key.is-open { z-index: 1150; }
+.rx-map .ops-map-frame .map-key-panel { position: static; }
+/* The old strip's "never wrap" rule (centers.css) would cut long labels off. */
+.rx-map .ops-map-frame .map-key-group li > span:last-child { flex: 1 1 auto; min-width: 0; white-space: normal; }
+.rx-map .ops-map-frame .map-key-toggle { min-height: 40px; box-shadow: 0 4px 14px rgb(var(--green-32) / 0.14); }
+.rx-map .ops-map-frame.is-fullscreen .map-legend.map-key { bottom: calc(26px + env(safe-area-inset-bottom)); }
+/* Phones: the call card ends above the key, so both stay in reach. */
+@media (max-width: 899px) {
+  .rx-map .rx-call-sheet { bottom: 80px; }
+  .rx-map .ops-map-frame.is-fullscreen .rx-call-sheet { bottom: calc(80px + env(safe-area-inset-bottom)); }
+}
 
 /* ---------- Grouped evacuation centers ----------
    Official only: solid green. Temporary only: white with the dashed edge.
