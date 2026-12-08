@@ -90,25 +90,32 @@ function useDashboard(role) {
   }
 }
 
-// The admin sign-in is not offered on the public login page; staff open the
-// app at this address instead. The database, not this link, is what actually
-// restricts admin access.
+// The public "Log in" opens the citizen sign-in only. Rescuers and admins open
+// the app at this address instead (it offers Rescuer and Admin, and Citizen for
+// a shared phone). The database, not this link, is what actually restricts
+// staff access.
 const isStaffAddress = () => window.location.hash === '#staff'
+// A phone that has opened the staff link or signed a staff account in keeps
+// "Log in" on the staff choice, because an installed app opens at the plain
+// address and has no address bar to type #staff into.
+const STAFF_DEVICE_KEY = 'ligtas-staff-device'
+const isStaffDevice = () => { try { return localStorage.getItem(STAFF_DEVICE_KEY) === '1' } catch { return false } }
+const rememberStaffDevice = () => { try { localStorage.setItem(STAFF_DEVICE_KEY, '1') } catch { /* storage unavailable: the staff link still works */ } }
 const isAboutAddress = () => window.location.hash === '#about-us'
 // The Terms of Use and Privacy Policy open from anywhere, signed in or not.
 const legalAt = () => ({ '#terms': 'terms', '#privacy': 'privacy' })[window.location.hash] ?? null
 // The sign-in screens have addresses too, so the browser's Back and Forward
-// buttons move between them like pages: #login (choose how to sign in),
-// #login/citizen, #login/rescuer, #login/admin, #signup (citizens), and #staff
-// (the staff sign-in, which also offers Admin). null for any other address.
+// buttons move between them like pages: #login/citizen (the public sign-in;
+// the older #login opens it too), #signup (citizens), #staff (choose Rescuer or
+// Admin), #login/rescuer and #login/admin (staff). null for any other address.
 const authAt = (hash = window.location.hash) => {
   if (hash === '#staff') return { role: null, mode: 'login', staff: true }
-  if (hash === '#login') return { role: null, mode: 'login', staff: false }
+  if (hash === '#login') return { role: 'citizen', mode: 'login', staff: false }
   if (hash === '#signup') return { role: 'citizen', mode: 'signup', staff: false }
   const match = /^#login\/(citizen|rescuer|admin)$/.exec(hash)
-  return match ? { role: match[1], mode: 'login', staff: match[1] === 'admin' } : null
+  return match ? { role: match[1], mode: 'login', staff: match[1] !== 'citizen' } : null
 }
-const authAddress = (role, mode, staff) => (role === 'citizen' && mode === 'signup' ? '#signup' : role ? `#login/${role}` : staff ? '#staff' : '#login')
+const authAddress = (role, mode, staff) => (role === 'citizen' && mode === 'signup' ? '#signup' : role ? `#login/${role}` : staff ? '#staff' : '#login/citizen')
 const homeAddress = () => `${window.location.pathname}${window.location.search}`
 
 const wasGoogleSignIn = takeGoogleSignIn()
@@ -142,10 +149,14 @@ export function App() {
   const { lang, setLang, t } = useLanguage()
   const toggleLang = () => setLang(lang === 'en' ? 'tl' : 'en')
   const [active, setActive] = useState(0)
-  const [isStaffAccess, setIsStaffAccess] = useState(() => isStaffAddress() || Boolean(authAt()?.staff))
+  const [isStaffAccess, setIsStaffAccess] = useState(() => isStaffAddress() || Boolean(authAt()?.staff) || isStaffDevice())
   const [showAuth, setShowAuth] = useState(() => Boolean(authAt()) || Boolean(returnError))
   const [authRole, setAuthRole] = useState(() => (returnError && (wasGoogleSignIn || returnError.expired) ? 'citizen' : authAt()?.role ?? null))
   const [authMode, setAuthMode] = useState(() => authAt()?.mode ?? 'login')
+  // The sign-in shown: with no role chosen, the public gets the citizen one
+  // and staff the choice of Rescuer or Admin.
+  const shownRole = authRole ?? (isStaffAccess ? null : 'citizen')
+  useEffect(() => { if (isStaffAccess) rememberStaffDevice() }, [isStaffAccess])
   const [menuOpen, setMenuOpen] = useState(false)
   const [showAbout, setShowAbout] = useState(isAboutAddress)
   const [legalDoc, setLegalDoc] = useState(legalAt)
@@ -165,6 +176,7 @@ export function App() {
   const [isRecoveringPassword, setIsRecoveringPassword] = useState(() => /type=recovery/.test(window.location.hash))
   // 'enroll' or 'challenge' while an admin still has to pass two-step sign-in.
   const [twoStep, setTwoStep] = useState(null)
+  useEffect(() => { if (userRole && userRole !== 'citizen') setIsStaffAccess(true) }, [userRole])
   const slide = slides[active]
   const slideText = t('landingSlides')[active]
   const dashboard = useDashboard(isAuthenticated ? userRole : null)
@@ -241,9 +253,16 @@ export function App() {
 
     if (actualRole !== roleId) {
       await supabase.auth.signOut({ scope: 'local' })
-      throw actualRole === 'admin'
-        ? keyedError('errStaffLinkOnly')
-        : keyedError('errWrongRole', { role: t({ citizen: 'roleCitizen', rescuer: 'roleRescuer' }[actualRole] ?? actualRole) })
+      // Staff on the public (citizen) sign-in, with the right password, get
+      // "Change role" to reach their sign-in; a citizen on a staff sign-in is
+      // pointed to the citizen one; staff who picked the other staff role, to
+      // that role.
+      if (roleId === 'citizen') {
+        setIsStaffAccess(true)
+        throw keyedError('errStaffLinkOnly')
+      }
+      if (actualRole === 'citizen') throw keyedError('errCitizenUsePublic')
+      throw keyedError('errWrongRole', { role: t({ rescuer: 'roleRescuer', admin: 'roleAdmin' }[actualRole] ?? actualRole) })
     }
 
     try {
@@ -274,6 +293,7 @@ export function App() {
     // Google is linked to the same email address.
     if (role !== 'citizen') {
       await supabase.auth.signOut({ scope: 'local' })
+      setIsStaffAccess(true)
       throw keyedError('errGoogleCitizensOnly')
     }
     await completeSignIn(role)
@@ -397,6 +417,8 @@ export function App() {
       setAuthMessage(userRole === 'citizen'
         ? message('signedOutCitizen', { name: rescueHotline.name, number: rescueHotline.display })
         : message('signedOutStaff'))
+      // Staff return to the staff sign-in (admins choose there), citizens to theirs.
+      if (userRole !== 'citizen') setIsStaffAccess(true)
       setAuthRole(userRole === 'admin' ? null : userRole)
       setAuthMode('login')
       setShowAuth(true)
@@ -494,10 +516,10 @@ export function App() {
     const hash = window.location.hash
     if (/access_token|error|type=/.test(hash)) return
     const signedIn = Boolean(isAuthenticated && userRole)
-    const want = showAuth && !signedIn && !twoStep ? authAddress(authRole, authMode, isStaffAccess) : null
+    const want = showAuth && !signedIn && !twoStep ? authAddress(shownRole, authMode, isStaffAccess) : null
     if (want && hash !== want) window.history.replaceState(null, '', want)
     else if (!want && authAt(hash)) window.history.replaceState(null, '', homeAddress())
-  }, [showAuth, authRole, authMode, isStaffAccess, isAuthenticated, userRole, twoStep])
+  }, [showAuth, shownRole, authMode, isStaffAccess, isAuthenticated, userRole, twoStep])
 
   useEffect(() => {
     // Coming back from the About page to a section link (like #how-it-works)
@@ -522,7 +544,7 @@ export function App() {
     return () => observer.disconnect()
   }, [isRestoring, showAuth, isAuthenticated, showAbout])
 
-  const openAuth = () => goTo(isStaffAccess ? '#staff' : '#login')
+  const openAuth = () => goTo(isStaffAccess ? '#staff' : '#login/citizen')
   // Back to where the person was: the previous page if they came from within
   // LIGTAS, otherwise (a link opened in a new tab) the app's start.
   const leaveLegal = () => {
@@ -545,7 +567,7 @@ export function App() {
     </main>
   }
   if (isRestoring) return <main class="app-splash" aria-busy="true" aria-label={t('loadingApp')}><Logo /><span class="btn-spinner" aria-hidden="true" /></main>
-  if (showAuth) return <main class="site auth-site"><AuthScreen showAdmin={isStaffAccess} role={authRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); goTo(authAddress(role, 'login')) }} onModeChange={(mode) => goTo(authAddress(authRole, mode))} onBack={() => goTo(isStaffAccess ? '#staff' : '#login')} onClose={() => goTo('')} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} expiredLink={expiredLink} lang={lang} setLang={setLang} t={t} /></main>
+  if (showAuth) return <main class="site auth-site"><AuthScreen staff={isStaffAccess} role={shownRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); goTo(authAddress(role, 'login')) }} onModeChange={(mode) => goTo(authAddress(shownRole, mode))} onBack={() => goTo('#staff')} onClose={() => goTo('')} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} expiredLink={expiredLink} lang={lang} setLang={setLang} t={t} /></main>
   if (isAuthenticated && userRole) {
     if (dashboard.Dashboard) return <>
       <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} notice={confirmedNotice ? 'emailConfirmedToast' : null} onNoticeShown={() => setConfirmedNotice(false)} />

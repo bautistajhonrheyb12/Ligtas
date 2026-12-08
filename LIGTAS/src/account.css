@@ -55,6 +55,8 @@
    earlier look), with the language switch as a quiet link under them. */
 .auth-switch:has(> .auth-switch-boxes) { display: grid; justify-items: center; gap: 6px; }
 .auth-switch-boxes { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+/* The citizen sign-in has only Back to home: one box, centred. */
+.auth-switch-boxes:has(> button:only-child) { grid-template-columns: minmax(0, 240px); justify-content: center; }
 .auth-switch .auth-switch-boxes button {
   min-height: 44px;
   justify-content: center;

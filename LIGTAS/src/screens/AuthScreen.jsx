@@ -108,7 +108,9 @@ function RoleIcon({ type }) {
 }
 
 export function AuthScreen({
-  showAdmin = false,
+  // The staff sign-in (#staff, or a phone staff have used): choose Citizen,
+  // Rescuer or Admin. Otherwise only the citizen sign-in is offered.
+  staff = false,
   role,
   mode,
   onChooseRole,
@@ -176,8 +178,10 @@ export function AuthScreen({
   const languageButton = <button type="button" class="auth-lang" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={15} /> {t('langToggle')}</button>
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const visibleRoles = showAdmin ? roles : roles.filter((item) => item.id !== 'admin')
-  const selectedRole = visibleRoles.find(r => r.id === role)
+  // The choice is shown on the staff sign-in only; Citizen stays on it for a
+  // phone shared with a resident.
+  const visibleRoles = roles
+  const selectedRole = roles.find((item) => item.id === role && (staff || item.id === 'citizen'))
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -585,7 +589,8 @@ onClick={() => { setError(null); setNotice(null); onModeChange(mode === 'signup'
 
 <nav class="auth-switch" aria-label={t('leaveSignIn')}>
   <div class="auth-switch-boxes">
-    <button type="button" onClick={() => { setVerify(null); onBack() }}><Icon name="back" size={15} /> {t('changeRole')}</button>
+    {/* Only staff have another role to go back to. */}
+    {staff && <button type="button" onClick={() => { setVerify(null); onBack() }}><Icon name="back" size={15} /> {t('changeRole')}</button>}
     <button type="button" onClick={onClose}>{t('backToHome')}</button>
   </div>
   {languageButton}

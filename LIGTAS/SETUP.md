@@ -404,13 +404,21 @@ where id = (select id from auth.users where email = 'you@example.com');
 
 ## 6. Admin sign-in and two-step verification
 
-- **The Admin option is not on the public login page.** Staff open the app with
-  `#staff` at the end of the address (for example `https://ligtas.example.org/#staff`).
-  Share that link only with staff. The link is a convenience, not the protection.
+- **The public Log in is for citizens only.** "Log in" and "Get started" open the
+  citizen sign-in straight away; the Rescuer and Admin options are not shown.
+  Rescuers and admins open the app with `#staff` at the end of the address
+  (`https://www.ligtassmb.com/#staff`), which offers Citizen, Rescuer and Admin.
+  Share that link only with staff. The link is a convenience, not the protection:
+  the database decides what each account can do.
+- **A phone remembers staff use.** Once a phone has opened the staff link or signed
+  a rescuer or admin in, its "Log in" opens the staff choice. This matters for the
+  installed app, which always opens at the plain address and has no address bar.
+  A rescuer who types their password on the citizen sign-in is told so, and a
+  "Change role" button appears there to reach the rescuer sign-in.
 - **Every sign-in screen has its own address**, so the browser's Back and Forward
-  buttons move between them like pages: `#login` (choose how to sign in),
-  `#login/citizen`, `#login/rescuer`, `#login/admin` (staff, like `#staff`) and
-  `#signup`. Reloading keeps the screen. Once signed in, the address is cleared,
+  buttons move between them like pages: `#login/citizen` (the public sign-in; the
+  older `#login` opens it too), `#signup`, and for staff `#staff`, `#login/rescuer`
+  and `#login/admin`. Reloading keeps the screen. Once signed in, the address is cleared,
   and going Back to a sign-in address keeps the dashboard. Back from the admin's
   authenticator step cancels that sign-in.
 - **Admins need an authenticator app** (Google Authenticator, Microsoft Authenticator
