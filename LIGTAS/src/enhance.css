@@ -552,9 +552,18 @@ button.forgot-password { min-height: 36px; }
 /* Full-screen map: it was both inset from the edges and full width, so it
    ran 16px off the right side, cutting the zoom buttons. */
 .map-frame.is-fullscreen { width: auto; }
-/* Landing page, "How it works" on tablets: the heading and the three cards
-   shared one row, squeezing the cards to a few words per line. */
-@media (min-width: 721px) and (max-width: 1100px) {
+/* Landing page, "How it works" on computers: app.css capped the section at
+   1220px while its side padding grows with the screen ((screen - 1160px) / 2
+   each side, meant for a band as wide as the screen), so the padding ate the
+   content: 108px cards at 1600px, 40px at 1920px, none at 2560px. The band
+   now spans the screen and that padding centres a 1160px content area. */
+@media (min-width: 721px) {
+  .how-it-works { width: 100%; }
+}
+/* Landing page, "How it works" on tablets and small laptops: side by side,
+   the three cards only get 180px+ each from 1241px; below that the heading
+   sits above them. */
+@media (min-width: 721px) and (max-width: 1240px) {
   .how-it-works { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .how-it-works .section-heading p { max-width: 520px; }
 }
