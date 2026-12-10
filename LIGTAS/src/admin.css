@@ -755,3 +755,25 @@ span.capacity-chip.capacity-chip--closed { color: rgb(var(--green-51-text)); bac
 .history-incident-list ul { display: grid; gap: 6px; margin: 6px 0; padding: 0; list-style: none; }
 .history-incident-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .history-incident-list li small { display: block; color: var(--ui-muted); overflow-wrap: anywhere; }
+/* "Marked safe" card opens the list (SafeList.jsx) */
+.admin-stats button.ops-stat { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.admin-stats button.ops-stat > .ui-icon:last-child { margin-left: auto; color: var(--ui-muted); }
+.admin-stats button.ops-stat:focus-visible { outline: 3px solid var(--ui-green-line); outline-offset: 2px; }
+.safe-list-panel { display: grid; gap: 10px; }
+.safe-list-note, .safe-list-empty, .safe-list-total { margin: 0; color: var(--ui-muted); font-size: 13px; }
+.safe-list-total { color: var(--ui-ink-text); font-weight: 700; }
+.safe-list-heading { margin: 4px 0 0; font-size: 13px; }
+.safe-list-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.safe-list-counts li { padding: 3px 10px; border: 1px solid var(--ui-border-line); border-radius: 999px; font-size: 13px; }
+.safe-list-counts b { color: rgb(var(--green-43-text)); }
+.safe-list-search { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.safe-list-search input { min-height: 40px; padding: 7px 9px; border: 1px solid var(--ui-border-line); border-radius: 10px; color: var(--ui-ink-text); background: transparent; font: inherit; font-weight: 500; }
+.safe-list { display: grid; gap: 6px; max-height: min(50vh, 420px); margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.safe-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--ui-border-line); border-radius: 10px; }
+.safe-list-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; color: rgb(var(--green-43-text)); background: rgb(var(--green-94-bg)); }
+.safe-list-who { display: grid; flex: 1 1 160px; min-width: 0; }
+.safe-list-who strong { overflow-wrap: anywhere; }
+.safe-list-who small { color: var(--ui-muted); }
+.safe-tag { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.safe-tag.is-sos { color: rgb(var(--red-51-text)); background: rgb(var(--red-96-bg)); }
+.safe-tag.is-team { color: rgb(var(--blue-40-text)); background: rgb(var(--blue-95-bg)); }

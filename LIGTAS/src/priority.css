@@ -522,6 +522,19 @@
 .rx-evac-task .sos-track-actions { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 .rx-evac-task .sos-track-actions > * { grid-column: auto; }
 .rx-evac-task .section-hint { margin: 0; }
+/* "I'm safe" on an evacuation task, and the per-barangay counts (SafeCounts.jsx) */
+.rx-evac-safe { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 10px; color: rgb(var(--green-43-text)); background: rgb(var(--green-94-bg)); font-size: 13px; line-height: 1.4; }
+.rx-evac-safe .ui-icon { flex: 0 0 auto; margin-top: 2px; }
+.rx-evac-safe span { display: grid; gap: 2px; }
+.rx-evac-safe small { color: var(--ui-ink-text); font-size: 12.5px; }
+.rx-safe-counts { display: grid; gap: 8px; margin-top: 16px; padding: 12px 14px; border: 1px solid var(--ui-border-line); border-radius: 12px; }
+.rx-safe-counts h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: rgb(var(--green-43-text)); font-size: 15px; }
+.rx-safe-note { margin: 0; color: var(--ui-muted); font-size: 12.5px; line-height: 1.45; }
+.rx-safe-note.is-error { color: rgb(var(--red-51-text)); }
+.rx-safe-note button { border: 0; color: rgb(var(--blue-56-text)); background: none; font: 800 12.5px 'DM Sans', sans-serif; cursor: pointer; }
+.rx-safe-counts ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rx-safe-counts li { padding: 3px 10px; border: 1px solid var(--ui-border-line); border-radius: 999px; font-size: 13px; }
+.rx-safe-counts b { color: rgb(var(--green-43-text)); }
 
 /* Admin → Analytics: the current situation (SituationSummary) */
 .situation-summary { margin-bottom: 8px; }

@@ -908,6 +908,41 @@ export async function getStaffHazardHistory() {
   return data ?? []
 }
 
+// "Marked safe" (marked-safe-lists migration). Admins: who marked safe in the
+// last 3 days, and confirmed-safe people from an SOS for someone else.
+export async function getAdminSafeCheckins() {
+  const { data, error } = await requireClient().rpc('admin_safe_checkins')
+  if (error) {
+    await failIfSessionEnded(error)
+    throw localError('adSafeLoadFailed', error.message)
+  }
+  return data ?? []
+}
+
+// Rescuers and admins: how many marked safe per barangay (no names); null if
+// the database does not have it yet.
+export async function getSafeCheckinCounts() {
+  const { data, error } = await requireClient().rpc('safe_checkin_counts')
+  if (error?.code === 'PGRST202') return null
+  if (error) {
+    await failIfSessionEnded(error)
+    throw localError('rxSafeCountsFailed', error.message)
+  }
+  return data ?? []
+}
+
+// The check-ins of these accounts that the database lets this person read (a
+// team: the household on its own open evacuation case, made since it started).
+export async function getCheckinsFor(userIds) {
+  if (!userIds.length) return []
+  const { data, error } = await requireClient()
+    .from('safety_checkins')
+    .select('user_id, status, updated_at')
+    .in('user_id', userIds)
+  if (error) throw localError('failLoadCheckIn', error.message)
+  return data ?? []
+}
+
 // Add (no id), change, or remove ({ id, delete: true }) a place or an incident.
 export async function saveHazardHistorySite(site) {
   const { data, error } = await requireClient().rpc('manage_hazard_history_site', { site })

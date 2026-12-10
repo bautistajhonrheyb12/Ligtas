@@ -39,8 +39,8 @@ Branch `Ligtas2`, starting from `76f4243`. Status as of 11 December 2026. On the
 
 | Check | Result |
 | --- | --- |
-| Database suite on local PGlite, 61 migrations | Green. Remediation 78, household evacuation 29, location corrections 24, plus all earlier suites. One known stale pin-count check excluded. |
-| `node --test` (evacuation, evacuation SQL, call location) | 9 / 9 pass |
+| Database checks on local PGlite (`npm run test:database`, `LIGTAS/tests/database/run-checks.mjs`), 63 migrations | 1,105 / 1,105 pass in 24 topics: remediation 78, hazard history 31, marked safe list 22, household evacuation 29, location corrections 24, plus all earlier topics. The old pin-count check was brought up to date with the pins update (30 pinned, 1 without a pin). |
+| Unit tests (`npm run test:unit`: evacuation, evacuation SQL, call location, hazard history, marked safe list) | 18 / 18 pass |
 | SMS provider tests | 35 / 35 pass |
 | ESLint | 0 problems |
 | Translation check | 0 missing keys |

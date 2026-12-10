@@ -1,6 +1,6 @@
 # LIGTAS technical implementation
 
-This describes what the code on the `Ligtas2` branch does, as of 10 December 2026. File paths are relative to `LIGTAS/`. Numbers below are the values in the code, not measured accuracy. Migrations dated `20261211…` are in the repository but **not yet applied to the shared Supabase project**.
+This describes what the code on the `Ligtas2` and `main` branches does, as of 11 December 2026. File paths are relative to `LIGTAS/`. Numbers below are the values in the code, not measured accuracy. The migrations dated `20261211…` and the changed Edge Functions are live on the Supabase project (applied 10–11 December 2026); `LIGTAS/SETUP.md` section 24 lists them in order.
 
 ## Stack
 
@@ -127,7 +127,7 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
   - SOS calls;
   - reports an admin confirmed as a duplicate of an earlier verified report of the same type (`manage_incident_duplicate`; the link can be removed).
 - Squares with at least 2 incidents are drawn. Drill runs live in a separate schema and never appear.
-- For residents and guests, `public_flood_history()` (`20261211161000`) returns only squares of about 1 km (0.01°) with at least 3 verified flood reports in the last 3 years. It includes the count and the latest year, and nothing about any single report. The citizen map shows it as "Past flood reports", off by default, with the note that it is not a forecast and not the official flood map.
+- For residents and guests, `public_flood_history()` (`20261211161000`) returns only squares of about 1 km (0.01°) with at least 3 verified flood reports in the last 3 years. It includes the count and the latest year, and nothing about any single report. The citizen map shows these squares under the "Historical hazard hotspots" switch (see below), off by default, with the note that they are not a forecast and not the official flood map.
 - Hotspots describe past reports. They do not predict.
 
 ### Documented hazard history
@@ -196,6 +196,23 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
   `correct_sos_location` stores the change next to the signed original (which is never changed) and keeps every change in `sos_location_changes`. Residents must pin inside Santa Maria.
 - Cancelling or "the person is safe" is a request (`request_sos_outcome`). It closes the SOS only after the lead team or an admin reviews it with a note. The reporter cannot cancel an open SOS directly.
 
+## Safety check-ins ("I'm safe")
+
+`20261211090000_safe_checkin_sync.sql`, `20261211180000_marked_safe_lists.sql`, `src/lib/safeList.js`, `src/screens/admin/SafeList.jsx`, `src/screens/rescuer/SafeCounts.jsx`.
+
+- `mark_safe()` saves the resident's latest check-in. With an open SOS of their own, it also adds "I am safe." to the SOS conversation and logs *Marked safe*; the team and admins are notified. The SOS stays open until a responder or admin closes it.
+- Family members see "Safe" on their Home tab for 24 hours.
+- **Admins:** `admin_safe_checkins()` (two-step sign-in required) lists, for the last 3 days:
+  - residents whose latest check-in is Safe, with name, barangay, time and whether their own SOS is still open;
+  - people in an SOS for someone else whose "the person is safe" request was accepted, with the name typed in the SOS and no barangay.
+
+  The Dashboard's "Marked safe (3 days)" card opens it, with a search and a count per barangay. There are no locations or phone numbers.
+- **Rescuers:**
+  - `safe_checkin_counts()` gives counts per barangay, no names (Alerts tab).
+  - On an open household evacuation case, the assigned team can read the household account holder's check-in, but only one made after the case started (`evacuation_team_sees_checkin`). A check-in from before the emergency never shows.
+  - Outside their own calls and cases, rescuers still see no names.
+- One person's check-in never marks their household safe.
+
 ## Rescue assignment
 
 - An admin assigns a team, or a rescuer takes an open call with `claim_incident_report`. The first team wins, and a second gets "Another team already took this call".
@@ -259,9 +276,17 @@ None of these blocks or hides an SOS.
 - `drill-sms` can call only the mock SMS provider.
 - The local database checks confirm a drill run creates no reports, notifications or texts.
 
+## Automated checks
+
+`LIGTAS/tests/`, run with `npm test` (setup steps in `LIGTAS/SETUP.md`, "Running the checks"). No testing framework is added: the checks use Node's built-in test runner and PGlite, an in-memory PostgreSQL that is installed locally and not listed in `package.json`.
+
+- `tests/*.test.js`, `tests/*.test.mjs`: the pure logic (evacuation advice, route checks, call locations, hazard history filters and popups, the marked safe list's search and counts) and the headcount rules on a migrated test database. 18 tests.
+- `tests/database/run-checks.mjs`: applies all migrations in order, then checks row-level security, the server functions and the triggers as test admins (with and without two-step sign-in), rescuers, residents, guests, signed-out tokens and the service role. 1,105 checks in 24 topics, from profiles and reports through SOS tracking, messaging, guest mode, the SMS outbox, household evacuation, the remediation features, hazard history and the marked safe list.
+- Auth, Storage and pg_net are small stand-ins, so the checks send nothing. They do not cover Edge Functions, the browser or real phones.
+
 ## Known limitations
 
-- None of the `20261211…` migrations or the updated Edge Functions have been applied to the shared Supabase project. Everything new was verified on a local PGlite copy of the schema and with mocked browser data, not on a live database or real phones.
+- The `20261211…` migrations and the updated Edge Functions are live (10–11 December 2026) and were checked there without side effects, but nothing has been tried on real phones yet.
 - No barangay boundary polygons or official flood-susceptibility layer. Exposure uses staff map points and verified reports.
 - Routing depends on a free public Valhalla server and OpenStreetMap road data.
 - Real SMS needs provider credits and an approved sender ID. Delivery has not been verified.

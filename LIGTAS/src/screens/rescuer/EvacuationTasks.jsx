@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { getEvacuationHousehold, getHouseholdEvacuations, onRealtimeRecovered, subscribeToTable, updateHouseholdEvacuation } from '../../lib/supabase.js'
+import { getCheckinsFor, getEvacuationHousehold, getHouseholdEvacuations, onRealtimeRecovered, subscribeToTable, updateHouseholdEvacuation } from '../../lib/supabase.js'
 import { Icon, directionsUrl, timeAgo } from '../../lib/ui.jsx'
 import { PRIORITY_ICONS } from '../../lib/priority.js'
 import { translate } from '../../lib/i18n.js'
@@ -57,7 +57,7 @@ function EvacuationHousehold({ caseId, lang }) {
   </details>
 }
 
-function EvacuationTask({ evacuation, centers, lang, onSaved }) {
+function EvacuationTask({ evacuation, centers, safe, lang, onSaved }) {
   const t = (key, vars) => translate(lang, key, vars)
   const stages = t('evacStages')
   const [note, setNote] = useState('')
@@ -87,6 +87,7 @@ function EvacuationTask({ evacuation, centers, lang, onSaved }) {
     <p class="rx-household-note"><strong>{stages[evacuation.stage] ?? evacuation.stage}</strong> · {timeAgo(evacuation.updated_at, lang)}</p>
     {(center || evacuation.destination_note) && <p class="rx-household-note"><Icon name="home" size={13} /> {t('evacDestination')}: {[center?.name, evacuation.destination_note].filter(Boolean).join(' · ')}</p>}
     {evacuation.remarks && <p class="rx-household-note">{evacuation.remarks}</p>}
+    {safe && <p class="rx-evac-safe" role="status"><Icon name="check" size={14} /> <span><strong>{t('rxSafeMarked', { time: timeAgo(safe.updated_at, lang).toLowerCase() })}</strong><small>{t('rxSafeConfirm')}</small></span></p>}
     <EvacuationHousehold caseId={evacuation.id} lang={lang} />
     <label class="sos-note">{evacuation.stage === 'in_progress' ? t('evacOutcome') : t('evacAssistance')}
       <textarea class="sos-update-input" rows="2" maxLength="300" value={note} onInput={(event) => setNote(event.currentTarget.value)} disabled={busy} />
@@ -102,8 +103,18 @@ function EvacuationTask({ evacuation, centers, lang, onSaved }) {
 export function EvacuationTasks({ centers = [], lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [cases, setCases] = useState(null)
+  // The household account holder's "I'm safe", only when made after the case
+  // started (the database decides: marked-safe-lists migration).
+  const [safe, setSafe] = useState({})
+  const loadSafe = (rows) => getCheckinsFor([...new Set(rows.map((row) => row.owner_id))])
+    .then((list) => setSafe(Object.fromEntries(list.filter((item) => item.status === 'Safe').map((item) => [item.user_id, item]))))
+    .catch(() => {})
   const load = () => getHouseholdEvacuations({ sinceDays: 0 })
-    .then((rows) => setCases(rows === null ? null : rows.filter((row) => !row.closed_at)))
+    .then((rows) => {
+      const open = rows === null ? null : rows.filter((row) => !row.closed_at)
+      setCases(open)
+      if (open) loadSafe(open)
+    })
     .catch(() => {})
   const available = cases !== null
   useEffect(() => {
@@ -113,10 +124,15 @@ export function EvacuationTasks({ centers = [], lang = 'en' }) {
     return () => { stopRecovered(); clearInterval(timer) }
   }, [])
   // Subscribe only once the table is known to exist.
-  useEffect(() => (available ? subscribeToTable('household_evacuations', () => load()) : undefined), [available])
+  useEffect(() => {
+    if (!available) return undefined
+    const stopCases = subscribeToTable('household_evacuations', () => load())
+    const stopSafe = subscribeToTable('safety_checkins', () => load())
+    return () => { stopCases(); stopSafe() }
+  }, [available])
   if (!cases?.length) return null
   return <section class="rx-evac" aria-labelledby="rx-evac-title">
     <h3 id="rx-evac-title"><Icon name="home" size={16} /> {t('rxEvacTitle')}</h3>
-    {cases.map((evacuation) => <EvacuationTask key={evacuation.id} evacuation={evacuation} centers={centers} lang={lang} onSaved={load} />)}
+    {cases.map((evacuation) => <EvacuationTask key={evacuation.id} evacuation={evacuation} centers={centers} safe={safe[evacuation.owner_id]} lang={lang} onSaved={load} />)}
   </section>
 }

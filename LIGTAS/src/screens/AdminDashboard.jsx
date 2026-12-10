@@ -72,6 +72,7 @@ import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import { AdminOperationsMap } from './admin/AdminMap.jsx'
 import { HistoricalHotspots } from './admin/HistoricalHotspots.jsx'
 import { HazardHistoryManager } from './admin/HazardHistoryManager.jsx'
+import { SafeList } from './admin/SafeList.jsx'
 import { CenterForm, PointForm } from './admin/AdminForms.jsx'
 import { BARANGAYS, centerLoad, centerTitle } from '../lib/centers.js'
 import { barangayKey } from '../lib/barangays.js'
@@ -159,6 +160,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [events, setEvents] = useState([])
   const [eventsLoading, setEventsLoading] = useState(true)
   const [checkins, setCheckins] = useState([])
+  const [safeListOpen, setSafeListOpen] = useState(false)
   const [myName, setMyName] = useState('')
   const [avatarPath, setAvatarPath] = useState(null)
   const [security, setSecurity] = useState({ flags: [], people: [] })
@@ -694,8 +696,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         <article class="ops-stat ops-stat--blue"><span class="ops-stat-icon"><Icon name="home" size={18} /></span><div><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={openCenters.length} />}</strong><span>{t('adStatCenters')}{openCenters.length ? ` · ${t('adStatOfficial', { n: openCenters.filter((center) => center.classification === 'official').length })}` : ''}</span></div></article>
         <article class="ops-stat ops-stat--red"><span class="ops-stat-icon"><Icon name="alert" size={18} /></span><div><strong>{reportsLoading || reportsLoadError ? '–' : <CountUp value={activeReports.length} />}</strong><span>{t('adStatReports')}</span></div></article>
         <article class="ops-stat ops-stat--orange"><span class="ops-stat-icon"><Icon name="users" size={18} /></span><div><strong><CountUp value={teams.length} /></strong><span>{t('adStatTeams')}</span></div></article>
-        <article class="ops-stat ops-stat--green"><span class="ops-stat-icon"><Icon name="check" size={18} /></span><div><strong><CountUp value={recentCheckins.length - needHelp} /></strong><span>{needHelp ? t('adStatSafeHelp', { n: needHelp }) : t('adStatSafe')}</span></div></article>
+        {/* Opens who marked safe (lib/safeList.js, admin/SafeList.jsx). */}
+        <button type="button" class="ops-stat ops-stat--green ops-stat--button" aria-haspopup="dialog" title={t('adSafeOpen')} onClick={() => setSafeListOpen(true)}><span class="ops-stat-icon"><Icon name="check" size={18} /></span><div><strong><CountUp value={recentCheckins.length - needHelp} /></strong><span>{needHelp ? t('adStatSafeHelp', { n: needHelp }) : t('adStatSafe')}</span></div><Icon name="chevron" size={16} /></button>
       </section>
+      {safeListOpen && <SafeList lang={lang} refreshKey={checkins} onClose={() => setSafeListOpen(false)} />}
       <div class="ops-content admin-overview-content">
         <div class="admin-overview-map">
           <AdminOperationsMap points={points} centers={centers} reports={mapReports} teams={teams} isFullscreen={isMapFullscreen} onToggleFullscreen={() => setIsMapFullscreen((value) => !value)} lang={lang} />

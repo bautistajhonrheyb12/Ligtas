@@ -425,6 +425,11 @@ update public.profiles set role = 'admin', display_name = 'MDRRMO Operations'
 where id = (select id from auth.users where email = 'you@example.com');
 ```
 
+The person then signs out, opens `https://www.ligtassmb.com/#staff`, chooses
+**Admin**, and scans the QR code with an authenticator app (section 6). Until
+that two-step sign-in is done, the database gives the account no admin rights.
+The same steps add more admins. To remove one, set `role = 'citizen'` the same way.
+
 ## 6. Admin sign-in and two-step verification
 
 - **The public Log in is for citizens only.** "Log in" and "Get started" open the
@@ -1250,7 +1255,7 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
 
 ## 23. December 2026 additions (fixes brief, 10 Dec)
 
-Run these three migrations in order (each is non-destructive: new tables, new
+Run these four migrations in order (each is non-destructive: new tables, new
 nullable or defaulted columns, replaced functions; no data is deleted), then
 redeploy `send-push` and deploy `send-sms`:
 
@@ -1423,6 +1428,82 @@ stay off), the barangay name in the text (LIGTAS has no barangay boundaries),
 and replies from contacts. If the project moves, change the
 address in `public.sms_function_url()`.
 
+## 24. Audit remediation (11 Dec 2026)
+
+These are already applied to the live project (10–11 December 2026). Run them
+only on a new or separate Supabase project, in this order, after section 23.
+They add tables and functions and change permissions; no data is deleted.
+
+```bash
+npx supabase db query --remote -f supabase/migrations/20261211120000_verified_staff_authorization.sql
+npx supabase db query --remote -f supabase/migrations/20261211121000_private_dispatch_data.sql
+npx supabase db query --remote -f supabase/migrations/20261211121500_sos_location_corrections.sql
+npx supabase db query --remote -f supabase/migrations/20261211122000_audited_report_exports.sql
+npx supabase db query --remote -f supabase/migrations/20261211130000_sos_submission_reliability.sql
+npx supabase db query --remote -f supabase/migrations/20261211131000_sos_outcome_review.sql
+npx supabase db query --remote -f supabase/migrations/20261211140000_evacuation_headcounts.sql
+npx supabase db query --remote -f supabase/migrations/20261211150000_emergency_drill.sql
+npx supabase db query --remote -f supabase/migrations/20261211151000_public_incident_hazards.sql
+npx supabase db query --remote -f supabase/migrations/20261211152000_historical_incident_hotspots.sql
+npx supabase db query --remote -f supabase/migrations/20261211154000_alert_sources_and_revisions.sql
+npx supabase db query --remote -f supabase/migrations/20261211160000_household_evacuation.sql
+npx supabase db query --remote -f supabase/migrations/20261211161000_public_flood_history.sql
+npx supabase db query --remote -f supabase/migrations/20261211170000_hazard_history.sql
+npx supabase db query --remote -f supabase/migrations/20261211180000_marked_safe_lists.sql
+npx supabase functions deploy send-push --no-verify-jwt --use-api
+npx supabase functions deploy send-sms --no-verify-jwt --use-api
+npx supabase functions deploy create-rescuer --use-api
+npx supabase functions deploy report-integrity --use-api
+npx supabase functions deploy drill-sms --use-api
+```
+
+Put the app on the new code only after the migrations: from then on every SOS
+goes through `submit_citizen_sos` and the rescuer call list through
+`get_rescuer_dispatch_queue`.
+
+What changes for the people running LIGTAS (details in
+`docs/TECHNICAL_IMPLEMENTATION.md`):
+
+- **Admins must finish two-step sign-in.** The database now gives admin rights
+  only to a live sign-in that used the authenticator code (section 6). A signed-out
+  or banned account loses its access at once.
+- **Rescuers see less until they take a call.** Teams not on a call see a short
+  dispatch list (type, priority, time, and the place rounded to about 1 km), not
+  names, notes or live positions.
+  The lead team, backup teams and admins see everything.
+- **Cancelling an SOS is a request.** "Cancel" or "the person is safe" from a
+  resident waits for the lead team or an admin to accept or decline it with a note.
+- **Where an SOS for someone else is** can be corrected by the reporter, the team
+  on the call or an admin. The original place is kept.
+- **Evacuation center headcounts** are changed only by admins, in steps of 1 or
+  10 or by a full recount. Centers without a checked capacity show "capacity
+  unknown".
+- **Household evacuation help:** an admin can start help for a household that
+  has not sent an SOS and assign a team. The team records each step.
+- **Alerts** can name the issuing office and a source link. An admin can send a
+  correction or an **All-clear** for an alert. Both go to the same people.
+- **Exports** (Export CSV) leave out names, notes and places, and every export is
+  logged.
+- **Same incident:** an admin can link a report to an earlier verified report
+  of the same incident so it counts once in the hotspot history.
+- **Documented hazard history:** in Admin → Map, *Show historical hotspots* opens
+  the **Documented hazard history** list. Each place and incident needs a
+  source with an https link and a past date. Macaiban Bridge (Pasong Tumana) and
+  the Bypass Road section have no pin yet. Residents do not see them until an
+  admin checks the spot and uses *Place pin on map*.
+- **Marked safe:** on the admin Dashboard, tapping *Marked safe (3 days)* opens
+  who marked safe in the last 3 days: name, barangay and time, with a search and
+  a count per barangay. It also lists people in an SOS sent for them whose "the
+  person is safe" a team or admin accepted ("Confirmed safe by the team"). No
+  locations or phone numbers. Rescuers see no names: on an evacuation task they
+  see when the household's account holder tapped *I'm safe* (only if it was after
+  the case started), and the Alerts tab shows how many marked safe per barangay.
+- **Emergency drill** (Admin → Security) is off on every project and cannot be
+  switched on from the app. It never creates reports, notifications or texts,
+  and its texts go only to the mock SMS provider. To use it, switch it on in the
+  SQL Editor: `update ligtas_drill.configuration set enabled = true;`
+  (`false` turns it off again).
+
 ## Working without signal
 
 LIGTAS keeps working when a phone has no data connection:
@@ -1438,6 +1519,32 @@ LIGTAS keeps working when a phone has no data connection:
   returns. Screens reload when the connection comes back.
 - A phone that has never opened LIGTAS while signed in cannot start offline; it
   says so and asks for a connection.
+
+## Running the checks
+
+The checks never touch the live Supabase project, send a notification or use
+SMS credits. Run them from the `LIGTAS/` folder:
+
+1. Once per computer (and again after any `npm install`), install the test
+   database: `npm run test:setup`. It installs PGlite, an in-memory PostgreSQL,
+   without adding it to `package.json`.
+2. Run everything: `npm test`. The last line should read `ALL … PASSED`.
+
+`npm test` runs two parts, which can also be run alone:
+
+- `npm run test:unit`: the `tests/*.test.js` and `tests/*.test.mjs` files
+  (evacuation advice, routing safety, call locations, hazard history, and
+  evacuation headcount rules on a test database).
+- `npm run test:database`: `tests/database/run-checks.mjs`. It applies every
+  file in `supabase/migrations` to an empty in-memory database, then signs in as
+  test admins, rescuers, residents and guests and checks what each can and
+  cannot do (about 1,100 checks, ending with a count per topic). Add new checks
+  to the end of the matching topic, or start a new topic with
+  `startSection('…')`. A migration that fails to apply stops the run and names
+  the file.
+
+The `LIGTAS_PGLITE_MODULE` setting can point both parts at another copy of
+PGlite instead of step 1.
 
 ## Notes
 

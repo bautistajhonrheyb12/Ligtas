@@ -94,6 +94,7 @@ import { placeReport } from '../lib/callLocation.js'
 import { CallSheet } from './rescuer/CallSheet.jsx'
 import { CallCard } from './rescuer/CallCard.jsx'
 import { EvacuationTasks } from './rescuer/EvacuationTasks.jsx'
+import { SafeCounts } from './rescuer/SafeCounts.jsx'
 import { ActiveOps } from './rescuer/ActiveOps.jsx'
 import { RescueHistory } from './rescuer/RescueHistory.jsx'
 import { NotificationBell } from './rescuer/Notifications.jsx'
@@ -1302,6 +1303,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           </article>)}
           {!alertsLoading && !alertsLoadError && visibleAlerts.length === 0 && <EmptyState icon="bell" title={t('rxNoAlerts')}>{t('rxNoAlertsText')}</EmptyState>}
         </div>
+        <SafeCounts lang={lang} />
       </section>}
     </div>
 

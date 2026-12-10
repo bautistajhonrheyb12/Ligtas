@@ -107,9 +107,55 @@ The current status of every audit item, with evidence and remaining dependencies
 - Checks: hazard history database checks 31/31; `tests/hazardHistory.test.js` 5/5 (`node --test` 14/14); browser checks 56/56 (390 and 1280 px, en/tl, light/dark, admin pin placing); lint 0; translation check 0 missing; build ok.
 - Waiting on someone outside: pins for Macaiban Bridge and the Bypass Road after an on-site check.
 
+## Milestone: tests in the repository (§32), 11 Dec 2026
+
+- The database checks moved from the session scratchpad into `LIGTAS/tests/database/run-checks.mjs`. Before, they were 17 build scripts that pasted blocks together. Now there is one file with the checks in 23 marked topics and a count per topic at the end. The checks themselves are unchanged, except:
+  - the stale pin-count check now expects the pins update's numbers (30 pinned, 1 without a pin) and passes;
+  - three unused variables were removed.
+- New npm scripts: `npm test` (both parts), `npm run test:unit`, `npm run test:database` and `npm run test:setup` (installs PGlite with `--no-save`, so `package.json` and the lock file stay unchanged). No testing framework added.
+- Results: `npm test` gives 14/14 unit tests and 1,083/1,083 database checks. The new test file passes lint with Node globals. Scanned for private data: only made-up phone numbers and the public Municipal Evacuation Center number from the inventory migration.
+- Not moved yet: the browser checks with mocked data (`perf/*.mjs`, which need Edge and puppeteer-core). They are part of the §33 task.
+
+## Milestone: docs brought up to the live state, 11 Dec 2026
+
+- `LIGTAS/SETUP.md`:
+  - new section 24 lists the 14 remediation migrations and 5 function deploys in order (for a new or separate project only; the live project already has them);
+  - it also says what changes for staff: admin two-step, the short rescuer list, SOS cancel review, location corrections, headcounts, household evacuation help, alert corrections and all-clear, logged exports, duplicate links, documented hazard history and the drill switch;
+  - section 5 now says how to add and remove admins;
+  - section 23 said "three migrations" where it lists four; fixed.
+- `docs/TECHNICAL_IMPLEMENTATION.md`: the header now says the `20261211…` work is live, and the flood squares are described under the "Historical hazard hotspots" switch.
+- Left as they are: earlier entries in this log, which were true on their dates, and `docs/DEFENSE_DEMO_CHECKLIST.md`, which waits for the owner's go-ahead on defense preparation.
+- Waiting on the owner's team: a list of evacuation center coordinates, still being confirmed. Do not change center pins until it arrives.
+
+## Milestone: marked safe list, 11 Dec 2026
+
+- The owner asked that rescuers also see who is safe, and chose option B (design and plan in `docs/superpowers/`):
+  - admins get the full list;
+  - rescuers see the safe status on their own evacuation cases and counts per barangay, without names.
+- `20261211180000_marked_safe_lists.sql`:
+  - `admin_safe_checkins()` (two-step admins): residents marked safe in the last 3 days, plus people from an SOS for someone else whose "person is safe" was accepted;
+  - `safe_checkin_counts()` (rescuers and admins): counts per barangay, no names;
+  - a read rule so the team on an open evacuation case sees the household holder's check-in, only if made after the case started.
+- App:
+  - the Dashboard's "Marked safe (3 days)" card opens the list (search, counts per barangay, "SOS still open" and "Confirmed safe by the team" tags);
+  - the rescuer evacuation task shows the household's "I'm safe" with a reminder to confirm;
+  - the rescuer Alerts tab shows the counts.
+- Checks:
+  - database: 22 new checks, `npm test` 1,105 + 18;
+  - browser checks with mocked data: 57/57 (`perf/safe-ui.mjs`; 390 and 1280 px, English and Filipino, light and dark);
+  - the earlier evacuation, situation and history browser checks still pass;
+  - lint 0, translation check 0 missing, build ok.
+
 ## Verification and next task
 
 - Application directory is `LIGTAS/`. Start with `npm run build` there. Keep development, testing, notification sinks, and restores isolated from live operations.
-- Local database suite: `bash <scratchpad>/pg/run-suite.sh` (session scratchpad, not in the repo). The repository tests need `LIGTAS_PGLITE_MODULE` set to a PGlite `dist/index.js` file URL.
+- Checks: `npm run test:setup` once, then `npm test` in `LIGTAS/` (see `LIGTAS/SETUP.md`, "Running the checks").
 - Written: `docs/TECHNICAL_IMPLEMENTATION.md` (§38), `docs/DEFENSE_DEMO_CHECKLIST.md` (§39), `docs/FINAL_REMEDIATION_REPORT.md` (§42, with the remediation table).
-- Next task: P3 accessibility and responsive checks (phone sizes, keyboard, screen reader labels), then real devices. Before any of it goes live: apply the `20261211…` migrations to an isolated Supabase project and run the demo checklist there.
+- Next tasks, in the agreed order:
+  1. ~~bring the docs up to date with the live state~~ (done 11 Dec);
+  2. accessibility and responsive checks (§30) and offline behaviour (§31);
+  3. the remaining browser tests (§33);
+  4. self-review (§34);
+  5. the backup write-up (§35);
+  6. extra audit logging.
+- Real-phone checks are still up to the owner.
