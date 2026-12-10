@@ -427,6 +427,12 @@
 .hh-adjust label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 800; }
 .hh-adjust textarea { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid rgb(var(--green-91-line)); border-radius: 10px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 500 14px 'DM Sans', sans-serif; resize: vertical; }
 .hh-adjust .form-error { margin: 0; }
+/* Evacuation help form: the same fields as the adjustment form. */
+.hh-adjust select, .hh-adjust input[type='text'] { box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid rgb(var(--green-91-line)); border-radius: 10px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 500 14px 'DM Sans', sans-serif; }
+.hh-adjust .hh-evac-share { display: flex; align-items: flex-start; gap: 8px; font-weight: 700; }
+.hh-adjust .hh-evac-share input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: rgb(var(--green-43-text)); }
+.hh-evac { display: grid; gap: 6px; justify-items: start; }
+.hh-evac .admin-field-help { margin: 0; }
 .hh-adjust-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .hh-adjust-actions button { min-height: 40px; padding: 0 14px; }
 @media (max-width: 900px) {
@@ -507,3 +513,12 @@
   .priority-category-grid,
   .priority-category-picker { grid-template-columns: 1fr; }
 }
+
+/* Rescuer: household evacuation help assigned by MDRRMO */
+.rx-evac { display: grid; gap: 12px; margin-bottom: 16px; }
+.rx-evac > h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: rgb(var(--purple-43-text)); font-size: 16px; }
+.rx-evac-task .rx-household-note { padding: 0; }
+.rx-evac-task .rx-household .rx-household-note { padding: 0 12px 10px; }
+.rx-evac-task .sos-track-actions { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.rx-evac-task .sos-track-actions > * { grid-column: auto; }
+.rx-evac-task .section-hint { margin: 0; }

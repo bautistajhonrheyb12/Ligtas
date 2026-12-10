@@ -60,12 +60,15 @@ export function positionFreshness(updatedAt, now = Date.now()) {
   return { state: 'lost', minutes }
 }
 
-// Where the person is: their live position while it is fresh, otherwise
-// where they sent the SOS from.
+// Where the person is: their live position while it is fresh, otherwise the
+// corrected place of the emergency, otherwise where they sent the SOS from.
 export function citizenPoint(report, now = Date.now()) {
   const liveAge = report.live_updated_at ? now - new Date(report.live_updated_at).getTime() : Infinity
   if (report.live_latitude != null && report.live_longitude != null && liveAge <= CITIZEN_LIVE_MS) {
     return { latitude: report.live_latitude, longitude: report.live_longitude, accuracy: report.live_accuracy ?? null, isLive: true }
+  }
+  if (report.corrected_latitude != null && report.corrected_longitude != null) {
+    return { latitude: report.corrected_latitude, longitude: report.corrected_longitude, accuracy: null, isLive: false }
   }
   if (report.latitude != null && report.longitude != null) {
     return { latitude: report.latitude, longitude: report.longitude, accuracy: report.location_accuracy ?? null, isLive: false }

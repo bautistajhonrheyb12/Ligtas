@@ -8,6 +8,8 @@ import { translate } from '../../lib/i18n.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 import { SafeNote, SosConversation } from '../../components/SosConversation.jsx'
 import { SosKindBadge } from '../../components/SosKind.jsx'
+import { SosPlaceCorrection } from '../../components/SosPlaceCorrection.jsx'
+import { SosOutcomeControls } from '../../components/SosOutcomeControls.jsx'
 import { verificationLabel } from '../../lib/verification.js'
 
 // One call as rescuers see it in the queues: what, where, who is involved,
@@ -44,7 +46,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
   const type = reportTypeStyle(report.report_type)
   const isResolved = report.status === 'Resolved'
   const isMine = myId && report.assigned_to === myId
-  const distance = myPosition && report.latitude != null ? distanceKm(myPosition, report) : null
+  const distance = myPosition && report.latitude != null && !report.dispatch_summary ? distanceKm(myPosition, report) : null
   // An open SOS on screen for 2 s tells the person a responder has seen it.
   const cardRef = useRef(null)
   useAcknowledgeOnView(cardRef, report)
@@ -87,7 +89,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
     {report.notes && <p class="rx-call-notes">{report.notes}</p>}
     {!isResolved && conversation && <SafeNote messages={conversation.messages} lang={lang} />}
     {!isResolved && conversation && <SosConversation viewer="staff" messages={conversation.messages} canSend={conversation.canSend} myId={myId} nameOf={(id) => staffName(id)} onSend={conversation.onSend} toReporter={report.request_mode === 'other'} lang={lang} />}
-    {!isResolved && !conversation && sosUpdates?.length > 0 && <section class="rx-sos-updates" aria-label={t('rxSosUpdates')}>
+    {!isResolved && !report.dispatch_summary && !conversation && sosUpdates?.length > 0 && <section class="rx-sos-updates" aria-label={t('rxSosUpdates')}>
       <h4><Icon name="user" size={14} /> {t('rxSosUpdates')}</h4>
       <ol>
         {[...sosUpdates].reverse().slice(0, 3).map((update) => <li key={update.id}>
@@ -96,7 +98,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
         </li>)}
       </ol>
     </section>}
-    {report.request_mode === 'other' && !isResolved && <div class="rx-call-contact rx-call-victim">
+    {report.request_mode === 'other' && !isResolved && !report.dispatch_summary && <div class="rx-call-contact rx-call-victim">
       <span><Icon name="heart" size={14} /> <b>{t('victimLabel')}:</b> {report.victim_name || t('victimNoName')}</span>
       {report.victim_phone
         ? <a href={`tel:${report.victim_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> {t('rxCallNumber', { number: report.victim_phone })}</a>
@@ -108,6 +110,10 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
         ? <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> {t('rxCallNumber', { number: report.contact_phone })}</a>
         : <small>{t('rxNoPhoneGiven')}</small>}
     </div>}
+    {/* The team on an open SOS can correct where it is, e.g. once on scene. */}
+    {report.report_type === 'SOS' && report.status === 'Verified' && !report.dispatch_summary && <SosPlaceCorrection key={`place:${report.id}`} report={report} lang={lang} />}
+    {/* The lead team reviews a reporter's cancel or "person is safe" request. */}
+    {report.report_type === 'SOS' && report.status === 'Verified' && isMine && <SosOutcomeControls key={`outcome:${report.id}`} report={report} lang={lang} viewer="rescuer" />}
     {report.photo_path && <CallPhoto path={report.photo_path} lang={lang} />}
     <PhotoSourceNote report={report} lang={lang} />
     {report.assigned_to && !isResolved && <p class={`rx-assignment${isMine ? ' is-mine' : ''}`}>
@@ -123,6 +129,7 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       {report.resolution_note && <span>{report.resolution_note}</span>}
     </p>}
     {children}
+    {!isResolved && report.dispatch_summary && <p class="rx-call-notes">{t('rxDispatchPrivate')}</p>}
     {actions}
     {footer}
   </article>

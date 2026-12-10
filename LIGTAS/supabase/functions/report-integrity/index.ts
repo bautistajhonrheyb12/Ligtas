@@ -42,17 +42,6 @@ function json(body: unknown, status = 200) {
   })
 }
 
-// Reads the sign-in level from the caller's token. Only call this after
-// auth.getUser() has accepted the token, so its contents can be trusted.
-function signInLevel(authorization: string) {
-  try {
-    const payload = authorization.replace(/^Bearer\s+/i, '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
-    return JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '='))).aal as string | undefined
-  } catch {
-    return undefined
-  }
-}
-
 type SignedRow = Record<string, unknown> & { id: string; reporter_id: string; created_at: string; integrity_sig: string | null }
 
 // The signed text: the protected fields in a fixed order.
@@ -91,8 +80,12 @@ Deno.serve(async (req) => {
   const caller = createClient(url, anonKey, { global: { headers: { Authorization: authorization } } })
   const { data: { user }, error: userError } = await caller.auth.getUser()
   if (userError || !user) return json({ error: 'Sign in first.' }, 401)
+  const { data: role, error: roleError } = await caller.rpc('current_user_role')
+  if (roleError) return json({ error: 'Could not verify account access.' }, 503)
+  if (role === 'admin-unverified') return json({ error: 'Confirm your sign-in with your authenticator app first.' }, 403)
+  if (!['admin', 'rescuer', 'citizen', 'guest'].includes(role)) return json({ error: 'Sign in again.' }, 403)
 
-  let payload: { action?: string; reportId?: string; ids?: unknown }
+  let payload: { action?: string; reportId?: string; ids?: unknown } | null
   try {
     payload = await req.json()
   } catch {
@@ -102,7 +95,7 @@ Deno.serve(async (req) => {
   const admin = createClient(url, serviceKey)
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
 
-  if (payload.action === 'sign') {
+  if (payload?.action === 'sign') {
     const reportId = String(payload.reportId ?? '')
     if (!UUID.test(reportId)) return json({ error: 'Invalid report.' }, 400)
 
@@ -122,22 +115,20 @@ Deno.serve(async (req) => {
     return json({ signed: true })
   }
 
-  if (payload.action === 'verify') {
-    const { data: profile } = await admin.from('profiles').select('role').eq('id', user.id).single()
-    if (profile?.role !== 'admin' && profile?.role !== 'rescuer') return json({ error: 'Only staff can check reports.' }, 403)
-    if (profile.role === 'admin' && signInLevel(authorization) !== 'aal2') return json({ error: 'Confirm your sign-in with your authenticator app first.' }, 403)
+  if (payload?.action === 'verify') {
+    if (role !== 'admin' && role !== 'rescuer') return json({ error: 'Only staff can check reports.' }, 403)
 
     const ids = Array.isArray(payload.ids) ? payload.ids.map(String).filter((id) => UUID.test(id)) : []
     if (!ids.length) return json({ statuses: {} })
     if (ids.length > MAX_VERIFY) return json({ error: `Check at most ${MAX_VERIFY} reports at a time.` }, 400)
 
-    const { data: rows, error } = await admin.from('incident_reports').select(SIGNED_COLUMNS).in('id', ids)
+    // Fetch as the caller so signature checks use the same row policies as the
+    // report itself, including assignment visibility for rescuers.
+    const { data: rows, error } = await caller.from('incident_reports').select(SIGNED_COLUMNS).in('id', ids)
     if (error) return json({ error: 'Could not load the reports.' }, 500)
 
     const statuses: Record<string, string> = {}
     for (const row of rows as SignedRow[]) {
-      // Rescuers only ever see reviewed reports, so they get answers only for those.
-      if (profile.role === 'rescuer' && !['Verified', 'Resolved'].includes(String(row.status))) continue
       statuses[row.id] = !row.integrity_sig ? 'unsigned' : sameText(await signRow(key, row), row.integrity_sig) ? 'valid' : 'tampered'
     }
     return json({ statuses })

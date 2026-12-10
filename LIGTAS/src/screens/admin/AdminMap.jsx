@@ -15,6 +15,9 @@ import { MapFullscreenButton, timeAgo, useFullscreenMap } from '../../lib/ui.jsx
 import { translate } from '../../lib/i18n.js'
 import { MapLegend, staffLegend } from '../../components/MapLegend.jsx'
 
+const HISTORICAL_STROKE = '#2f78b7'
+const HISTORICAL_FILL = '#7fb6e2'
+
 function drawTeams(layer, teams, lang) {
   teams.forEach((team) => {
     const initials = (team.name || 'R').split(/\s+/).map((word) => word[0]).join('').slice(0, 2).toUpperCase()
@@ -39,6 +42,7 @@ export function AdminOperationsMap({
   isFullscreen,
   onToggleFullscreen,
   newPointIds = null,
+  historical = null,
   lang = 'en',
 }) {
   const t = (key, vars) => translate(lang, key, vars)
@@ -81,17 +85,27 @@ export function AdminOperationsMap({
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    if (shown.hazards) drawMapPoints(layer, points, { newIds: newPointIds, lang })
-    drawReports(layer, reports, { lang })
-    drawTeams(layer, teams, lang)
+    if (historical) {
+      for (const cell of historical) {
+        const south = Number(cell.south)
+        const west = Number(cell.west)
+        L.rectangle([[south, west], [south + 0.005, west + 0.005]], {
+          color: HISTORICAL_STROKE, weight: 2, fillColor: HISTORICAL_FILL, fillOpacity: Math.min(0.75, 0.18 + Math.log(cell.incidents) / 7),
+        }).bindTooltip(escapeHtml(`${cell.incidents} · ${lang === 'tl' ? 'Mga naitalang insidente' : 'Historical incidents'}`), { sticky: true }).addTo(layer)
+      }
+    } else {
+      if (shown.hazards) drawMapPoints(layer, points, { newIds: newPointIds, lang })
+      drawReports(layer, reports, { lang })
+      drawTeams(layer, teams, lang)
+    }
     drawCentersRef.current = () => {
       const centersLayer = centersLayerRef.current
       if (!centersLayer || !mapInstanceRef.current) return
       centersLayer.clearLayers()
-      if (shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
+      if (!historical && shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
     }
     drawCentersRef.current()
-  }, [points, centers, reports, teams, lang, shown.hazards, shown.centers])
+  }, [points, centers, reports, teams, historical, lang, shown.hazards, shown.centers])
 
   // Leaflet adds its own classes to this element (including the one that clips the
   // tiles), so the placing-mode class is toggled here rather than set in JSX,
@@ -101,18 +115,21 @@ export function AdminOperationsMap({
   }, [addingPoint])
 
   const located = reports.filter((report) => report.latitude != null).length
+  const historyLabel = lang === 'tl' ? 'Mga naitalang insidente' : 'Historical incident hotspots'
   useFullscreenMap(isFullscreen, onToggleFullscreen)
 
   return <section class={`ops-map-frame admin-map-frame${isFullscreen ? ' is-fullscreen' : ''}`}>
     <div class="map-toolbar">
-      <div><strong>{t('adOpsMap')}</strong><span>{t('adMapSummary', { points: points.length, reports: located, teams: teams.length })}</span></div>
+      <div><strong>{historical ? historyLabel : t('adOpsMap')}</strong>{!historical && <span>{t('adMapSummary', { points: points.length, reports: located, teams: teams.length })}</span>}</div>
       <MapFullscreenButton isFullscreen={isFullscreen} onToggle={onToggleFullscreen} lang={lang} />
     </div>
     <div class="real-map" ref={mapRef} />
     <MapLegend
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
-      groups={staffLegend(t, { reports, teams, points, centers })}
-      layers={[
+      groups={historical ? [{ id: 'history', title: historyLabel, items: [
+        { id: 'grid', sample: <span class="map-key-area" style={{ borderColor: HISTORICAL_STROKE, background: HISTORICAL_FILL }} />, label: lang === 'tl' ? 'Mas matingkad kung mas maraming ulat' : 'Darker cells contain more incidents' },
+      ] }] : staffLegend(t, { reports, teams, points, centers })}
+      layers={historical ? [] : [
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
       ]}

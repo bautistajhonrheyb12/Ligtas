@@ -2,7 +2,9 @@ import { createClient } from '@supabase/supabase-js'
 import { compressPhoto } from './photo.js'
 import { currentLanguage, translate } from './i18n.js'
 import { deviceCode } from './device.js'
-import { setHealthProbe, trackedFetch } from './connection.js'
+import { isNetworkError, setHealthProbe, trackedFetch } from './connection.js'
+
+export { isNetworkError } from './connection.js'
 
 // Messages in the language the app is showing. After "Could not …:" comes the
 // server's own explanation, as it sent it.
@@ -38,8 +40,10 @@ const REPORT_COLUMNS_HOUSEHOLD = `${REPORT_COLUMNS_TRUST}, priority_people`
 const REPORT_COLUMNS_GUEST = `${REPORT_COLUMNS_HOUSEHOLD}, reporter_kind, guest_check`
 // An SOS for someone else and that person's details (third-party SOS migration).
 const REPORT_COLUMNS_THIRD = `${REPORT_COLUMNS_GUEST}, request_mode, victim_name, victim_phone`
-const REPORT_COLUMN_SETS = [REPORT_COLUMNS_THIRD, REPORT_COLUMNS_GUEST, REPORT_COLUMNS_HOUSEHOLD, REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
-let reportColumns = REPORT_COLUMNS_THIRD
+// The place of an SOS as last corrected (SOS location corrections migration).
+const REPORT_COLUMNS_CORRECTED = `${REPORT_COLUMNS_THIRD}, corrected_latitude, corrected_longitude, corrected_location, location_corrected_at`
+const REPORT_COLUMN_SETS = [REPORT_COLUMNS_CORRECTED, REPORT_COLUMNS_THIRD, REPORT_COLUMNS_GUEST, REPORT_COLUMNS_HOUSEHOLD, REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
+let reportColumns = REPORT_COLUMNS_CORRECTED
 
 const isMissingColumn = (error) => error?.code === '42703' || error?.code === 'PGRST204'
 
@@ -84,11 +88,6 @@ export async function currentUserId() {
   throw localError('failSessionEnded')
 }
 
-export function isNetworkError(error) {
-  const message = error instanceof Error ? error.message : String(error ?? '')
-  return error instanceof TypeError || error?.name === 'AuthRetryableFetchError' || /failed to fetch|networkerror|load failed|network request failed/i.test(message)
-}
-
 // The person signed in on this phone, read from the saved sign-in. Used only
 // while offline, when the sign-in pass has expired and cannot be renewed yet.
 export function savedSignInUserId() {
@@ -112,6 +111,15 @@ export function offlineSignInUserId() {
 // Last successful responses are kept on the device so key safety information
 // still shows when the connection drops.
 const CACHE_PREFIX = 'ligtas-cache:'
+
+// Remove operational records and account caches written by earlier clients.
+try {
+  for (const key of ['rescuer-calls', 'my-profile', 'my-reports', 'my-checkin', 'staff', 'alerts', 'family', 'avatar']) {
+    localStorage.removeItem(CACHE_PREFIX + key)
+  }
+} catch {
+  // Browser storage may be unavailable.
+}
 
 function readCache(key) {
   try {
@@ -241,7 +249,7 @@ export async function getProfileRole(userId) {
 
 export async function getMyProfile() {
   const userId = await currentUserId()
-  return withOfflineCache('my-profile', () => getProfile(userId))
+  return withOfflineCache(`my-profile:${userId}`, () => getProfile(userId))
 }
 
 export async function updateMyProfile({ displayName, barangay, phone }) {
@@ -276,13 +284,15 @@ function blobToDataUrl(blob) {
 // The picture for a profile's avatar_path, or null (show initials).
 export async function getAvatarUrl(path) {
   if (!path) return null
-  const saved = readCache('avatar')?.data
+  const userId = await currentUserId()
+  if (!path.startsWith(`${userId}/`)) return null
+  const saved = readCache(`avatar:${userId}`)?.data
   if (saved?.path === path) return saved.url
   if (isOffline()) return null
   const { data, error } = await requireClient().storage.from(AVATAR_BUCKET).download(path)
   if (error || !data) return null
   const url = await blobToDataUrl(data)
-  writeCache('avatar', { path, url })
+  writeCache(`avatar:${userId}`, { path, url })
   return url
 }
 
@@ -306,7 +316,7 @@ export async function saveAvatar(file, oldPath = null) {
     throw localError('failSavePhoto', error.message)
   }
   if (oldPath) await client.storage.from(AVATAR_BUCKET).remove([oldPath]).catch(() => {})
-  writeCache('avatar', { path, url: await blobToDataUrl(file) })
+  writeCache(`avatar:${userId}`, { path, url: await blobToDataUrl(file) })
   return path
 }
 
@@ -314,18 +324,19 @@ export async function saveAvatar(file, oldPath = null) {
 export async function removeAvatar(path) {
   if (isOffline()) throw localError('failPhotoRemoveOffline')
   const client = requireClient()
-  const { error } = await client.from('profiles').update({ avatar_path: null }).eq('id', await currentUserId())
+  const userId = await currentUserId()
+  const { error } = await client.from('profiles').update({ avatar_path: null }).eq('id', userId)
   if (error) throw localError('failRemovePhoto', error.message)
   if (path) await client.storage.from(AVATAR_BUCKET).remove([path]).catch(() => {})
   try {
-    localStorage.removeItem(CACHE_PREFIX + 'avatar')
+    localStorage.removeItem(`${CACHE_PREFIX}avatar:${userId}`)
   } catch {
     // Nothing was kept.
   }
 }
 
 export async function getStaffProfiles() {
-  return withOfflineCache('staff', loadStaffProfiles)
+  return loadStaffProfiles()
 }
 
 async function loadStaffProfiles() {
@@ -639,15 +650,12 @@ export async function submitIncidentReport({
   peopleAffected = null,
   vulnerablePeople = false,
   locationAccuracy = null,
-  // An SOS for someone else (third-party SOS migration): the person's
-  // optional name and number. requestMode 'self' sends nothing new.
-  requestMode = 'self',
-  victimName = null,
-  victimPhone = null,
+  expectedOwner = null,
 }) {
+  if (reportType === 'SOS') throw new Error('Use the emergency submission service for SOS reports.')
   const client = requireClient()
   const userId = await currentUserId()
-  const isSos = reportType === 'SOS'
+  if (expectedOwner && expectedOwner !== userId) throw localError('sosSessionChanged')
   const photoPath = photoFile ? await uploadReportPhoto(userId, photoFile) : null
 
   const row = {
@@ -659,18 +667,13 @@ export async function submitIncidentReport({
     longitude,
     location_source: latitude == null ? null : locationSource,
     photo_path: photoPath,
-    priority: isSos ? 'Critical' : priority,
+    priority,
     people_affected: peopleAffected,
     vulnerable_people: vulnerablePeople,
-    status: isSos ? 'Verified' : 'Pending',
+    status: 'Pending',
     location_accuracy: latitude != null && locationSource === 'gps' && Number.isFinite(locationAccuracy) ? Math.round(locationAccuracy) : null,
   }
   if (reportType === 'Other' && reportTypeOther) row.report_type_other = reportTypeOther
-  if (isSos && requestMode === 'other') {
-    row.request_mode = 'other'
-    row.victim_name = victimName?.trim() || null
-    row.victim_phone = victimPhone?.trim() || null
-  }
   const device = deviceCode()
   if (device) row.device_id = device
   if (photoPath && photoSource) {
@@ -678,11 +681,6 @@ export async function submitIncidentReport({
     if (photoTakenAt) row.photo_taken_at = photoTakenAt
   }
   let { data, error } = await client.from('incident_reports').insert(row).select('id')
-  // Never sent as the reporter's own SOS when the database cannot tell the
-  // difference yet: the rescue would go to the wrong person.
-  if (isMissingColumn(error) && row.request_mode && /request_mode|victim_/.test(error.message ?? '')) {
-    throw localError('failSosOtherNeedsUpdate')
-  }
   // Before the trust migration the device code is not kept, and before the
   // report checks migration neither is the photo's source: only the column the
   // database does not have yet is left out.
@@ -713,7 +711,7 @@ export async function submitIncidentReport({
 
   if (error) {
     await failIfSessionEnded(error)
-    throw localError('failSubmitReport', error.message)
+    throw Object.assign(localError('failSubmitReport', error.message), { code: error.code })
   }
   // The location check drops reports with an impossible position without an
   // error (so it can still record the problem), which leaves nothing returned.
@@ -724,9 +722,34 @@ export async function submitIncidentReport({
   // report only shows as "Not signed" to staff.
   signReport(data[0].id)
   requestPush('report', data[0].id)
-  // The new report's id (an SOS sent before GPS was ready uses it to add the
-  // position as soon as it is found).
   return data[0].id
+}
+
+export async function submitCitizenSos(report, expectedOwner = null) {
+  const { data, error, status } = await requireClient().rpc('submit_citizen_sos', {
+    request_key: report.requestKey,
+    expected_reporter: expectedOwner ?? await currentUserId(),
+    request_kind: report.requestMode,
+    place_text: report.location,
+    report_note: report.notes,
+    lat: report.latitude,
+    lng: report.longitude,
+    position_source: report.locationSource,
+    accuracy_m: Number.isFinite(report.locationAccuracy) ? Math.round(report.locationAccuracy) : null,
+    person_name: report.victimName ?? null,
+    person_phone: report.victimPhone ?? null,
+    people_count: report.peopleAffected ?? null,
+    install_code: deviceCode() ?? null,
+  })
+  if (error) {
+    await failIfSessionEnded(error)
+    const failure = error.code === 'PGRST202' ? localError('sosServiceUnavailable') : localError('failSubmitReport', error.message)
+    throw Object.assign(failure, { code: error.code, status })
+  }
+  if (!data?.id) throw localError('sosFailed')
+  if (data.created) signReport(data.id)
+  requestPush('report', data.id)
+  return data
 }
 
 // The database asks the send-push function to notify people about every new
@@ -753,6 +776,23 @@ export async function shareSosLocation({ sosId, latitude, longitude, accuracy })
   return data === true
 }
 
+// Corrects where an SOS emergency is (SOS location corrections migration): the
+// reporter of an SOS for someone else, the team on the call or an admin. The
+// original position stays as sent; the database keeps every change and tells
+// the teams on the call. Returns { changed, latitude, longitude, location }.
+export async function correctSosLocation({ sosId, latitude = null, longitude = null, place = null, reason = null }) {
+  const { data, error } = await requireClient().rpc('correct_sos_location', {
+    sos_id: sosId, lat: latitude, lng: longitude, place: place?.trim() || null, reason: reason?.trim() || null,
+  })
+  if (error) {
+    await failIfSessionEnded(error)
+    const failure = new Error(error.message)
+    failure.code = error.code
+    throw failure
+  }
+  return data
+}
+
 // Asks the report-integrity function to sign a report just sent, so staff can
 // later tell whether it was changed outside the app.
 function signReport(reportId) {
@@ -774,7 +814,7 @@ export async function verifyReports(ids) {
 
 export async function getMyReports() {
   const userId = await currentUserId()
-  return withOfflineCache('my-reports', () => loadMyReports(userId))
+  return withOfflineCache(`my-reports:${userId}`, () => loadMyReports(userId))
 }
 
 async function loadMyReports(userId) {
@@ -792,27 +832,17 @@ async function loadMyReports(userId) {
   return data
 }
 
-// The person's open SOS sent at or after `since` (an ISO time), or null. Used
-// before sending an SOS again after no answer came back: the first one may
-// have arrived, and a second would only be a duplicate. Never read from the
-// offline cache: only the server can say whether it arrived.
-// mode: 'self' or 'other' (an SOS for someone else is a different SOS).
-export async function findMyOpenSosSince(since, mode = 'self') {
+export async function findMyOpenSosSince(since) {
   const userId = await currentUserId()
-  const query = (withMode) => {
-    let request = requireClient()
-      .from('incident_reports')
-      .select('id, created_at, latitude, longitude, location, status')
-      .eq('reporter_id', userId)
-      .eq('report_type', 'SOS')
-      .in('status', ['Pending', 'Verified'])
-      .gte('created_at', since)
-    if (withMode) request = request.eq('request_mode', mode)
-    return request.order('created_at', { ascending: false }).limit(1)
-  }
-  let { data, error } = await query(true)
-  // Before the third-party SOS migration every SOS is the person's own.
-  if (isMissingColumn(error) && mode === 'self') ({ data, error } = await query(false))
+  const { data, error } = await requireClient().from('incident_reports')
+    .select('id, created_at, latitude, status, guest_check, location')
+    .eq('reporter_id', userId)
+    .eq('reporter_kind', 'guest')
+    .eq('report_type', 'SOS')
+    .in('status', ['Pending', 'Verified'])
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
+    .limit(1)
   if (error) throw error
   return data?.[0] ?? null
 }
@@ -824,8 +854,8 @@ export async function findMyOpenSosSince(since, mode = 'self') {
 // What anyone may see without signing in (hazard pins, evacuation centres,
 // current public alerts) and whether SOS without an account is turned on.
 // Saved on the phone, so the public map still opens without a connection.
-export async function getPublicMapData() {
-  return withOfflineCache('public-map', async () => {
+export async function getPublicMapData({ fresh = false } = {}) {
+  const load = async () => {
     const { data, error } = await requireClient().rpc('public_map_data')
     if (error) throw localError('failLoadPublicMap', error.message)
     return {
@@ -834,7 +864,27 @@ export async function getPublicMapData() {
       alerts: data?.alerts ?? [],
       guestSos: data?.guest_sos === true,
     }
-  })
+  }
+  return fresh ? load() : withOfflineCache('public-map', load)
+}
+
+// Expiring public incident cells are refreshed from the server for route plans.
+export async function getPublicIncidentHazards() {
+  const { data, error } = await requireClient().rpc('public_incident_hazards')
+  if (error) throw localError('failLoadPublicMap', error.message)
+  return (data ?? []).map((hazard) => ({ ...hazard, generalized: true }))
+}
+
+// Squares of about 1 km where flooding was often reported (3+ verified reports
+// in 3 years). Past reports only, never a forecast. Empty until the migration
+// is applied.
+export async function getPublicFloodHistory() {
+  const { data, error } = await requireClient().rpc('public_flood_history')
+  if (error) {
+    if (/public_flood_history/.test(error.message ?? '')) return []
+    throw localError('failLoadPublicMap', error.message)
+  }
+  return data ?? []
 }
 
 // A guest sign-in is anonymous: made only to send an SOS and follow the rescue.
@@ -921,7 +971,7 @@ export async function withdrawIncidentReport(reportId) {
 }
 
 export async function getReportPhotoUrl(path) {
-  const { data, error } = await requireClient().storage.from(PHOTO_BUCKET).createSignedUrl(path, 3600)
+  const { data, error } = await requireClient().storage.from(PHOTO_BUCKET).createSignedUrl(path, 300)
 
   if (error) {
     throw localError('failLoadPhoto', error.message)
@@ -943,18 +993,19 @@ export async function getIncidentReports() {
   return data
 }
 
-export async function getRescuerIncidentReports() {
-  return withOfflineCache('rescuer-calls', loadRescuerIncidentReports)
+export async function exportIncidentReportSummary(reportIds) {
+  const { data, error } = await requireClient().rpc('export_incident_report_summary', { report_ids: reportIds })
+  if (error) {
+    await failIfSessionEnded(error)
+    throw localError('adReportExportFailed', error.message)
+  }
+  return data
 }
 
-async function loadRescuerIncidentReports() {
-  const { data, error } = await withReportColumns((columns) => requireClient()
-    .from('incident_reports')
-    .select(columns)
-    .in('status', ['Verified', 'Resolved'])
-    .order('created_at', { ascending: false }))
-
+export async function getRescuerIncidentReports() {
+  const { data, error } = await requireClient().rpc('get_rescuer_dispatch_queue')
   if (error) {
+    await failIfSessionEnded(error)
     throw localError('failLoadVerifiedReports', error.message)
   }
 
@@ -1016,23 +1067,17 @@ async function getIncidentReport(reportId) {
   return data
 }
 
-// outcome: one of RESCUE_OUTCOMES (lib/rescue.js); kept out until the rescuer
-// operations migration adds the column.
 export async function resolveIncidentReport(reportId, resolutionNote, outcome = null) {
-  const changes = {
-    status: 'Resolved',
-    assigned_to: await currentUserId(),
-    resolution_note: resolutionNote?.trim() || null,
+  const { error } = await requireClient().rpc('resolve_rescuer_incident', {
+    call_id: reportId,
+    note: resolutionNote?.trim() || null,
+    outcome,
+  })
+  if (error) {
+    await failIfSessionEnded(error)
+    throw localError('failUpdateReport', error.message)
   }
-  if (outcome) changes.resolution_outcome = outcome
-  try {
-    return await updateIncidentReport(reportId, changes)
-  } catch (error) {
-    if (!outcome || !/resolution_outcome/.test(error.message)) throw error
-    delete changes.resolution_outcome
-    changes.resolution_note = [outcome, changes.resolution_note].filter(Boolean).join(': ').slice(0, 500)
-    return updateIncidentReport(reportId, changes)
-  }
+  requestPush('report', reportId)
 }
 
 // ---------------------------------------------------------------------------
@@ -1240,6 +1285,28 @@ export async function sendSosMessage(reportId, kind, body, photoFile = null) {
   }
 }
 
+export async function getSosOutcomeRequest(reportId) {
+  const { data, error } = await requireClient().rpc('get_sos_outcome_request', { sos_id: reportId })
+  if (error) throw new Error(error.message)
+  return data?.[0] ?? null
+}
+
+export async function requestSosOutcome(reportId, kind, reason) {
+  const { data, error } = await requireClient().rpc('request_sos_outcome', { sos_id: reportId, request_kind: kind, reason_text: reason })
+  if (error) throw new Error(error.message)
+  if (!data?.id) throw localError('sosOutcomeUnavailable')
+  requestPush('report', reportId)
+  return data
+}
+
+export async function reviewSosOutcome(reportId, requestId, accept, note) {
+  const { data, error } = await requireClient().rpc('review_sos_outcome', { request_id: requestId, accept_request: accept, review_text: note })
+  if (error) throw new Error(error.message)
+  if (!data?.id) throw localError('sosOutcomeUnavailable')
+  requestPush('report', reportId)
+  return data
+}
+
 // Recent activity on the calls a rescuer can see: assignments, field notes
 // and priority changes, for the rescuer's notifications.
 export async function getRescuerActivity() {
@@ -1247,7 +1314,7 @@ export async function getRescuerActivity() {
   const { data, error } = await requireClient()
     .from('report_events')
     .select('id, report_id, actor_id, action, detail, created_at')
-    .in('action', ['Assigned', 'Field note', 'Priority changed', 'SOS update', 'Marked safe'])
+    .in('action', ['Assigned', 'Field note', 'Priority changed', 'SOS update', 'Marked safe', 'SOS cancellation requested', 'Third-party safety reported', 'SOS location changed'])
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(200)
@@ -1373,7 +1440,10 @@ export async function getReportEvents(limit = 40) {
 // migration; until it is applied, alerts load without it.
 const ALERT_COLUMNS_BASE = 'id, alert_type, severity, title, message, location, target_roles, barangays, expires_at, created_at'
 // photo_path (an optional photo) comes with the alert-photos migration.
-const ALERT_COLUMN_SETS = [`${ALERT_COLUMNS_BASE}, alert_type_other, photo_path`, `${ALERT_COLUMNS_BASE}, alert_type_other`, ALERT_COLUMNS_BASE]
+const ALERT_COLUMN_SETS = [
+  `${ALERT_COLUMNS_BASE}, alert_type_other, photo_path, issuing_authority, source_name, source_url, alert_kind`,
+  `${ALERT_COLUMNS_BASE}, alert_type_other, photo_path`, `${ALERT_COLUMNS_BASE}, alert_type_other`, ALERT_COLUMNS_BASE,
+]
 let alertColumns = ALERT_COLUMN_SETS[0]
 const ALERT_PHOTO_BUCKET = 'alert-photos'
 // What the bucket accepts (the database refuses anything else).
@@ -1381,7 +1451,7 @@ const ALERT_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const ALERT_PHOTO_MAX_BYTES = 5 * 1024 * 1024
 
 export async function getAlerts() {
-  return withOfflineCache('alerts', async () => {
+  return withOfflineCache(`alerts:${await currentUserId()}`, async () => {
     const load = () => requireClient()
       .from('alerts')
       .select(alertColumns)
@@ -1422,7 +1492,7 @@ const keyedAlertError = (key) => Object.assign(new Error(key), { messageKey: key
 
 // photo: a File from prepareAlertPhoto, or null. It is uploaded first; if the
 // alert then cannot be published, the photo is removed again.
-export async function publishAlert({ alertType, alertTypeOther = null, severity, title, message, location, targetRoles, barangays = null, expiresAt = null, photo = null }) {
+export async function publishAlert({ alertType, alertTypeOther = null, severity, title, message, location, targetRoles, barangays = null, expiresAt = null, photo = null, authority, sourceName, sourceUrl }) {
   const userId = await currentUserId()
   let photoPath = null
   if (photo) {
@@ -1447,6 +1517,9 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
     expires_at: expiresAt,
   }
   if (alertType === 'Other') row.alert_type_other = alertTypeOther?.trim() || null
+  if (authority) row.issuing_authority = authority
+  if (sourceName) row.source_name = sourceName
+  if (sourceUrl) row.source_url = sourceUrl
   if (photoPath) row.photo_path = photoPath
   const { data, error } = await requireClient().from('alerts').insert(row).select('id').single()
 
@@ -1468,6 +1541,22 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
     throw localError('failPublishAlert', error.message)
   }
   requestPush('alert', data.id)
+}
+
+// A correction or all-clear (revise_local_alert): a new alert to the same
+// people that names who issued it and the source; the original ends but is
+// kept in the correction history. Admins only.
+export async function reviseAlert({ alertId, kind, title, message, authority, source, url = null }) {
+  const { data, error } = await requireClient().rpc('revise_local_alert', {
+    target_alert: alertId, revision_kind: kind, new_title: title, new_message: message,
+    authority, source, reference_url: url || null,
+  })
+  if (error) {
+    await failIfSessionEnded(error)
+    throw localError('failPublishAlert', error.message)
+  }
+  requestPush('alert', data)
+  return data
 }
 
 // The database answers an end or delete it does not allow with "nothing
@@ -1515,17 +1604,15 @@ export async function getAlertPhotoUrl(path) {
 const CENTER_COLUMNS_BASE = 'id, name, location, latitude, longitude, capacity, occupants, is_open, updated_at'
 // Official or temporary, facility details, and capacity and location status
 // (evacuation center details migration).
-const CENTER_COLUMNS = `${CENTER_COLUMNS_BASE}, classification, facility_type, barangay, contact_numbers, capacity_status, capacity_max, capacity_source, location_status, location_source, source, remarks, verification_notes, suggested_latitude, suggested_longitude`
-let centerColumns = CENTER_COLUMNS
+const CENTER_COLUMNS_DETAILS = `${CENTER_COLUMNS_BASE}, classification, facility_type, barangay, contact_numbers, capacity_status, capacity_max, capacity_source, location_status, location_source, source, remarks, verification_notes, suggested_latitude, suggested_longitude`
+const CENTER_COLUMNS = `${CENTER_COLUMNS_DETAILS}, facilities, accessibility_status, accessibility_notes, occupancy_version, occupancy_updated_at, available_slots, available_slots_max`
 
 export async function getEvacuationCenters() {
   return withOfflineCache('evacuation-centers', async () => {
     const load = (columns) => requireClient().from('evacuation_centers').select(columns).order('name', { ascending: true })
-    let { data, error } = await load(centerColumns)
-    if (isMissingColumn(error) && centerColumns !== CENTER_COLUMNS_BASE) {
-      centerColumns = CENTER_COLUMNS_BASE
-      ;({ data, error } = await load(centerColumns))
-    }
+    let { data, error } = await load(CENTER_COLUMNS)
+    if (isMissingColumn(error)) ({ data, error } = await load(CENTER_COLUMNS_DETAILS))
+    if (isMissingColumn(error)) ({ data, error } = await load(CENTER_COLUMNS_BASE))
 
     if (error) {
       throw localError('failLoadCenters', error.message)
@@ -1536,7 +1623,8 @@ export async function getEvacuationCenters() {
 }
 
 const centerSaveError = (error) => {
-  if (isMissingColumn(error)) return localError('failCenterNeedsUpdate')
+  if (isMissingColumn(error) || error.code === 'PGRST202') return localError('failCenterNeedsUpdate')
+  if (error.code === '40001') return localError('failCenterHeadcountConflict')
   if (error.code === '23505') return localError('failCenterDuplicate')
   if (error.code === '23514' && /occupants/.test(error.message)) return localError('failCenterOverCapacity')
   return localError('failSaveCenter', error.message)
@@ -1550,7 +1638,6 @@ export async function saveEvacuationCenter(center) {
     latitude: center.latitude ?? null,
     longitude: center.longitude ?? null,
     capacity: center.capacity ?? null,
-    occupants: center.occupants,
     is_open: center.isOpen,
     classification: center.classification,
     facility_type: center.facilityType,
@@ -1564,11 +1651,14 @@ export async function saveEvacuationCenter(center) {
     source: center.source || null,
     remarks: center.remarks || null,
     verification_notes: center.verificationNotes || null,
+    facilities: center.facilities || null,
+    accessibility_status: center.accessibilityStatus,
+    accessibility_notes: center.accessibilityNotes || null,
   }
   const query = center.id
     ? requireClient().from('evacuation_centers').update(row).eq('id', center.id)
-    : requireClient().from('evacuation_centers').insert(row)
-  const { data, error } = await query.select(centerColumns).single()
+    : requireClient().from('evacuation_centers').insert({ ...row, occupants: center.occupants })
+  const { data, error } = await query.select(CENTER_COLUMNS).single()
 
   if (error) {
     throw centerSaveError(error)
@@ -1577,15 +1667,19 @@ export async function saveEvacuationCenter(center) {
   return data
 }
 
-// Quick changes from a center's card (occupants, open or closed, pin checked
-// on site): only those fields are written, so nothing else about the center
-// can be overwritten.
-export async function updateEvacuationCenterStatus(id, { occupants, isOpen, locationStatus }) {
+// A count is either a relative adjustment or a version-checked replacement.
+export async function recordEvacuationCenterHeadcount(id, { delta, count, version }) {
+  const { error } = await requireClient().rpc('record_evacuation_center_headcount', {
+    center_id: id, change_by: delta ?? null, counted: count ?? null, expected_version: version ?? null,
+  })
+  if (error) throw centerSaveError(error)
+}
+
+export async function updateEvacuationCenterStatus(id, { isOpen, locationStatus }) {
   const row = {}
-  if (occupants !== undefined) row.occupants = occupants
   if (isOpen !== undefined) row.is_open = isOpen
   if (locationStatus !== undefined) row.location_status = locationStatus
-  const { data, error } = await requireClient().from('evacuation_centers').update(row).eq('id', id).select(centerColumns).single()
+  const { data, error } = await requireClient().from('evacuation_centers').update(row).eq('id', id).select(CENTER_COLUMNS).single()
 
   if (error) {
     throw centerSaveError(error)
@@ -1645,7 +1739,7 @@ export async function deleteMapPoint(id) {
 
 export async function getMyCheckin() {
   const userId = await currentUserId()
-  return withOfflineCache('my-checkin', () => loadMyCheckin(userId))
+  return withOfflineCache(`my-checkin:${userId}`, () => loadMyCheckin(userId))
 }
 
 async function loadMyCheckin(userId) {
@@ -1788,7 +1882,7 @@ export async function saveCheckin({ status, note = null, latitude = null, longit
 // The family, or null when not in one. { unavailable: true } until the
 // database has family safety (supabase/migrations/20261119120000_family_safety.sql).
 export async function getMyFamily() {
-  return withOfflineCache('family', async () => {
+  return withOfflineCache(`family:${await currentUserId()}`, async () => {
     const { data, error } = await requireClient().rpc('my_family')
     if (error?.code === 'PGRST202') return { unavailable: true }
     if (error) throw localError('failLoadFamily', error.message)
@@ -2113,6 +2207,76 @@ export async function getStaffHouseholdList() {
 export async function adjustHouseholdPriority(ownerId, level, reason) {
   const { error } = await requireClient().rpc('adjust_household_priority', { household: ownerId, new_level: level, reason })
   if (error) throw new Error(error.message)
+}
+
+// Evacuation help for priority households (household evacuation migration).
+// Admins see every case; a rescuer sees only the open cases assigned to them.
+// null before the migration is applied.
+const EVACUATION_COLUMNS = 'id, owner_id, stage, assigned_to, destination_center_id, destination_note, share_home, assistance, outcome, remarks, started_by, started_at, assigned_at, moving_at, arrived_at, closed_at, updated_at'
+export async function getHouseholdEvacuations({ sinceDays = 7 } = {}) {
+  const since = new Date(Date.now() - sinceDays * 24 * 3600000).toISOString()
+  const { data, error } = await requireClient()
+    .from('household_evacuations')
+    .select(EVACUATION_COLUMNS)
+    .or(`closed_at.is.null,closed_at.gte.${since}`)
+    .order('started_at', { ascending: false })
+    .limit(500)
+  if (isMissingTable(error)) return null
+  if (error) throw localError('evacFailedLoad', error.message)
+  return data ?? []
+}
+
+export async function getHouseholdEvacuationHistory(caseId) {
+  const { data, error } = await requireClient()
+    .from('household_evacuation_events')
+    .select('id, actor_id, actor_role, stage, assigned_to, destination_center_id, destination_note, assistance, outcome, remarks, created_at')
+    .eq('evacuation_id', caseId)
+    .order('id', { ascending: false })
+    .limit(50)
+  if (error) throw localError('evacFailedLoad', error.message)
+  return data ?? []
+}
+
+// Admins only. Nothing is dispatched until a team is assigned by a person.
+export async function startHouseholdEvacuation({ ownerId, assign = null, destination = null, destinationText = '', shareHome = false, note = '' }) {
+  const { data, error } = await requireClient().rpc('start_household_evacuation', {
+    household_owner: ownerId, assign: assign || null, destination: destination || null,
+    destination_text: destinationText.trim() || null, share_home_with_team: Boolean(shareHome), note: note.trim() || null,
+  })
+  if (error) {
+    await failIfSessionEnded(error)
+    throw new Error(error.message)
+  }
+  return data
+}
+
+// Null leaves a value unchanged. Rescuers may only move their own case forward.
+export async function updateHouseholdEvacuation(caseId, changes) {
+  const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+  const { data, error } = await requireClient().rpc('update_household_evacuation', {
+    case_id: caseId,
+    new_stage: changes.stage ?? null,
+    assign: changes.assign ?? null,
+    unassign: Boolean(changes.unassign),
+    destination: changes.destination ?? null,
+    destination_text: text(changes.destinationText),
+    share_home_with_team: changes.shareHome ?? null,
+    assistance_text: text(changes.assistance),
+    outcome_text: text(changes.outcome),
+    remarks_text: text(changes.remarks),
+  })
+  if (error) {
+    await failIfSessionEnded(error)
+    throw new Error(error.message)
+  }
+  return data
+}
+
+// The household of an evacuation case, for the assigned team (and admins). Logged.
+export async function getEvacuationHousehold(caseId) {
+  const { data, error } = await requireClient().rpc('evacuation_household', { case_id: caseId })
+  if (error) throw localError('evacFailedLoad', error.message)
+  return data
 }
 
 // The household of a call, for the team on it (and admins). Logged.

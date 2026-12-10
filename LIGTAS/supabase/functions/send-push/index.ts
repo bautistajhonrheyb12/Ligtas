@@ -7,6 +7,8 @@
 //                                 as a backup, in case the database call failed)
 //   { type: 'checkin', id }       a safety check-in, told to the person's family
 //                                 (called by the database; id is the person)
+//   { type: 'evacuation', id }    a household evacuation help change (called by
+//                                 the database; id is the history row)
 //   { type: 'test' }              a test notification to the caller's own phones
 //
 // Deployed without the JWT check, because the database calls it without a
@@ -14,7 +16,7 @@
 // database, only for events from the last 15 minutes, and sends each event
 // once (push_claim), so calling it again or with made-up IDs sends nothing.
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { alertNotices, familyCheckinNotice, familySosNotice, reportNotices, testNotice, type AlertRow, type EventRow, type Lang, type Notice, type ReportRow } from './messages.ts'
+import { alertNotices, evacuationNotices, familyCheckinNotice, familySosNotice, reportNotices, testNotice, type AlertRow, type EvacuationEventRow, type EventRow, type Lang, type Notice, type ReportRow } from './messages.ts'
 import { sendWebPush, type Vapid } from './webpush.ts'
 
 const corsHeaders = {
@@ -25,9 +27,9 @@ const corsHeaders = {
 
 const RECENT_MS = 15 * 60 * 1000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress', 'SOS update', 'SOS escalated', 'Message to reporter', 'Backup team added', 'Marked safe']
+const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress', 'SOS update', 'SOS escalated', 'Message to reporter', 'Backup team added', 'Marked safe', 'SOS cancellation requested', 'Third-party safety reported', 'SOS request reviewed', 'SOS location changed']
 // Events whose notices also go to an SOS's backup teams.
-const BACKUP_ACTIONS = ['SOS update', 'SOS escalated', 'Backup team added', 'Marked safe']
+const BACKUP_ACTIONS = ['SOS update', 'SOS escalated', 'Backup team added', 'Marked safe', 'SOS cancellation requested', 'Third-party safety reported', 'SOS location changed']
 const REPORT_COLUMNS_BASE = 'id, report_type, location, status, reporter_id, assigned_to, people_affected, priority_needs'
 // request_mode arrives with the third-party SOS migration; reports still load
 // (as an SOS for the reporter) if the function is deployed before it.
@@ -205,6 +207,16 @@ Deno.serve(async (req) => {
       for (const event of events ?? []) await reportEvent(event)
     } else if (type === 'checkin' && typeof id === 'string' && UUID.test(id)) {
       await checkin(id)
+    } else if (type === 'evacuation' && /^\d{1,18}$/.test(String(id))) {
+      const { data: event, error } = await admin.from('household_evacuation_events')
+        .select('id, evacuation_id, actor_id, actor_role, stage, assigned_to, created_at').eq('id', String(id)).maybeSingle()
+      if (error) throw error
+      if (event && isRecent(event.created_at)) {
+        const { data: previous, error: previousError } = await admin.from('household_evacuation_events')
+          .select('assigned_to').eq('evacuation_id', event.evacuation_id).lt('id', event.id).order('id', { ascending: false }).limit(1).maybeSingle()
+        if (previousError) throw previousError
+        await deliver(`evacuation:${event.id}`, evacuationNotices(event as EvacuationEventRow, previous?.assigned_to ?? null))
+      }
     } else if (type === 'test') {
       const authorization = req.headers.get('Authorization') ?? ''
       const caller = createClient(url, anonKey, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } })

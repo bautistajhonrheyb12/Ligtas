@@ -190,23 +190,23 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
       peopleAffected: peopleAffected === '' ? null : Number(peopleAffected),
       vulnerablePeople,
     }
-    try {
-      if (!navigator.onLine) {
+    const saveForLater = () => {
+      try {
         queueReport(report, ownerId)
         onDone('queued')
-        return
+      } catch {
+        setError(t('queueStorageFailed'))
       }
+    }
+    try {
+      if (!navigator.onLine) return saveForLater()
       await submitIncidentReport(report)
       onDone('sent')
     } catch (submitError) {
-      if (isNetworkError(submitError)) {
-        queueReport(report, ownerId)
-        onDone('queued')
-        return
-      }
+      if (isNetworkError(submitError)) return saveForLater()
       // Signed out elsewhere: keep the report, which is sent after signing in
       // again (the app is already returning to the sign-in screen).
-      if (submitError?.code === SESSION_ENDED) queueReport(report, ownerId)
+      if (submitError?.code === SESSION_ENDED) return saveForLater()
       setError(submitError instanceof Error ? submitError.message : 'Could not submit incident report.')
     } finally {
       setIsSubmitting(false)

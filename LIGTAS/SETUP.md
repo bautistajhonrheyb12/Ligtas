@@ -1258,6 +1258,7 @@ redeploy `send-push` and deploy `send-sms`:
 npx supabase db query --remote -f supabase/migrations/20261211080000_third_party_sos.sql
 npx supabase db query --remote -f supabase/migrations/20261211090000_safe_checkin_sync.sql
 npx supabase db query --remote -f supabase/migrations/20261211100000_sms_notifications.sql
+npx supabase db query --remote -f supabase/migrations/20261211110000_sms_one_part.sql
 npx supabase functions deploy send-push --no-verify-jwt --use-api
 npx supabase functions deploy send-sms --no-verify-jwt --use-api
 ```
@@ -1314,16 +1315,17 @@ can also text one **authorised, monitored** dispatch mobile (for example the
 MDRRMO operations desk) for every SOS that reaches rescuers. Never 911, and never
 a hotline from the poster unless MDRRMO confirms someone watches it for texts.
 
-The texts (from the brief):
+The texts (each fits in one text part, 160 characters, so each is billed once):
 
-- To contacts: `LIGTAS: An emergency assistance request was submitted in Santa
-  Maria, Bulacan. Ref: AB12CD34. Open LIGTAS for authorized updates. This message
-  is not confirmation of dispatch.` (175 characters, so **2 parts**: providers
-  charge it as 2 texts.) It has no location and no name.
+- To contacts: `LIGTAS: An emergency request was sent in Santa Maria, Bulacan.
+  Ref: AB12CD34. Open LIGTAS for updates. This is not confirmation of dispatch.`
+  (140 characters.) It has no location and no name. The brief's longer wording
+  (175 characters) cost 2 parts per text; `20261211110000_sms_one_part.sql`
+  shortened it with the same meaning.
 - Status updates (off by default): `LIGTAS: Update on emergency request Ref:
-  AB12CD34 in Santa Maria: <a team is assigned / the team is on the way / it is
-  resolved>. Open LIGTAS for authorized updates.` Only to contacts who got the
-  first text.
+  AB12CD34 in Santa Maria: <a rescue team was assigned / rescuers are on the way
+  / it was marked resolved>. Open LIGTAS for authorized updates.` Only to
+  contacts who got the first text.
 - To dispatch: `LIGTAS SOS Ref AB12CD34 (for someone else): <location, 80
   characters>. Open LIGTAS (staff) for details.`
 
@@ -1347,7 +1349,7 @@ send the same row), sends each once and records the result:
 | State | Meaning |
 |---|---|
 | queued | Waiting to be sent (or waiting for a retry) |
-| submitted | The provider accepted it (Semaphore "Sent" means handed to the network, not confirmed on the phone) |
+| submitted | The provider accepted it (Semaphore "Sent" means handed to the network, not confirmed on the phone; a PhilSMS send it accepted without a readable message id also counts as submitted) |
 | delivered | The provider confirmed delivery (Twilio delivery reports) |
 | failed | Refused, or out of retries, or over a limit; the reason is kept |
 | unknown | No clear answer (timeout, network error, provider error 5xx). **Never resent by itself**: it may have arrived. `send-sms` asks the provider whether it went; otherwise an admin decides. |
@@ -1359,7 +1361,7 @@ deleted.
 
 **Limits (admin can change):** 6 texts per SOS, 10 per person per day, 100 per
 day in all, 1,500 per 30 days. A text over a limit is recorded as failed with the
-reason, so nothing disappears silently. Remember the contact text is 2 parts.
+reason, so nothing disappears silently.
 
 **Who sees what.** Citizens see and edit only their own contacts (RLS), and only
 the status of texts about their own SOS (no numbers, no message text). Admins see
@@ -1371,27 +1373,40 @@ Rescuers see nothing of it. Logs show masked numbers only.
 
 | Provider | Price per text part to PH mobiles | Delivery reports | Notes |
 |---|---|---|---|
-| Semaphore (semaphore.co) | about ₱0.56 before VAT (1 credit) | No webhook; LIGTAS looks the status up | Philippine; sender name needs approval; texts starting with "TEST" are ignored by Semaphore; 120 per minute |
+| PhilSMS (philsms.com) | from about ₱0.35, **no minimum top-up** | No webhook; LIGTAS looks the status up | Philippine; a `sender_id` is required (up to 11 letters or digits, or a number): use one the dashboard lists for the account. Its documentation does not show the inside of its answers, so LIGTAS reads the message id and status from the usual places |
+| Semaphore (semaphore.co) | about ₱0.56 before VAT (1 credit); 1,000-credit minimum purchase | No webhook; LIGTAS looks the status up | Philippine; sender name needs approval; texts starting with "TEST" are ignored by Semaphore; 120 per minute |
 | Twilio (twilio.com/sms/pricing/ph) | about US$0.24 | Signed status callbacks (checked) | International; needs a Twilio number or Messaging Service |
-| PhilSMS and others | from about ₱0.35 (per sent.dm) | Not built | Would need a small adapter in `providers.ts` |
 
-Semaphore is the cheapest built option for Philippine numbers. Sources:
+PhilSMS is the cheapest built option and fits a small budget (₱150 is about 430
+texts). Sources: https://philsms.com, https://app.philsms.com/developers/documentation,
 https://www.semaphore.co, https://api.semaphore.co/docs,
 https://www.twilio.com/en-us/sms/pricing/ph,
 https://sent.dm/en/resources/sms-pricing/philippines-sms-pricing
+
+LIGTAS calls PhilSMS at `dashboard.philsms.com` (where accounts live); the
+documentation's `app.philsms.com` refuses account tokens as "Unauthenticated".
+A new sender ID (for example "Ligtassmb") shows *Pending* until PhilSMS approves
+it; texts with a pending sender ID may be refused, so wait for *Active* before
+choosing *Send real texts*.
+
+PhilSMS asks not to send nearly the same text to the same number again and
+again while testing (the number may be blocked as spam): test with one or two
+real texts, and use *Test mode* for the rest.
 
 **Secrets (names only; set the values in Supabase, never in git):**
 
 | Name | For |
 |---|---|
-| `SMS_PROVIDER` | `semaphore` or `twilio` |
+| `SMS_PROVIDER` | `philsms`, `semaphore` or `twilio` |
+| `PHILSMS_API_TOKEN` | PhilSMS API token (dashboard → Developers) |
+| `PHILSMS_SENDER_ID` | PhilSMS sender ID the account may use |
 | `SEMAPHORE_API_KEY` | Semaphore account API key |
 | `SEMAPHORE_SENDER_NAME` | Optional: the approved sender name |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Twilio account (the token also checks callbacks) |
 | `TWILIO_FROM_NUMBER` or `TWILIO_MESSAGING_SERVICE_SID` | Twilio sender |
 
 ```bash
-npx supabase secrets set SMS_PROVIDER=semaphore SEMAPHORE_API_KEY=<the key>
+npx supabase secrets set SMS_PROVIDER=philsms PHILSMS_API_TOKEN=<the token> PHILSMS_SENDER_ID=<the sender ID>
 ```
 
 **Going live, in order.** (1) MDRRMO approves the wording, the recipients and the
@@ -1405,7 +1420,7 @@ Logs*; `select status, count(*) from public.sms_outbox group by 1;`.
 
 **Not built (yet).** Barangay alert texts (the brief marks them optional; they
 stay off), the barangay name in the text (LIGTAS has no barangay boundaries),
-replies from contacts, and a PhilSMS adapter. If the project moves, change the
+and replies from contacts. If the project moves, change the
 address in `public.sms_function_url()`.
 
 ## Working without signal

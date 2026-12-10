@@ -212,6 +212,49 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
       return [{ roles: ['rescuer', 'admin'], skip: actor, message }]
     }
 
+    case 'SOS cancellation requested':
+    case 'Third-party safety reported': {
+      if (!isSos || (report.status !== 'Verified' && report.status !== 'Pending')) return []
+      const title = event.action === 'SOS cancellation requested' ? 'SOS cancellation needs review' : 'Reported safety needs verification'
+      const message = staff(report, title, true, 'This SOS remains open. Review the request in LIGTAS.')
+      return [
+        { users: teams, skip: actor, message },
+        { roles: ['admin'], skip: actor, message },
+      ]
+    }
+
+    // Where the emergency is was corrected (SOS location corrections migration):
+    // the teams on it and admins, and the reporter when staff made the change.
+    case 'SOS location changed': {
+      if (!isSos || (report.status !== 'Verified' && report.status !== 'Pending')) return []
+      const message = staff(report, 'SOS location changed', true, join(event.detail ? `"${clip(event.detail, 140)}"` : null, 'Open LIGTAS for the new place before you go.'))
+      const notices: Notice[] = [
+        { users: teams, skip: actor, message },
+        { roles: ['admin'], skip: actor, message },
+      ]
+      if (actor && reporter.length && !reporter.includes(actor)) {
+        notices.push({
+          users: reporter,
+          message: citizen(report, {
+            en: { title: 'The SOS location was updated', body: 'MDRRMO or the rescue team corrected where the emergency is. Open LIGTAS to check it.' },
+            tl: { title: 'Na-update ang lokasyon ng SOS', body: 'Itinama ng MDRRMO o ng rescue team kung nasaan ang emergency. Buksan ang LIGTAS para tingnan.' },
+          }, true),
+        })
+      }
+      return notices
+    }
+
+    case 'SOS request reviewed':
+      if (!isSos) return []
+      return [{
+        users: reporter,
+        skip: actor,
+        message: citizen(report, {
+          en: { title: 'Your SOS request was reviewed', body: 'Open LIGTAS to see the updated case status.' },
+          tl: { title: 'Nasuri na ang kahilingan mo tungkol sa SOS', body: 'Buksan ang LIGTAS para makita ang bagong katayuan.' },
+        }, true),
+      }]
+
     // The person tapped "I'm safe" while their SOS is open (safe-checkin-sync
     // migration). The SOS stays open; the team confirms before closing it.
     case 'Marked safe': {
@@ -361,6 +404,62 @@ export function testNotice(userId: string): Notice {
       urgency: 'normal',
     }),
   }
+}
+
+// Household evacuation help (household evacuation migration): the team that
+// was just assigned, and admins when the team records a step. No names or
+// places in the notification; the details are in LIGTAS.
+export type EvacuationEventRow = {
+  id: number
+  evacuation_id: string
+  actor_id: string | null
+  actor_role: string | null
+  stage: string
+  assigned_to: string | null
+}
+const EVACUATION_STEPS: Record<string, { en: string; tl: string }> = {
+  not_evacuated: { en: 'Not yet evacuated', tl: 'Hindi pa lumilikas' },
+  needs_assistance: { en: 'Needs help', tl: 'Kailangan ng tulong' },
+  assigned: { en: 'Team assigned', tl: 'May team na' },
+  in_progress: { en: 'Evacuation in progress', tl: 'Lumilikas na' },
+  evacuated: { en: 'Evacuated', tl: 'Nakalikas na' },
+  safe: { en: 'Safe', tl: 'Ligtas' },
+  unknown: { en: 'Unknown', tl: 'Hindi alam' },
+}
+
+export function evacuationNotices(event: EvacuationEventRow, previousTeam: string | null): Notice[] {
+  const notices: Notice[] = []
+  if (event.assigned_to && event.assigned_to !== previousTeam && event.assigned_to !== event.actor_id) {
+    notices.push({
+      users: [event.assigned_to],
+      message: (lang) => ({
+        ...(lang === 'tl'
+          ? { title: 'Naka-assign sa iyo ang tulong sa paglikas', body: 'May priority household na kailangang tulungang lumikas. Buksan ang LIGTAS para sa detalye.' }
+          : { title: 'Evacuation help assigned to you', body: 'A priority household needs help to evacuate. Open LIGTAS for the details.' }),
+        tag: `evacuation-${event.evacuation_id}`,
+        urgent: true,
+        ttl: 6 * HOUR,
+        urgency: 'high',
+      }),
+    })
+  }
+  if (event.actor_role === 'rescuer') {
+    const step = EVACUATION_STEPS[event.stage] ?? EVACUATION_STEPS.unknown
+    notices.push({
+      roles: ['admin'],
+      skip: event.actor_id,
+      message: (lang) => ({
+        ...(lang === 'tl'
+          ? { title: 'Update sa tulong sa paglikas', body: `Hakbang: ${step.tl}. Buksan ang LIGTAS para sa detalye.` }
+          : { title: 'Evacuation help updated', body: `Step: ${step.en}. Open LIGTAS for the details.` }),
+        tag: `evacuation-${event.evacuation_id}`,
+        urgent: false,
+        ttl: 6 * HOUR,
+        urgency: 'normal',
+      }),
+    })
+  }
+  return notices
 }
 
 // Family safety: what a family hears when one of them sends an SOS or checks in.

@@ -3,7 +3,7 @@ import { useDialogFocus } from '../../lib/ui.jsx'
 import { addMapPoint, saveEvacuationCenter } from '../../lib/supabase.js'
 import { PinPicker } from '../../components/PinPicker.jsx'
 import { Portal } from '../../components/Portal.jsx'
-import { BARANGAYS, CAPACITY_GUIDES, FACILITY_TYPES, MDRRMO_GUIDANCE, centerCapacity, facilityTypeLabel, findDuplicate } from '../../lib/centers.js'
+import { ACCESSIBILITY_STATUSES, BARANGAYS, CAPACITY_GUIDES, FACILITY_TYPES, MDRRMO_GUIDANCE, OCCUPANT_LIMIT, centerCapacity, facilityTypeLabel, findDuplicate } from '../../lib/centers.js'
 import { parseMapLocation } from '../../lib/pluscode.js'
 import { isInsideSantaMaria } from '../../lib/santaMaria.js'
 import { translate } from '../../lib/i18n.js'
@@ -120,9 +120,8 @@ export function CenterForm({ center, centers = [], initialPosition = null, onClo
           : capacityMode === 'documented' && !(low >= 1) ? t('adCenterNeedCapacity')
             : capacityMode === 'estimated' && !(low >= 1 && high >= low) ? t('adCenterNeedRange')
               : capacityMode === 'estimated' && !capacitySource.trim() ? t('adCenterNeedSource')
-                : capacityMode !== 'unverified' && occupants > (capacityMode === 'estimated' ? high : low) ? t('adCenterTooMany')
-                  : findDuplicate(centers, { id: center?.id, name, barangay }) ? t('adCenterDuplicate', { name, barangay })
-                    : ''
+                : findDuplicate(centers, { id: center?.id, name, barangay }) ? t('adCenterDuplicate', { name, barangay })
+                  : ''
     if (problem) {
       setError(problem)
       return
@@ -137,6 +136,9 @@ export function CenterForm({ center, centers = [], initialPosition = null, onClo
         barangay,
         classification,
         facilityType: form.get('facilityType'),
+        facilities: form.get('facilities').trim(),
+        accessibilityStatus: form.get('accessibilityStatus'),
+        accessibilityNotes: form.get('accessibilityNotes').trim(),
         contactNumbers: form.get('contactNumbers').trim(),
         latitude: position?.latitude ?? null,
         longitude: position?.longitude ?? null,
@@ -160,8 +162,6 @@ export function CenterForm({ center, centers = [], initialPosition = null, onClo
     }
   }
 
-  const topOfCapacity = capacityMode === 'estimated' ? Number(capacityHigh) || 100000 : capacityMode === 'documented' ? Number(capacityLow) || 100000 : 100000
-
   return <Modal title={center ? t('adEditCenterTitle') : t('adAddCenterTitle')} eyebrow={t('adEvacCenters')} onClose={onClose} closeLabel={t('close')} wide>
     <form class="center-compose" onSubmit={submit}>
       <section class="center-compose-section">
@@ -178,6 +178,11 @@ export function CenterForm({ center, centers = [], initialPosition = null, onClo
           </select></label>
           <label class="is-wide">{t('adAddress')}<input name="location" required minLength="2" maxLength="160" defaultValue={center?.location ?? ''} placeholder={t('adAddressExample')} /></label>
           <label class="is-wide">{t('adContactNumbers')} <small class="admin-field-help">{t('adContactHelp')}</small><input name="contactNumbers" maxLength="120" defaultValue={center?.contact_numbers ?? ''} placeholder={t('adContactExample')} /></label>
+          <label class="is-wide">{t('detailFacilities')}<textarea name="facilities" rows="2" maxLength="600" defaultValue={center?.facilities ?? ''} /></label>
+          <label>{t('detailAccessibility')}<select name="accessibilityStatus" defaultValue={center?.accessibility_status ?? 'unknown'}>
+            {ACCESSIBILITY_STATUSES.map((status) => <option value={status} key={status}>{t('centerAccessibility')[status]}</option>)}
+          </select></label>
+          <label>{t('adAccessibilityNotes')}<textarea name="accessibilityNotes" rows="2" maxLength="600" defaultValue={center?.accessibility_notes ?? ''} /></label>
         </div>
         <fieldset class="center-choice-group">
           <legend>{t('adClassification')}</legend>
@@ -219,7 +224,8 @@ export function CenterForm({ center, centers = [], initialPosition = null, onClo
         </div>}
         {capacityMode === 'unverified' && <p class="center-compose-note field-reveal">{t('adNoNumberShown')}</p>}
         <div class="center-compose-grid">
-          <label>{t('adPeopleHereNow')}<input name="occupants" type="number" required min="0" max={topOfCapacity} defaultValue={center?.occupants ?? 0} /></label>
+          {!center && <label>{t('adPeopleHereNow')}<input name="occupants" type="number" required min="0" max={OCCUPANT_LIMIT} /></label>}
+          {center && <small class="admin-field-help">{t('adEditHeadcountOnCard')}</small>}
           <label class="check-row center-open-check"><input type="checkbox" name="isOpen" defaultChecked={center?.is_open ?? true} /> {t('adOpenCheck')}</label>
         </div>
       </section>

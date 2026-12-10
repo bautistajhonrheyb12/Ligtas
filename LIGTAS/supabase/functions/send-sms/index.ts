@@ -13,14 +13,16 @@
 //
 // Test mode ('mock' in sms_settings) sends nothing. Real texts need an admin
 // to choose 'live' AND these secrets (names only; values live in Supabase):
-//   SMS_PROVIDER                  'semaphore' or 'twilio'
+//   SMS_PROVIDER                  'philsms', 'semaphore' or 'twilio'
+//   PHILSMS_API_TOKEN             PhilSMS API token (Dashboard > Developers)
+//   PHILSMS_SENDER_ID             PhilSMS sender ID the account may use
 //   SEMAPHORE_API_KEY             Semaphore account API key
 //   SEMAPHORE_SENDER_NAME         optional: an approved sender name
 //   TWILIO_ACCOUNT_SID            Twilio account SID
 //   TWILIO_AUTH_TOKEN             Twilio auth token (also checks callbacks)
 //   TWILIO_FROM_NUMBER            or TWILIO_MESSAGING_SERVICE_SID
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { backoffSeconds, maskNumber, mockProvider, semaphoreProvider, twilioOutcome, twilioProvider, verifyTwilioSignature, type Provider } from './providers.ts'
+import { backoffSeconds, maskNumber, mockProvider, philsmsProvider, semaphoreProvider, twilioOutcome, twilioProvider, verifyTwilioSignature, type Provider } from './providers.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -52,6 +54,12 @@ const callbackUrl = supabaseUrl ? `${supabaseUrl}/functions/v1/send-sms?callback
 // The live provider from the secrets, or null (with why) when it is not set up.
 function liveProvider(): { provider: Provider | null; problem?: string } {
   const name = (Deno.env.get('SMS_PROVIDER') ?? '').trim().toLowerCase()
+  if (name === 'philsms') {
+    const token = Deno.env.get('PHILSMS_API_TOKEN')
+    const sender = (Deno.env.get('PHILSMS_SENDER_ID') ?? '').trim()
+    if (!token || !sender) return { provider: null, problem: 'Live SMS is not set up: PHILSMS_API_TOKEN or PHILSMS_SENDER_ID is missing.' }
+    return { provider: philsmsProvider(token, sender) }
+  }
   if (name === 'semaphore') {
     const key = Deno.env.get('SEMAPHORE_API_KEY')
     if (!key) return { provider: null, problem: 'Live SMS is not set up: SEMAPHORE_API_KEY is missing.' }
@@ -65,7 +73,7 @@ function liveProvider(): { provider: Provider | null; problem?: string } {
     if (!sid || !token || (!number && !messagingServiceSid)) return { provider: null, problem: 'Live SMS is not set up: a Twilio secret is missing.' }
     return { provider: twilioProvider(sid, token, { number, messagingServiceSid }, callbackUrl) }
   }
-  return { provider: null, problem: 'Live SMS is not set up: SMS_PROVIDER is not semaphore or twilio.' }
+  return { provider: null, problem: 'Live SMS is not set up: SMS_PROVIDER is not philsms, semaphore or twilio.' }
 }
 
 type Row = { id: number; kind: string; recipient: string; body: string; mode: 'mock' | 'live'; attempts: number; provider: string | null; provider_message_id: string | null; status: string; created_at: string }

@@ -17,6 +17,7 @@ import {
   sendSosMessage,
   getMapPoints,
   getMyProfile,
+  getPublicIncidentHazards,
   getRescuerActivity,
   getRescuerIncidentReports,
   getRescuerStatuses,
@@ -92,6 +93,7 @@ import { useConfirm } from '../components/ConfirmDialog.jsx'
 import { placeReport } from '../lib/callLocation.js'
 import { CallSheet } from './rescuer/CallSheet.jsx'
 import { CallCard } from './rescuer/CallCard.jsx'
+import { EvacuationTasks } from './rescuer/EvacuationTasks.jsx'
 import { ActiveOps } from './rescuer/ActiveOps.jsx'
 import { RescueHistory } from './rescuer/RescueHistory.jsx'
 import { NotificationBell } from './rescuer/Notifications.jsx'
@@ -99,6 +101,7 @@ import { AvailabilityPicker } from './rescuer/Availability.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { AlertPhoto, AlertPhotoField, AlertTypeField, ExpiryField, alertTypeProblem, expiryFor } from '../components/AlertFields.jsx'
+import { AlertAttribution } from '../components/AlertAttribution.jsx'
 import { syncPush } from '../lib/push.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
@@ -283,6 +286,18 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const isSelfChange = (id) => Date.now() - (selfChangesRef.current.get(id) ?? 0) < 20000
   // The call being navigated to, if any.
   const [navTarget, setNavTarget] = useState(null)
+  const [publicRoutingHazards, setPublicRoutingHazards] = useState([])
+  const isRouting = Boolean(navTarget)
+  useEffect(() => {
+    if (!isRouting) return undefined
+    let cancelled = false
+    const reload = () => getPublicIncidentHazards().then((hazards) => {
+      if (!cancelled) setPublicRoutingHazards(hazards)
+    }).catch(() => {})
+    reload()
+    const timer = setInterval(reload, 60000)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [isRouting])
   // The call picked on the field map.
   const [selectedCallId, setSelectedCallId] = useState(null)
   const showOnMap = (report) => {
@@ -352,10 +367,22 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     active: () => { setActiveTab('active'); setSelectedCallId(null) },
   }
 
-  const loadReports = () => getRescuerIncidentReports()
-    .then((data) => { setReports(data.map(placeReport)); setReportsError(''); setReportsLoadError(null); setLastUpdated(new Date()) })
-    .catch((error) => setReportsLoadError(error))
-    .finally(() => setReportsLoading(false))
+  const reportsLoadVersion = useRef(0)
+  const loadReports = () => {
+    const version = ++reportsLoadVersion.current
+    return getRescuerIncidentReports()
+      .then((data) => {
+        if (version !== reportsLoadVersion.current) return
+        setReports(data.map((report) => placeReport(report.dispatch_summary
+          ? { ...report, location: tr(report.latitude == null ? 'rxDispatchAreaUnavailable' : 'rxDispatchApproximate') }
+          : report)))
+        setReportsError('')
+        setReportsLoadError(null)
+        setLastUpdated(new Date())
+      })
+      .catch((error) => { if (version === reportsLoadVersion.current) setReportsLoadError(error) })
+      .finally(() => { if (version === reportsLoadVersion.current) setReportsLoading(false) })
+  }
   const loadAlerts = () => getAlerts()
     .then((data) => { setAlerts(data.map(toAlertView)); setAlertsLoadError(null) })
     .catch((error) => setAlertsLoadError(error))
@@ -453,18 +480,24 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
 
     const unsubscribers = [
       subscribeToTable('incident_reports', (change) => {
+        // Full row changes are visible only to the assigned teams.
+        if (change.new?.id) reloadReports()
+      }),
+      subscribeToTable('rescuer_dispatch_queue', (change) => {
         const me = myIdRef.current
-        const isNewCall = change.new?.status === 'Verified' && change.old?.status !== 'Verified' && !change.new.assigned_to
+        const previous = reportsRef.current.find((report) => report.id === (change.new?.id ?? change.old?.id))
+        const isNewCall = change.new?.status === 'Verified' && previous?.status !== 'Verified' && !change.new.assigned_to
+        const area = tr(change.new?.latitude == null ? 'rxDispatchAreaUnavailable' : 'rxDispatchApproximate')
         if (isNewCall) {
           const critical = change.new.priority === 'Critical'
-          pushToast(tr(critical ? 'rxToastCritical' : 'rxToastNew', { type: typeName(change.new), place: change.new.location }), critical ? 'urgent' : 'info')
+          pushToast(tr(critical ? 'rxToastCritical' : 'rxToastNew', { type: typeName(change.new), place: area }), critical ? 'urgent' : 'info')
           playAlertChime(critical)
         }
-        if (me && change.new?.assigned_to === me && change.old?.assigned_to !== me && !isSelfChange(change.new.id)) {
-          pushToast(tr('rxToastAssigned', { type: typeName(change.new), place: change.new.location }), 'urgent')
+        if (me && change.new?.assigned_to === me && previous?.assigned_to !== me && !isSelfChange(change.new.id)) {
+          pushToast(tr('rxToastAssigned', { type: typeName(change.new), place: area }), 'urgent')
           playAlertChime(true)
         }
-        if (me && change.old?.assigned_to === me && change.new?.assigned_to !== me && change.new?.status === 'Verified' && !isSelfChange(change.new.id)) {
+        if (me && previous?.assigned_to === me && change.new?.assigned_to !== me && change.new?.status === 'Verified' && !isSelfChange(change.new.id)) {
           addNotice({
             id: `moved:${change.new.id}:${Date.now()}`,
             kind: 'update',
@@ -472,13 +505,13 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             titleKey: 'rxNoticeTaken',
             detailKey: change.new.assigned_to ? 'rxNoticeGiven' : 'rxNoticeBack',
             report: { report_type: change.new.report_type, report_type_other: change.new.report_type_other },
-            place: change.new.location,
+            place: area,
             at: new Date().toISOString(),
             callId: change.new.id,
           })
           pushToast(tr('rxToastMoved', { type: typeName(change.new) }), 'info')
         }
-        if (isNewCall || (me && change.new?.assigned_to === me && change.old?.assigned_to !== me)) reloadReports.now()
+        if (isNewCall || (me && change.new?.assigned_to === me && previous?.assigned_to !== me)) reloadReports.now()
         else reloadReports()
       }),
       subscribeToTable('alerts', (change) => {
@@ -632,23 +665,25 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     document.addEventListener('visibilitychange', ping)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', ping) }
   }, [])
-  // The conversation on an open SOS: anyone may write while nobody has taken
-  // it, then only the teams on it, lead and backups (the database checks the same).
-  const conversationFor = (report) => (sosMessages && report.report_type === 'SOS' && report.status === 'Verified' ? {
+  // The database only shares an SOS conversation with its assigned teams.
+  const conversationFor = (report) => (sosMessages && !report.dispatch_summary && report.report_type === 'SOS' && report.status === 'Verified' ? {
     messages: sosMessages[report.id] ?? [],
-    canSend: !report.assigned_to || report.assigned_to === myId || Boolean(myBackupOn(report)),
+    canSend: report.assigned_to === myId || Boolean(myBackupOn(report)),
     onSend: (kind, body) => sendSosMessage(report.id, kind, body).then(() => loadSosMessages([report.id])),
   } : null)
-  // The person's updates on every open SOS on screen, kept current.
+  // Backup summaries are tracked independently from private conversations.
   const openSosIds = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
   openSosIdsRef.current = openSosIds
+  const privateSosIds = reports.filter((report) => !report.dispatch_summary && report.report_type === 'SOS' && report.status === 'Verified').map((report) => report.id).join(',')
   useEffect(() => {
     reloadBackups()
-    if (openSosIds) {
-      loadSosUpdates(openSosIds.split(','))
-      loadSosMessages(openSosIds.split(','))
-    }
   }, [openSosIds])
+  useEffect(() => {
+    if (privateSosIds) {
+      loadSosUpdates(privateSosIds.split(','))
+      loadSosMessages(privateSosIds.split(','))
+    }
+  }, [privateSosIds])
   useEffect(() => {
     if (!isSharingLocation || !onOpenSos || !navigator.geolocation) return undefined
     const timer = setInterval(() => {
@@ -749,12 +784,17 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   }
 
   // ---------- Call actions ----------
-  const applyUpdate = async (reportId, action) => {
+  const applyUpdate = async (reportId, action, { privateAccessEnds = false } = {}) => {
     setUpdatingReportId(reportId)
     setReportsError('')
     try {
       const updated = await action()
-      setReports((current) => current.map((report) => report.id === reportId ? placeReport({ ...report, ...updated }) : report))
+      if (privateAccessEnds) {
+        setReports((current) => current.filter((report) => report.id !== reportId))
+        loadReports()
+      } else {
+        setReports((current) => current.map((report) => report.id === reportId ? placeReport({ ...report, ...updated }) : report))
+      }
       return true
     } catch (error) {
       setReportsError(error.message)
@@ -769,7 +809,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     setUpdatingReportId(report.id)
     try {
       const updated = await claimIncidentReport(report.id)
-      setReports((current) => current.map((item) => item.id === report.id ? placeReport({ ...item, ...updated }) : item))
+      setReports((current) => current.map((item) => item.id === report.id ? placeReport(updated) : item))
+      reloadReports.now()
       markRead([`call:${report.id}`])
       pushToast(tr('rxTookCall', { type: typeName(report) }), 'success')
       respondingNow()
@@ -801,10 +842,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     if (!sure) return
     const reason = typeof sure === 'string' ? sure : null
     markSelfChange(report.id)
-    const ok = await applyUpdate(report.id, async () => {
-      await releaseIncidentReport(report.id, reason)
-      return { assigned_to: null, response_stage: null, assigned_at: null }
-    })
+    const ok = await applyUpdate(report.id, () => releaseIncidentReport(report.id, reason), { privateAccessEnds: true })
     if (ok) {
       pushToast(tr('rxReturned', { type: typeName(report) }), 'info')
       maybeAvailable(report.id)
@@ -869,6 +907,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     try {
       await leaveBackupTeam(report.id, reason)
       setBackupRows((rows) => rows.filter((row) => !(row.report_id === report.id && row.rescuer_id === myId)))
+      setReports((current) => current.filter((item) => item.id !== report.id))
+      reloadReports.now()
       pushToast(tr('rxBackupLeft'), 'info')
       maybeAvailable(report.id)
     } catch (error) {
@@ -878,7 +918,10 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     }
   }
   // The call being navigated to, with its latest stage.
-  const navReport = navTarget && (reports.find((report) => report.id === navTarget.id) ?? navTarget)
+  const navReport = navTarget && reports.find((report) => report.id === navTarget.id && !report.dispatch_summary)
+  useEffect(() => {
+    if (navTarget && !navReport) setNavTarget(null)
+  }, [navTarget, navReport])
   const advance = (report) => {
     const next = nextStage[report.response_stage ?? 'Assigned']
     return applyUpdate(report.id, () => updateIncidentReport(report.id, { response_stage: next }))
@@ -906,7 +949,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       return
     }
     setResolveError('')
-    const ok = await applyUpdate(report.id, () => resolveIncidentReport(report.id, resolutionNote, resolutionOutcome))
+    const ok = await applyUpdate(report.id, () => resolveIncidentReport(report.id, resolutionNote, resolutionOutcome), { privateAccessEnds: true })
     if (ok) {
       setResolvingReport(null)
       setResolutionNote('')
@@ -990,11 +1033,10 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       </div>
     }
     if (report.assigned_to && !isMine) {
-      return <div class="rx-call-actions rx-call-actions--single">{navigate}</div>
+      return null
     }
     if (!report.assigned_to) {
-      return <div class="rx-call-actions">
-        {navigate}
+      return <div class="rx-call-actions rx-call-actions--single">
         <button type="button" class="rx-btn rx-btn--accent" disabled={isBusy} onClick={() => claim(report)}>
           {isBusy ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="check" size={18} />} {t('rxAccept')}
         </button>
@@ -1172,6 +1214,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         <LoadError error={reportsLoadError} onRetry={retryReports} text={t} />
         {reportsError && <p class="admin-notice" role="alert">{reportsError}</p>}
         {reportsLoading && <LoadingCards label={t('rxLoadingActive')} />}
+        <EvacuationTasks centers={centers} lang={lang} />
         <ActiveOps
           calls={myReports}
           loading={reportsLoading || !!reportsLoadError}
@@ -1253,6 +1296,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
               <div class="rx-alert-title"><h3>{alert.title}</h3><span>{t(SEVERITY_KEYS[alert.severity.replace(' Severity', '')] ?? alert.severity)}</span></div>
               <p>{alert.description}</p>
               {alert.photoPath && <AlertPhoto path={alert.photoPath} title={alert.title} lang={lang} />}
+              <AlertAttribution alert={alert} lang={lang} />
               <small><Icon name="pin" size={13} /> {alert.location} · {timeAgo(alert.createdAt, lang)}</small>
             </div>
           </article>)}
@@ -1312,10 +1356,11 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         {tab.count > 0 && <b class={`rx-tab-badge${tab.tone ? ` is-${tab.tone}` : ''}`}>{tab.count}</b>}
       </button>)}
     </nav>
-    {navTarget && <NavigationView
+    {navReport && <NavigationView
       destination={{ latitude: navReport.latitude, longitude: navReport.longitude, name: typeName(navReport), location: navReport.location }}
       points={points}
       reports={reports}
+      publicReports={publicRoutingHazards}
       initialPosition={myPosition}
       onStart={() => startedNavigation(navReport)}
       lang={lang}

@@ -3,7 +3,7 @@ import { santaMariaBoundary } from './santaMaria.js'
 import { iconHtml } from './icons.jsx'
 import { reportTypeLabel, reportTypeStyle } from './ui.jsx'
 import { translate } from './i18n.js'
-import { addressParts, centerLoad, classificationOf, facilityTypeLabel, hasPin, locationStatusOf } from './centers.js'
+import { addressParts, centerAvailabilityKey, centerLoad, classificationOf, facilityTypeLabel, hasPin, locationStatusOf } from './centers.js'
 
 export const mapCenter = [14.842, 120.985]
 // OpenStreetMap's single address (one connection carries every tile; the old
@@ -228,6 +228,7 @@ export function staffCenterLabels(lang = 'en') {
       : load.status === 'estimated'
         ? (center.occupants > 0 ? t('capEstimate', { occupants: center.occupants, low: load.spaceLow, high: load.spaceHigh }) : t('capEstimateEmpty', { low: center.capacity, high: center.capacity_max }))
         : center.occupants > 0 ? t('capUnverifiedCount', { occupants: center.occupants }) : t('capUnknown')),
+    availability: (center, load) => t(centerAvailabilityKey(center, load)),
     unconfirmedPin: t('locUnconfirmed'),
   }
 }
@@ -279,18 +280,20 @@ export function drawEvacuationCenters(layer, centers, { onSelect, labels = cente
   groups.filter((group) => group.length > 1).forEach((group) => drawCenterCluster(layer, map, group, labels))
   groups.filter((group) => group.length === 1).map((group) => group[0]).forEach((center) => {
     const kind = classificationOf(center)
-    const capacityText = labels.capacity(center, centerLoad(center))
+    const load = centerLoad(center)
+    const capacityText = labels.capacity(center, load)
     const tag = !center.is_open ? labels.closed : kind === 'official' ? labels.official : kind === 'temporary' ? labels.temporary : labels.center
     const details = [center.facility_type ? labels.type(center.facility_type) : null, center.barangay].filter(Boolean).join(' · ')
     const tone = center.is_open ? (kind === 'temporary' ? 'temporary' : 'safe') : 'closed'
-    const buttons = actions.length
-      ? `<div class="center-popup-actions">${actions.map((action, index) => `<button type="button" class="center-popup-button${index === 0 ? ' is-primary' : ''}" data-action="${action.key}">${action.icon ? iconHtml(action.icon, 14) : ''}<span>${escapeHtml(action.label)}</span></button>`).join('')}</div>`
+    const availableActions = actions.filter((action) => !action.when || action.when(center))
+    const buttons = availableActions.length
+      ? `<div class="center-popup-actions">${availableActions.map((action, index) => `<button type="button" class="center-popup-button${index === 0 ? ' is-primary' : ''}" data-action="${action.key}">${action.icon ? iconHtml(action.icon, 14) : ''}<span>${escapeHtml(action.label)}</span></button>`).join('')}</div>`
       : ''
     const html = `<div class="center-popup"><span class="map-popup-tag map-popup-tag--${tone}">${escapeHtml(tag)}</span>`
       + `<strong class="center-popup-name">${escapeHtml(center.name)}</strong>`
       + (details ? `<span class="center-popup-meta">${escapeHtml(details)}</span>` : '')
       + `<span class="center-popup-address">${escapeHtml(addressParts(center).text)}</span>`
-      + `<span class="center-popup-capacity">${escapeHtml(capacityText)}</span>`
+      + `<span class="center-popup-capacity">${escapeHtml([labels.availability?.(center, load), capacityText].filter(Boolean).join(' · '))}</span>`
       + (locationStatusOf(center) === 'unconfirmed' ? `<span class="center-popup-note">${escapeHtml(labels.unconfirmedPin)}</span>` : '')
       + `${buttons}</div>`
     const marker = L.marker([center.latitude, center.longitude], {
@@ -358,6 +361,44 @@ export const reportMarkerColors = {
   Critical: ['#b93a37', '#e2615d'],
   Urgent: ['#c26a1a', '#efa04e'],
   Normal: ['#2f78b7', '#7fb6e2'],
+}
+
+export function drawPublicHazards(layer, incidents, { t, lang }) {
+  const [stroke, fill] = reportMarkerColors.Urgent
+  for (const incident of incidents) {
+    if (!Number.isFinite(incident.latitude) || !Number.isFinite(incident.longitude) || !(Date.parse(incident.expires_at) > Date.now())) continue
+    const title = reportTypeLabel(incident, lang)
+    const expiry = new Date(incident.expires_at).toLocaleString(lang === 'tl' ? 'fil-PH' : 'en-PH')
+    L.marker([incident.latitude, incident.longitude], {
+      icon: L.divIcon({
+        className: 'report-marker public-hazard-marker',
+        html: `<span style="--stroke:${stroke};--fill:${fill}"><b>${iconHtml(reportTypeStyle(incident.report_type).icon, 15)}</b></span>`,
+        iconSize: [34, 34], iconAnchor: [17, 34], popupAnchor: [0, -30],
+      }),
+      title,
+      alt: title,
+    }).bindPopup(hazardPopup(title, t('publicHazardExpiry', { time: expiry }), t('publicHazardApproximate'), 'high', t('publicHazardTitle')))
+      .addTo(layer)
+  }
+}
+
+// Past flood reports (public_flood_history): light dashed squares of about
+// 1 km, drawn under everything else. They show where flooding was reported
+// before, not where it will happen, and are not the official flood map.
+export const FLOOD_HISTORY_STROKE = '#2f78b7'
+export const FLOOD_HISTORY_FILL = '#7fb6e2'
+export function drawFloodHistory(layer, squares, { t }) {
+  for (const square of squares) {
+    const south = Number(square.south)
+    const west = Number(square.west)
+    const size = Number(square.size) || 0.01
+    if (!Number.isFinite(south) || !Number.isFinite(west)) continue
+    L.rectangle([[south, west], [south + size, west + size]], {
+      color: FLOOD_HISTORY_STROKE, weight: 1.5, dashArray: '5 5', fillColor: FLOOD_HISTORY_FILL,
+      fillOpacity: Math.min(0.4, 0.12 + Math.log(square.reports) / 12),
+    }).bindPopup(hazardPopup(t('floodHistoryCount', { count: square.reports, year: square.last_year }), t('floodHistoryNote'), '', 'info', t('floodHistoryTitle')))
+      .addTo(layer)
+  }
 }
 
 // Incident pins for staff maps; only reports with a position are drawn.

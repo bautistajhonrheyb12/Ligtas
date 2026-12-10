@@ -1,5 +1,5 @@
 // SMS providers for send-sms: 'mock' (test mode, nothing is sent), Semaphore
-// (a Philippine SMS gateway) and Twilio. Each turns one try into an outcome
+// and PhilSMS (Philippine SMS gateways) and Twilio. Each turns one try into an outcome
 // the database understands (sms_mark):
 //   submitted  the provider took the message
 //   delivered  the provider says it reached the network or phone
@@ -130,6 +130,90 @@ export function semaphoreProvider(apiKey: string, senderName: string | undefined
       const match = (reply.data as Record<string, unknown>[]).find((m) => tenDigits(String(m.recipient ?? '')) === tenDigits(to) && m.message === body)
       if (!match?.message_id) return null
       return { providerId: String(match.message_id), outcome: semaphoreOutcome(match.status) ?? 'submitted' }
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// PhilSMS (https://app.philsms.com/developers/documentation, API v3). No
+// delivery callbacks: statuses are looked up. Its documentation shows the
+// envelope ({ status: 'success' | 'error', data | message }) but not the
+// fields inside data, so the message id and status are read from the usual
+// places (data.uid, or the first item of a list). A send it accepted without
+// an id we can read counts as submitted, never as unknown: unknown would
+// invite sending it again.
+// Accounts live on dashboard.philsms.com: its tokens are refused
+// ("Unauthenticated.") by app.philsms.com, the host the documentation shows
+// (checked 10 Dec 2026 with a real token, by reading the balance).
+// ---------------------------------------------------------------------------
+const PHILSMS = 'https://dashboard.philsms.com/api/v3/sms'
+export const philsmsOutcome = (status: unknown): 'submitted' | 'delivered' | 'failed' | null => {
+  const value = String(status ?? '').trim().toLowerCase()
+  if (value === 'delivered' || value === 'delivrd') return 'delivered'
+  if (['sent', 'submitted', 'accepted', 'queued', 'pending', 'scheduled', 'processing', 'enroute', 'success'].includes(value)) return 'submitted'
+  if (['failed', 'undelivered', 'undeliv', 'rejected', 'rejectd', 'expired', 'error', 'cancelled', 'canceled'].includes(value)) return 'failed'
+  return null
+}
+// The message record inside a PhilSMS answer: data itself, or the first of a list.
+const philsmsRecord = (data: unknown): Record<string, unknown> | null => {
+  const inner = (data as Record<string, unknown> | null)?.data
+  const record = Array.isArray(inner) ? inner[0] : inner
+  return record && typeof record === 'object' ? record as Record<string, unknown> : null
+}
+// A list of messages: data as a list, or a page ({ data: [...] }).
+const philsmsList = (data: unknown): Record<string, unknown>[] => {
+  const inner = (data as Record<string, unknown> | null)?.data
+  if (Array.isArray(inner)) return inner as Record<string, unknown>[]
+  const page = (inner as Record<string, unknown> | null)?.data
+  return Array.isArray(page) ? page as Record<string, unknown>[] : []
+}
+const philsmsId = (record: Record<string, unknown> | null) => {
+  const id = record?.uid ?? record?.message_id ?? record?.id
+  return id == null || id === '' ? undefined : String(id)
+}
+// Its own words, short, with any long run of digits (a number) taken out.
+const philsmsReason = (data: unknown) => String((data as Record<string, unknown> | null)?.message ?? 'refused')
+  .replace(/\+?\d[\d\s-]{6,}\d/g, '•••').slice(0, 100)
+
+export function philsmsProvider(apiToken: string, senderId: string, fetcher: Fetch = fetch): Provider {
+  const headers = { Authorization: `Bearer ${apiToken}`, Accept: 'application/json' }
+  return {
+    name: 'philsms',
+    async send(to, body) {
+      const reply = await call(fetcher, `${PHILSMS}/send`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient: `63${tenDigits(to)}`, sender_id: senderId, type: 'plain', message: body }),
+      })
+      const problem = classify(reply, 'PhilSMS')
+      if (problem) {
+        const reason = 'data' in reply && reply.data ? philsmsReason(reply.data) : ''
+        return reason && problem.outcome === 'failed' ? { ...problem, error: `${problem.error}: ${reason}` } : problem
+      }
+      const data = (reply as { data: unknown }).data as Record<string, unknown> | null
+      const answer = String(data?.status ?? '').toLowerCase()
+      if (answer === 'error') return { outcome: 'failed', error: `PhilSMS: ${philsmsReason(data)}` }
+      if (answer !== 'success') return { outcome: 'unknown', error: 'PhilSMS: unclear answer' }
+      const record = philsmsRecord(data)
+      const providerId = philsmsId(record)
+      const outcome = philsmsOutcome(record?.status) ?? 'submitted'
+      if (outcome === 'failed') return { outcome, providerId, error: `PhilSMS: ${String(record?.status).slice(0, 40)}` }
+      return providerId ? { outcome, providerId } : { outcome }
+    },
+    async status(providerId) {
+      const reply = await call(fetcher, `${PHILSMS}/${encodeURIComponent(providerId)}`, { method: 'GET', headers })
+      if ('failure' in reply || !reply.response.ok) return null
+      return philsmsOutcome(philsmsRecord(reply.data)?.status)
+    },
+    async find(to, body, since) {
+      const reply = await call(fetcher, PHILSMS, { method: 'GET', headers })
+      if ('failure' in reply || !reply.response.ok) return null
+      const match = philsmsList(reply.data).find((m) => tenDigits(String(m.to ?? m.recipient ?? '')) === tenDigits(to)
+        && (m.message ?? m.body) === body
+        && !(Date.parse(String(m.created_at ?? '')) < since.getTime()))
+      const providerId = philsmsId(match ?? null)
+      if (!providerId) return null
+      return { providerId, outcome: philsmsOutcome(match?.status) ?? 'submitted' }
     },
   }
 }

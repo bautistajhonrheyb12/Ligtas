@@ -5,6 +5,8 @@ import { EmptyState } from './States.jsx'
 import {
   BARANGAYS,
   addressParts,
+  canNavigateToCenter,
+  centerAvailabilityKey,
   centerCapacity,
   centerLoad,
   centerSummary,
@@ -42,6 +44,7 @@ export function centerMapLabels(t, lang) {
     closed: t('closed'),
     cluster: (n, official, temporary) => t('centerClusterTitle', { n, official, temporary }),
     type: (type) => facilityTypeLabel(type, lang),
+    availability: (center, load) => t(centerAvailabilityKey(center, load)),
     capacity: (center) => capacityLine(center, t),
     unconfirmedPin: t('locUnconfirmed'),
   }
@@ -79,6 +82,10 @@ export function CenterDetails({ center, t, lang }) {
       : <small>{t('locUnknown')}</small>}
       {mapsUrl && <a class="center-maps-link" href={mapsUrl} target="_blank" rel="noreferrer"><Icon name="external" size={13} /> {t('openInGoogleMaps')}</a>}</dd></div>
     <div><dt>{t('detailCapacity')}</dt><dd><CapacityDetail center={center} t={t} /></dd></div>
+    <div><dt>{t('detailHeadcount')}</dt><dd><span>{capacityLine(center, t)}</span><small>{center.occupancy_updated_at
+      ? t('headcountUpdated', { time: new Date(center.occupancy_updated_at).toLocaleString(lang === 'tl' ? 'fil-PH' : 'en-PH') }) : t('headcountTimeUnknown')}</small></dd></div>
+    <div><dt>{t('detailAccessibility')}</dt><dd><span>{t('centerAccessibility')[center.accessibility_status ?? 'unknown']}</span>{center.accessibility_notes && <small>{center.accessibility_notes}</small>}</dd></div>
+    {center.facilities && <div><dt>{t('detailFacilities')}</dt><dd>{center.facilities}</dd></div>}
     {numbers.length > 0 && <div><dt>{t('detailContact')}</dt><dd class="center-contacts">{numbers.map((number) => <a href={`tel:${number.tel}`} key={number.tel}><Icon name="phone" size={14} /> {number.text}</a>)}</dd></div>}
     {center.source && <div><dt>{t('detailSource')}</dt><dd>{center.source}</dd></div>}
     {center.remarks && <div><dt>{t('detailRemarks')}</dt><dd>{center.remarks}</dd></div>}
@@ -172,14 +179,14 @@ export function CentersDirectory({ centers, userPosition, homeBarangay, focusId 
               </div>
               <CenterKindChip center={center} t={t} />
             </div>
-            <p class="center-entry-capacity">{capacityLine(center, t)}{center.is_open ? '' : ` · ${t('closed')}`}</p>
+            <p class="center-entry-capacity">{t(centerAvailabilityKey(center))} · {capacityLine(center, t)}</p>
             {!hasPin(center) && <p class="center-entry-note"><Icon name="pin" size={13} /> {t('notOnMap')}</p>}
             <details class="center-entry-details">
               <summary>{t('centerDetails')}</summary>
               <CenterDetails center={center} t={t} lang={lang} />
             </details>
             {(hasPin(center) || phone) && <div class="evac-actions">
-              {hasPin(center) && <button type="button" class="evac-navigate" onClick={() => onNavigate(center)}><Icon name="navigate" size={16} /> {t('navigate')}</button>}
+              {canNavigateToCenter(center) && <button type="button" class="evac-navigate" onClick={() => onNavigate(center)}><Icon name="navigate" size={16} /> {t('navigate')}</button>}
               {hasPin(center) && <button type="button" class="evac-show" onClick={() => onShowOnMap(center)}><Icon name="pin" size={16} /> {t('showOnMap')}</button>}
               {phone && <a class="evac-call" href={`tel:${phone.tel}`} aria-label={`${t('callCenter')} ${phone.text}`}><Icon name="phone" size={16} /> {t('callCenter')}</a>}
             </div>}

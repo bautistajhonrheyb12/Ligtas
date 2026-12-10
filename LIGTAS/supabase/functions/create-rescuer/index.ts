@@ -9,14 +9,16 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-// Reads the sign-in level from the caller's token. Only call this after
-// auth.getUser() has accepted the token, so its contents can be trusted.
-function signInLevel(authorization: string) {
+
+// Pass the session accepted by Auth and PostgREST to the service-only
+// finalization RPC so it can check that the session is still active.
+function verifiedSessionId(authorization: string) {
   try {
     const payload = authorization.replace(/^Bearer\s+/i, '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
-    return JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '='))).aal as string | undefined
+    const { session_id: sessionId } = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '=')))
+    return typeof sessionId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId) ? sessionId : null
   } catch {
-    return undefined
+    return null
   }
 }
 
@@ -67,27 +69,28 @@ Deno.serve(async (req) => {
   })
   const { data: { user }, error: userError } = await caller.auth.getUser()
   if (userError || !user) return json({ error: 'Sign in as an admin to create accounts.' }, 401)
-  if (signInLevel(authorization) !== 'aal2') return json({ error: 'Confirm your sign-in with your authenticator app first.' }, 403)
+  const { data: role, error: roleError } = await caller.rpc('current_user_role')
+  if (roleError) return json({ error: 'Could not verify administrator access.' }, 503)
+  if (role === 'admin-unverified') return json({ error: 'Confirm your sign-in with your authenticator app first.' }, 403)
+  const sessionId = verifiedSessionId(authorization)
+  if (role !== 'admin' || !sessionId) return json({ error: 'Only admins can create rescuer accounts.' }, 403)
 
-  const admin = createClient(url, serviceKey)
-  const { data: profile } = await admin.from('profiles').select('role').eq('id', user.id).single()
-  if (profile?.role !== 'admin') return json({ error: 'Only admins can create rescuer accounts.' }, 403)
-
-  let payload: { email?: string; password?: string; displayName?: string }
+  let payload: { email?: unknown; password?: unknown; displayName?: unknown } | null
   try {
     payload = await req.json()
   } catch {
     return json({ error: 'Invalid request body.' }, 400)
   }
 
-  const email = payload.email?.trim().toLowerCase() ?? ''
-  const password = payload.password ?? ''
-  const displayName = payload.displayName?.trim() ?? ''
+  const email = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : ''
+  const password = typeof payload?.password === 'string' ? payload.password : ''
+  const displayName = typeof payload?.displayName === 'string' ? payload.displayName.trim() : ''
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'Enter a valid email address.' }, 400)
   const problem = passwordProblem(password)
   if (problem) return json({ error: problem }, 400)
   if (displayName.length < 2 || displayName.length > 80) return json({ error: 'Enter a team or rescuer name (2–80 characters).' }, 400)
 
+  const admin = createClient(url, serviceKey)
   const { data: created, error: createError } = await admin.auth.admin.createUser({
     email,
     password,
@@ -95,15 +98,25 @@ Deno.serve(async (req) => {
   })
   if (createError || !created.user) return json({ error: createError?.message ?? 'Could not create the account.' }, 400)
 
-  // The signup trigger already inserted a citizen profile; promote it.
-  const { error: profileError } = await admin
-    .from('profiles')
-    .update({ role: 'rescuer', display_name: displayName })
-    .eq('id', created.user.id)
+  const { error: profileError } = await admin.rpc('finish_rescuer_creation', {
+    new_user: created.user.id,
+    rescuer_name: displayName,
+    actor: user.id,
+    actor_session: sessionId,
+  })
 
   if (profileError) {
-    await admin.auth.admin.deleteUser(created.user.id)
-    return json({ error: `Could not set the rescuer role: ${profileError.message}` }, 500)
+    // A network error can occur after the transaction committed. Confirm the
+    // account is still an ordinary citizen before attempting cleanup.
+    const { data: profile, error: checkError } = await admin.from('profiles').select('role').eq('id', created.user.id).maybeSingle()
+    if (profile?.role === 'rescuer') return json({ id: created.user.id, email, displayName })
+    if (!checkError && profile?.role === 'citizen') {
+      const { error: cleanupError } = await admin.auth.admin.deleteUser(created.user.id)
+      if (cleanupError) console.error('Could not remove incomplete rescuer account', created.user.id)
+    } else {
+      console.error('Could not confirm rescuer account provisioning', created.user.id)
+    }
+    return json({ error: 'Could not enable the rescuer account.' }, 500)
   }
 
   return json({ id: created.user.id, email, displayName })

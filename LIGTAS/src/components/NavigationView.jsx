@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import { escapeHtml, isRoughFix, mapTileUrl } from '../lib/map.js'
-import { avoidAreas, hazardZones, hazardsAlongRoute, routeExposure } from '../lib/hazards.js'
+import { assessRoute, avoidAreas, hazardZones, hazardsAlongRoute, routeExposure } from '../lib/hazards.js'
 import { rescueHotline } from '../lib/hotlines.js'
 import {
   bearing,
@@ -21,7 +21,7 @@ import { Icon, directionsUrl, reportTypeLabel, useWakeLock, useDialogFocus } fro
 const TEXT = {
   en: {
     locating: 'Finding your location…',
-    planning: 'Planning the safest route…',
+    planning: 'Checking roads and reported hazards…',
     rerouting: 'Recalculating route…',
     drive: 'Drive',
     walk: 'Walk',
@@ -32,11 +32,16 @@ const TEXT = {
     safe: 'Avoids reported hazards',
     caution: 'Passes near',
     unsafe: 'Not safe: passes through',
-    avoided: 'Clear of all {count} reported hazard areas',
+    avoided: 'Avoids the {count} checked hazard areas',
     via: 'via {road}',
     start: 'Start navigation',
     startUnsafe: 'Start anyway (not safe)',
     noSafeRoute: 'No safe route was found. Every road route passes through a reported hazard. Call MDRRMO Rescue at {rescueNumber} if you need help to get there.',
+    noEvacuationRoute: 'LIGTAS could not find a route avoiding known hazards. Follow official evacuation directions or contact MDRRMO Rescue at {rescueNumber}.',
+    dataUnavailable: 'LIGTAS could not refresh hazard or center information. Follow official evacuation directions or contact MDRRMO Rescue at {rescueNumber}.',
+    centerUnavailable: 'This evacuation center is now full, closed or unavailable. Check the directory for another center.',
+    routeLimits: 'Conditions can change on the road. Follow official evacuation directions and on-site closures.',
+    googleWarning: 'Google Maps may route through hazards reported to LIGTAS.',
     insideZone: 'Your start or destination is inside: {zones}. Take extra care there.',
     tooMany: 'There are more reported hazards than the route planner can check at once; the nearest ones were avoided first.',
     openGoogle: 'Open in Google Maps',
@@ -78,7 +83,7 @@ const TEXT = {
   },
   tl: {
     locating: 'Hinahanap ang lokasyon mo…',
-    planning: 'Pinaplano ang pinakaligtas na ruta…',
+    planning: 'Sinusuri ang mga daan at naiulat na panganib…',
     rerouting: 'Muling kinakalkula ang ruta…',
     drive: 'Sasakyan',
     walk: 'Lakad',
@@ -89,11 +94,16 @@ const TEXT = {
     safe: 'Iniiwasan ang mga naiulat na panganib',
     caution: 'Dumadaan malapit sa',
     unsafe: 'Hindi ligtas: dumadaan sa',
-    avoided: 'Malayo sa {count} naiulat na lugar na may panganib',
+    avoided: 'Iniiwasan ang {count} lugar na nasuri',
     via: 'sa {road}',
     start: 'Simulan ang nabigasyon',
     startUnsafe: 'Simulan pa rin (hindi ligtas)',
     noSafeRoute: 'Walang nakitang ligtas na ruta. Lahat ng daan ay dumadaan sa naiulat na panganib. Tumawag sa MDRRMO Rescue: {rescueNumber} kung kailangan mo ng tulong.',
+    noEvacuationRoute: 'Walang nakitang rutang umiiwas sa mga alam na panganib. Sundin ang opisyal na tagubilin sa paglikas o tumawag sa MDRRMO Rescue sa {rescueNumber}.',
+    dataUnavailable: 'Hindi na-update ang impormasyon tungkol sa panganib o sa evacuation center. Sundin ang opisyal na tagubilin sa paglikas o tumawag sa MDRRMO Rescue sa {rescueNumber}.',
+    centerUnavailable: 'Puno na, sarado, o hindi na magagamit ang evacuation center na ito. Humanap ng ibang center sa listahan.',
+    routeLimits: 'Maaaring magbago ang kondisyon sa daan. Sundin ang opisyal na tagubilin sa paglikas at mga harang sa daan.',
+    googleWarning: 'Maaaring idaan ka ng Google Maps sa mga panganib na naiulat sa LIGTAS.',
     insideZone: 'Nasa loob ng {zones} ang simula o destinasyon mo. Mag-ingat doon.',
     tooMany: 'Mas marami ang naiulat na panganib kaysa kayang suriin nang sabay; inuna ang pinakamalapit.',
     openGoogle: 'Buksan sa Google Maps',
@@ -203,12 +213,17 @@ function summarize(zones, areasWord, lang) {
 // `arrivalAction` ({ label, run }) adds a button on arrival; `onQuickReport`
 // (type, { latitude, longitude, roadName }) lets the person report a hazard
 // at their position with one tap while navigating.
-export function NavigationView({ destination, points = [], reports = [], initialPosition = null, defaultMode = 'auto', lang = 'en', notice = '', onStart, onArrive, arrivalAction = null, onQuickReport = null, onClose }) {
+const EMPTY_REPORTS = []
+
+export function NavigationView({ destination, points = EMPTY_REPORTS, reports = EMPTY_REPORTS, publicReports = EMPTY_REPORTS, requireHazardAvoidance = false, hazardDataCurrent = true, destinationUnavailable = false, initialPosition = null, defaultMode = 'auto', lang = 'en', notice = '', onStart, onArrive, arrivalAction = null, onQuickReport = null, onClose }) {
   const t = TEXT[lang] ?? TEXT.en
   const target = [destination.latitude, destination.longitude]
   const targetRef = useRef(target)
   targetRef.current = target
-  const zones = useMemo(() => hazardZones({ points, reports }), [points, reports])
+  const zones = useMemo(() => {
+    const privateIds = new Set(reports.map((report) => report.id))
+    return hazardZones({ points, reports: [...reports, ...publicReports.filter((report) => !privateIds.has(report.id))] })
+  }, [points, reports, publicReports])
 
   const [phase, setPhase] = useState('locating')
   const [mode, setMode] = useState(defaultMode)
@@ -237,7 +252,9 @@ export function NavigationView({ destination, points = [], reports = [], initial
   const live = useRef({ planned: false, navigating: false, route: null, hint: 0, displayed: null, heading: 0, spoken: new Set(), deviation: createDeviationTracker(), lastReroute: 0, rerouting: false, frame: 0 })
   // Latest values for the GPS callback, which is registered once.
   const state = useRef({})
-  state.current = { phase, mode, voiceOn, following, headingUp, zones, t }
+  state.current = { phase, mode, voiceOn, following, headingUp, zones, t, hazardDataCurrent, destinationUnavailable }
+  const planRequest = useRef(null)
+  useEffect(() => () => planRequest.current?.abort(), [])
 
   // ---------------------------------------------------------------- map setup
   useEffect(() => {
@@ -294,6 +311,9 @@ export function NavigationView({ destination, points = [], reports = [], initial
 
   // ---------------------------------------------------------------- planning
   async function planRoutes({ origin, heading = null, reroute = false, reason = '' }) {
+    planRequest.current?.abort()
+    const controller = new AbortController()
+    planRequest.current = controller
     const travelMode = state.current.mode
     const target = targetRef.current
     const zones = state.current.zones
@@ -308,24 +328,39 @@ export function NavigationView({ destination, points = [], reports = [], initial
       setBanner(t.rerouting)
     }
     try {
+      if (state.current.destinationUnavailable) {
+        throw Object.assign(new Error(state.current.t.centerUnavailable), { kind: 'center-unavailable' })
+      }
+      if (requireHazardAvoidance && !state.current.hazardDataCurrent) {
+        throw Object.assign(new Error(fill(state.current.t.dataUnavailable, { rescueNumber: rescueHotline.display })), { kind: 'hazards-unavailable' })
+      }
       let found
       let unsafeOnly = false
       try {
-        found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: areas.polygons, alternatives: reroute ? 1 : 2, heading })
+        found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: areas.polygons, alternatives: reroute ? 1 : 2, heading, signal: controller.signal })
       } catch (planError) {
+        if (requireHazardAvoidance && ['no-road', 'no-route'].includes(planError.kind)) {
+          throw Object.assign(new Error(fill(t.noEvacuationRoute, { rescueNumber: rescueHotline.display })), { kind: 'no-evacuation-route' })
+        }
         if (planError.kind !== 'no-route' || !areas.polygons.length) throw planError
         // No route avoids every hazard. Check whether one exists at all,
         // still never through a verified closed road, so the person can be
         // told plainly instead of being shown a dangerous route as safe.
         const closurePolygons = areas.used.flatMap((zone, index) => (zone.kind === 'closure' ? [areas.polygons[index]] : []))
-        found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: closurePolygons, alternatives: 0, heading })
+        found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: closurePolygons, alternatives: 0, heading, signal: controller.signal })
         unsafeOnly = true
       }
-      const evaluated = found.map((route) => {
+      if (controller.signal.aborted) return
+      let evaluated = found.map((route) => {
+        if (requireHazardAvoidance) return assessRoute(route, state.current.zones, origin, target)
         const exposure = routeExposure(route.coords, zones)
         const blocking = exposure.filter((zone) => zone.kind !== 'caution' && !containingIds.has(zone.id))
         return { ...route, exposure, blocking, cautions: exposure.filter((zone) => zone.kind === 'caution'), safe: !blocking.length }
       })
+      if (requireHazardAvoidance) {
+        evaluated = evaluated.filter((route) => route.safe)
+        if (!evaluated.length) throw Object.assign(new Error(fill(t.noEvacuationRoute, { rescueNumber: rescueHotline.display })), { kind: 'no-evacuation-route' })
+      }
       // Safety first, then fewer cautions, then the faster route.
       evaluated.sort((a, b) => Number(b.safe) - Number(a.safe) || a.cautions.length - b.cautions.length || a.timeS - b.timeS)
       const nextPlan = { containing: areas.containing, containingIds, skipped: areas.skipped, avoided: areas.used.length, unsafeOnly }
@@ -339,16 +374,22 @@ export function NavigationView({ destination, points = [], reports = [], initial
         drawPreview(evaluated, 0)
       }
     } catch (planError) {
-      if (planError.kind === 'cancelled') return
-      if (reroute) {
+      if (controller.signal.aborted || planError.kind === 'cancelled') return
+      if (reroute && !requireHazardAvoidance) {
         setBanner(t.offlineReroute)
       } else {
+        live.current.navigating = false
+        live.current.route = null
+        layers.current.routes?.clearLayers()
+        setBanner('')
         setError(planError)
         setPhase('error')
       }
     } finally {
-      live.current.rerouting = false
-      live.current.lastReroute = Date.now()
+      if (planRequest.current === controller) {
+        live.current.rerouting = false
+        live.current.lastReroute = Date.now()
+      }
     }
   }
 
@@ -576,13 +617,23 @@ export function NavigationView({ destination, points = [], reports = [], initial
 
   // A newly reported hazard on the current route triggers a reroute.
   useEffect(() => {
-    const route = live.current.route
     const fix = fixRef.current
+    if (requireHazardAvoidance && fix && ['preview', 'planning'].includes(state.current.phase)) {
+      planRoutes({ origin: fix.point })
+      return
+    }
+    const route = live.current.route
     if (!live.current.navigating || !route || !fix || live.current.rerouting) return
     const ahead = route.coords.slice(live.current.hint)
-    const blocking = routeExposure(ahead, zones).filter((zone) => zone.kind !== 'caution' && !plan?.containingIds?.has(zone.id) && !route.blocking?.some((known) => known.id === zone.id))
-    if (blocking.length) planRoutes({ origin: fix.point, heading: fix.heading, reroute: true, reason: fill(t.reroutedHazard, { label: zoneName(blocking[0], lang) }) })
-  }, [zones])
+    const blocking = requireHazardAvoidance
+      ? assessRoute({ coords: ahead }, zones, fix.point, targetRef.current).blocking
+      : routeExposure(ahead, zones).filter((zone) => zone.kind !== 'caution' && !plan?.containingIds?.has(zone.id) && !route.blocking?.some((known) => known.id === zone.id))
+    if (requireHazardAvoidance && (!hazardDataCurrent || destinationUnavailable)) {
+      planRoutes({ origin: fix.point, heading: fix.heading, reroute: true })
+    } else if (blocking.length) {
+      planRoutes({ origin: fix.point, heading: fix.heading, reroute: true, reason: fill(t.reroutedHazard, { label: zoneName(blocking[0], lang) }) })
+    }
+  }, [zones, hazardDataCurrent, destinationUnavailable])
 
   // Map rotation follows the direction of travel only while following.
   const appliedRotation = phase === 'navigating' && headingUp && following ? rotation : 0
@@ -673,7 +724,7 @@ export function NavigationView({ destination, points = [], reports = [], initial
 
   const chosen = routes[selected]
   const progress = hud?.progress
-  const googleLink = <a class="nav-link-button" href={directionsUrl(destination)} target="_blank" rel="noreferrer"><Icon name="navigate" size={15} /> {t.openGoogle}</a>
+  const googleLink = !destinationUnavailable && <a class="nav-link-button" href={directionsUrl(destination)} target="_blank" rel="noreferrer"><Icon name="navigate" size={15} /> {t.openGoogle}</a>
 
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
@@ -732,6 +783,7 @@ export function NavigationView({ destination, points = [], reports = [], initial
 
       {phase === 'error' && <div class="nav-error">
         <p role="alert">{error?.message}</p>
+        {!destinationUnavailable && <p class="nav-warning">{t.googleWarning}</p>}
         <div class="nav-actions">
           {error?.kind !== 'gps' && <button type="button" class="nav-primary" onClick={retry}>{t.retry}</button>}
           {googleLink}
@@ -746,6 +798,7 @@ export function NavigationView({ destination, points = [], reports = [], initial
         {plan?.unsafeOnly && <p class="nav-warning is-danger" role="alert">{fill(t.noSafeRoute, { rescueNumber: rescueHotline.display })}</p>}
         {plan?.containing?.length > 0 && <p class="nav-warning">{fill(t.insideZone, { zones: summarize(plan.containing, t.areas, lang) })}</p>}
         {plan?.skipped?.length > 0 && <p class="nav-warning">{t.tooMany}</p>}
+        {requireHazardAvoidance && <p class="nav-warning">{t.routeLimits} {t.googleWarning}</p>}
         <div class="nav-route-list">
           {routes.map((route, index) => <button type="button" key={index} class={`nav-route${index === selected ? ' is-selected' : ''}${route.safe ? '' : ' is-unsafe'}`} onClick={() => { setSelected(index); drawPreview(routes, index) }}>
             <span class="nav-route-time">{formatMinutes(route.timeS)}</span>
@@ -754,7 +807,8 @@ export function NavigationView({ destination, points = [], reports = [], initial
             <span class={`nav-route-safety${route.safe ? (route.cautions.length ? ' is-caution' : ' is-safe') : ' is-unsafe'}`}>
               {!route.safe ? `${t.unsafe} ${summarize(route.blocking, t.areas, lang)}`
                 : route.cautions.length ? `${t.caution} ${summarize(route.cautions, t.areas, lang)}`
-                  : plan?.avoided ? fill(t.avoided, { count: plan.avoided }) : t.safe}
+                  : plan?.containing?.length ? t.caution + ' ' + summarize(plan.containing, t.areas, lang)
+                    : plan?.avoided ? fill(t.avoided, { count: plan.avoided }) : t.safe}
             </span>
           </button>)}
         </div>

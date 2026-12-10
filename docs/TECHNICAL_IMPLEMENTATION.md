@@ -1,0 +1,220 @@
+# LIGTAS technical implementation
+
+This describes what the code on the `Ligtas2` branch does, as of 10 December 2026. File paths are relative to `LIGTAS/`. Numbers below are the values in the code, not measured accuracy. Migrations dated `20261211…` are in the repository but **not yet applied to the shared Supabase project**.
+
+## Stack
+
+- Preact single-page app built with Vite, served by Vercel at www.ligtassmb.com. Works as an installable PWA.
+- Supabase: Postgres with row-level security, Auth (email, Google, anonymous guests), Realtime, Storage, and Deno Edge Functions (`send-push`, `send-sms`, `drill-sms`, `report-integrity`, `create-rescuer`).
+- Maps: Leaflet with OpenStreetMap tiles. Road routing: Valhalla (public FOSSGIS server by default, or `VITE_ROUTING_URL`).
+
+## Geographic tagging
+
+- Every report and SOS carries a latitude and longitude (GPS or a pin the person places) and a text place.
+- The database checks the position with `inside_santa_maria()`. This is a polygon of the municipal boundary from OpenStreetMap relation 17642564, with about 500 m of slack (`20261107090000_location_checks.sql`). A position outside it is not stored. Impossible jumps from the same person's last GPS report are recorded as security flags.
+- There are no barangay boundary polygons in the system. Authoritative boundaries were not available, and none were drawn. Barangays are stored as names. Alerts accept only the 24 names in the Santa Maria inventory (`validate_alert_barangays`, `src/lib/centers.js` `BARANGAYS`). "Sto. Tomas" and "Tabing Bakod" are treated as the same barangay.
+
+## Household hazard exposure detection
+
+`src/lib/householdRanking.js` `householdExposure`, with areas from `src/lib/hazards.js` `hazardZones`.
+
+- A household is exposed when its saved home pin falls inside a hazard area on the map, or its barangay is named in a current alert. Town-wide alerts apply to everyone and do not change the order.
+- Hazard areas are circles around map points, with fixed radii in metres:
+  - official high-risk danger zone: 150
+  - verified flood: 120
+  - other verified hazard (fire, landslide): 100
+  - caution zone: 100
+  - low caution: 70
+  - unverified report: 80
+  - verified road closure: 35
+- These circles are operational markers placed by staff and verified reports. They are **not** scientific flood-susceptibility boundaries. Official susceptibility data (DENR-MGB / GeoRiskPH) is not loaded into the system.
+
+## Household vulnerability identification
+
+- With consent (`give_priority_consent`), a resident lists household members in `priority_members`. For each member they record a relationship, birth year and needs (for example bedridden, wheelchair, pregnant, infant).
+- `member_categories()` derives the priority categories from what is declared. Age-based categories come from the birth year. Staff can mark a member as verified, but an unverified person is never left out or ranked lower.
+- Teams see names, ages, needs and assistance notes only when the household consented to the current wording. Otherwise they see categories and ages. The home pin is admin-only unless an admin shares it for evacuation help. Each look is written to `household_access_log`.
+
+## Household risk classification
+
+`householdRisk` in `src/lib/householdRanking.js` gives a level and a stated reason. It is a rule list, not a score:
+
+| Level | Rule |
+| --- | --- |
+| High | Home inside a verified hazard area, and at least one priority person |
+| Moderate | Any recorded exposure (area or barangay alert), or priority people with no exposure |
+| Unknown | No home pin or no household size recorded |
+| Low | None of the above recorded |
+
+Unverified reports never raise the level. An open emergency call keeps its own priority and is not turned into a risk level.
+
+## Priority rescue ranking
+
+`rankHouseholds` sorts households. Each rule only decides between households that are equal on every rule before it. There are no points or weights.
+
+1. An open call first, by its urgency (Critical, Urgent, Normal).
+2. Households already reached (latest evacuation help closed as evacuated or safe) go after the others.
+3. An administrator's adjustment (raised, automatic, lowered), always recorded with a reason.
+4. Hazard exposure (home in a hazard area, then barangay named in an alert).
+5. More priority people first.
+6. Name, so the order is stable.
+
+## Automatic priority recalculation
+
+The admin list is recalculated in the browser whenever its inputs change. Inputs reach it through:
+
+- Realtime subscriptions to households, priority members, adjustments, evacuation cases, reports, map points and alerts.
+- A 60-second refresh.
+- A reload when the connection recovers.
+
+If data could not be refreshed, a "list may be out of date" notice is shown. Nothing is recalculated on the server, so two admins see the same order only when they have the same data loaded.
+
+## Household evacuation tracking
+
+`20261211160000_household_evacuation.sql`:
+
+- `household_evacuations` holds one open case per household, with the stages not evacuated, needs assistance, assigned, moving, evacuated, safe and unknown. `household_evacuation_events` keeps the history.
+- Only admins start a case or assign a team. The assigned team can record moving, evacuated, safe, not evacuated and unknown on its own open case. "Evacuated" needs a destination.
+- Assigning a team notifies that team. A step the team records notifies admins (send-push type `evacuation`).
+- One person tapping "I'm safe" does not close a household case.
+
+## Evacuation center capacity calculation
+
+`src/lib/centers.js` `centerCapacity`, `centerLoad`.
+
+- Capacity is `documented` (one number), `estimated` (a low–high range) or `unverified`. With a range, fullness is measured against the low end, so a center shows "near capacity" early.
+- Available space is capacity minus current headcount, never below zero. A real over-capacity headcount is kept and shown as full.
+- "Near full" is at 85 % of capacity. "Full" means no space even at the high end.
+- Headcounts change only through `record_evacuation_center_headcount` (admins). It accepts ±1 or ±10 steps, or a full recount. A recount must name the version it replaces, so two admins cannot silently overwrite each other. Each change stamps `occupancy_updated_at`.
+- Centers without a verified capacity are shown as "capacity unknown", never as a number.
+
+## Suitable center recommendation
+
+`src/lib/evacuation.js`.
+
+- A center qualifies only if it is:
+  - open;
+  - pinned on the map;
+  - has a recorded headcount;
+  - has space for the household at the low end of its capacity;
+  - wheelchair accessible, when the household needs it.
+- Centers with documented capacity are preferred over estimated ones.
+- Up to 12 of the nearest qualifying centers (straight line) are then timed by road. A center inside a verified hazard or closure gets no travel time. The fastest reachable one is offered.
+- Closed, full, unknown-capacity and unreachable centers stay in the directory, with the reason, but are never recommended.
+
+## Hazard-aware routing
+
+`src/lib/hazards.js`, `src/lib/routing.js`, `src/lib/navigation.js`.
+
+- Verified closures are sent to Valhalla as areas to avoid. Verified hazards are also avoided. Each area is an octagon, kept under the router's limit of 10 km of outline and 100 points.
+- Caution zones and unverified reports do not change the route but are listed as warnings.
+- The areas around the person's own position are left out, so they can always leave.
+- After routing, `assessRoute` checks the returned line again. A route that still crosses a hazard is never labelled safe.
+- Public road hazards (`public_incident_hazards`, published by an admin for 6 hours) are rounded to a 0.002° cell. Their radius is widened by 160 m to cover that rounding.
+- Limitations:
+  - The public Valhalla server has no service guarantee. The app sends at most one request every 1.5 s and gives up after 15 s.
+  - Routing quality depends on OpenStreetMap road data.
+
+## Historical hotspot generation
+
+`20261211152000_historical_incident_hotspots.sql`, admin screen `src/screens/admin/HistoricalHotspots.jsx`.
+
+- `historical_incident_hotspots(start, end, type)` (admins only) counts incidents on a grid of 0.005° squares (about 550 m). Only these count:
+  - verified incidents;
+  - resolved incidents that were verified first.
+- Excluded:
+  - rejected, cancelled and pending reports;
+  - SOS calls;
+  - reports an admin confirmed as a duplicate of an earlier verified report of the same type (`manage_incident_duplicate`; the link can be removed).
+- Squares with at least 2 incidents are drawn. Drill runs live in a separate schema and never appear.
+- For residents and guests, `public_flood_history()` (`20261211161000`) returns only squares of about 1 km (0.01°) with at least 3 verified flood reports in the last 3 years. It includes the count and the latest year, and nothing about any single report. The citizen map shows it as "Past flood reports", off by default, with the note that it is not a forecast and not the official flood map.
+- Hotspots describe past reports. They do not predict.
+
+## Localized alert targeting
+
+- An alert names target roles and, optionally, barangays. Residents read an alert only if it is town-wide or names their barangay (`is_alert_recipient`). Push notifications use the same rule (`push_subscribers`). Guests see town-wide alerts only.
+- Alerts can carry who issued them, the source and an https link (`20261211154000`).
+- A correction or all-clear (`revise_local_alert`, admins only) needs an authority and a source. It is a new alert to the same people, and the original ends. Both are kept in `alert_revisions`.
+
+## Self SOS and third-party SOS
+
+- **Self SOS:** the phone's position is sent with the SOS and, while it is open, refreshed through `share_sos_location`. `submit_citizen_sos` takes a request key, so a retry after a dropped connection returns the same SOS instead of creating a second one. A second SOS while one is open is linked as a repeat (`repeat_of`), not refused.
+- **Third-party SOS** (`request_mode = 'other'`): the reporter places a pin for the person in danger and names them. The reporter's own phone position is not used. The emergency location can be corrected later by:
+  - the reporter;
+  - the team on the call;
+  - an admin.
+
+  `correct_sos_location` stores the change next to the signed original (which is never changed) and keeps every change in `sos_location_changes`. Residents must pin inside Santa Maria.
+- Cancelling or "the person is safe" is a request (`request_sos_outcome`). It closes the SOS only after the lead team or an admin reviews it with a note. The reporter cannot cancel an open SOS directly.
+
+## Rescue assignment
+
+- An admin assigns a team, or a rescuer takes an open call with `claim_incident_report`. The first team wins, and a second gets "Another team already took this call".
+- Backup teams can be added, and they see the call.
+- Teams not on a call see only a coarse dispatch list (`rescuer_dispatch_queue`), not names, notes or live positions.
+- There is no automatic dispatch: a person always assigns or takes a call.
+
+## Rescuer tracking and ETA
+
+`src/lib/sosTracking.js`.
+
+- The team's position comes from `rescuer_locations`. It is "live" up to 1 minute old, "last seen" up to 10 minutes, and "lost" after that.
+- The route is requested again after the team moves 150 m or 2 minutes pass, never more often than every 30 s. While an SOS is open, data is also re-read every 20 s in case the live connection dropped.
+- The ETA is Valhalla's travel time for the route, scaled by the share of the route still left. It is an estimate from road data, not a promise.
+
+## Anti-prank mechanisms
+
+None of these blocks or hides an SOS.
+
+| Mechanism | What it does | Where |
+| --- | --- | --- |
+| Report limits | 3 ordinary reports in 10 minutes, 10 a day, at most 3 waiting for review. SOS: 3 new requests in 10 minutes. | `20261119110000_report_limits.sql` |
+| Content flags | Test words, prank phrases, keyboard gibberish, repeated and copied messages are flagged for staff. Never refused. English, Filipino and Taglish. | `20261203120000_report_checks.sql` |
+| Clustering | Same kind within 300 m and 2 hours from different people is grouped as corroboration. | `20261203130000_trust_and_clustering.sql` |
+| Trust and strikes | Only admin-confirmed false reports count. Defaults: 1 warning; 2 pauses ordinary reports for 7 days; 3 pauses until review. Appeals revoke. | same |
+| Device code | A random code per app install, not a fingerprint. A shared phone is marked, never refused. | same |
+| Location checks | Outside Santa Maria is not stored. Impossible jumps are flagged. | `20261107090000_location_checks.sql` |
+| Integrity | Reports are signed on the server, and changed fields show as tampered to staff. | `report-integrity` function |
+
+## Automated SMS triggers
+
+`20261211100000_sms_notifications.sql`, `20261211110000_sms_one_part.sql`, `supabase/functions/send-sms`.
+
+- When a resident's own SOS is saved, each emergency contact who agreed gets one text. The text is queued in `sms_outbox` in the same transaction as the SOS.
+- A third-party SOS texts nobody.
+- Optional, off by default:
+  - a monitored dispatch number;
+  - status texts (assigned, on the way, resolved), one per step.
+- SMS starts **off**. `mock` mode queues and records everything but sends nothing. `live` needs an admin to choose it and the provider secrets (PhilSMS, Semaphore or Twilio).
+- Each message has a unique key, so it is never queued twice. Failed sends are retried with growing waits. A send that timed out is not resent, because it may have arrived.
+- A problem with texts never stops or slows an SOS.
+
+## Authorization and privacy safeguards
+
+- `current_user_role()` trusts the role only with a live, non-banned Auth session (`20261211120000`). Admin actions need the second sign-in factor (aal2). Staff accounts are created only through the `create-rescuer` function.
+- Row-level security on every table. New tables grant nothing to the API by default. Sensitive work goes through `SECURITY DEFINER` functions with `search_path = ''`.
+- Full call details (name, phone, notes, live position, messages, household) are visible only to:
+  - the assigned team;
+  - backup teams;
+  - admins.
+- Household information is shared by consent, and every staff look is logged.
+- Exports (`export_incident_report_summary`) leave out names, notes and places, and are recorded in `account_audit`.
+- Public map data (guest map, public hazards, flood history) is generalized on the server, not just hidden in the app.
+
+## Simulation isolation
+
+`20261211150000_emergency_drill.sql`, `src/screens/admin/DrillPanel.jsx`.
+
+- The drill state lives in a separate `ligtas_drill` schema that the API cannot read. It has no links to reports, notifications or texts.
+- It is off on every installation until enabled directly in the database (`update ligtas_drill.configuration set enabled = true`). No signed-in user can switch it on.
+- `drill-sms` can call only the mock SMS provider.
+- The local database checks confirm a drill run creates no reports, notifications or texts.
+
+## Known limitations
+
+- None of the `20261211…` migrations or the updated Edge Functions have been applied to the shared Supabase project. Everything new was verified on a local PGlite copy of the schema and with mocked browser data, not on a live database or real phones.
+- No barangay boundary polygons or official flood-susceptibility layer. Exposure uses staff map points and verified reports.
+- Routing depends on a free public Valhalla server and OpenStreetMap road data.
+- Real SMS needs provider credits and an approved sender ID. Delivery has not been verified.
+- Push notifications depend on each browser's push service. iPhones need the app installed to the home screen.
+- The priority list is recalculated in each admin's browser, not on the server.

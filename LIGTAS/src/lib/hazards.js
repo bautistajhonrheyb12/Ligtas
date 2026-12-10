@@ -6,7 +6,7 @@
 //   caution – lower-risk zones and unverified reports: routes may pass, with a
 //             warning
 import { distanceM } from './navigation.js'
-import { REPORT_TYPE_LABELS } from './ui.jsx'
+import { translate } from './i18n.js'
 
 // Radius of each kind of area, in metres. Points mark a spot on a road or the
 // middle of an affected area, so closures are small and hazards larger.
@@ -25,10 +25,10 @@ const REPORT_HAZARDS = ['Flooding', 'Landslide', 'Fire']
 
 // Each zone: label and source are in English (spoken directions use them);
 // sourceKind, severity and reportType let screens word them in any language.
-export function hazardZones({ points = [], reports = [] }) {
+export function hazardZones({ points = [], reports = [], now = Date.now() }) {
   const zones = []
   for (const point of points) {
-    if (point.latitude == null) continue
+    if (!hasCoordinates(point) || !isCurrent(point, now)) continue
     const base = { id: `point-${point.id}`, lat: point.latitude, lng: point.longitude, label: point.name, detail: point.description ?? '' }
     if (point.point_type === 'Closed road') {
       zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure, sourceKind: 'closedRoad', source: 'Closed road (official map point)' })
@@ -39,25 +39,30 @@ export function hazardZones({ points = [], reports = [] }) {
     }
   }
   for (const report of reports) {
-    if (report.latitude == null || !['Pending', 'Verified'].includes(report.status)) continue
+    if (!hasCoordinates(report) || !isCurrent(report, now) || !['Pending', 'Verified'].includes(report.status)) continue
     const isClosure = REPORT_CLOSURES.includes(report.report_type)
     const isHazard = REPORT_HAZARDS.includes(report.report_type)
     if (!isClosure && !isHazard) continue
-    const name = REPORT_TYPE_LABELS[report.report_type] ?? report.report_type
+    const name = translate('en', 'types')[report.report_type] ?? report.report_type
     const base = { id: `report-${report.id}`, lat: report.latitude, lng: report.longitude, label: name, reportType: report.report_type, detail: report.location ?? '' }
+    // Public reports use the center of a 0.002-degree cell. Account for the
+    // maximum displacement between the cell center and the original point.
+    const cellBufferM = report.generalized ? 160 : 0
     if (report.status === 'Pending') {
       // Unverified: never closes a road, only warns.
       zones.push({ ...base, kind: 'caution', radiusM: RADIUS.unverified, sourceKind: 'unverifiedReport', source: `Unverified ${name.toLowerCase()} report` })
     } else if (isClosure) {
-      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure + cellBufferM, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
     } else {
-      zones.push({ ...base, kind: 'hazard', radiusM: report.report_type === 'Flooding' ? RADIUS.flood : RADIUS.otherHazard, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'hazard', radiusM: (report.report_type === 'Flooding' ? RADIUS.flood : RADIUS.otherHazard) + cellBufferM, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
     }
   }
   return zones
 }
 
-const containsPoint = (zone, point) => distanceM([zone.lat, zone.lng], point) <= zone.radiusM
+const hasCoordinates = (point) => Number.isFinite(point.latitude) && Math.abs(point.latitude) < 90 && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180
+const isCurrent = (point, now) => !point.expires_at || new Date(point.expires_at).getTime() > now
+export const containsPoint = (zone, point) => distanceM([zone.lat, zone.lng], point) <= zone.radiusM
 
 // A ring of [longitude, latitude] pairs around the zone, as Valhalla expects.
 // The polygon is made just large enough to contain the whole circle.
@@ -124,6 +129,22 @@ function distanceToRoute(point, coords) {
 // The zones a route passes through or close to (within their radius).
 export function routeExposure(coords, zones) {
   return zones.filter((zone) => distanceToRoute([zone.lat, zone.lng], coords) <= zone.radiusM)
+}
+
+// A route may leave an affected area when it starts inside it. Re-entry,
+// ending inside an affected area, and passing a verified closure are blocking.
+export function assessRoute(route, zones, origin, destination) {
+  const exposure = routeExposure(route.coords, zones)
+  const blocking = exposure.filter((zone) => {
+    if (zone.kind === 'caution') return false
+    if (zone.kind === 'closure' || containsPoint(zone, destination) || !containsPoint(zone, origin)) return true
+    const firstOutside = route.coords.findIndex((point) => !containsPoint(zone, point))
+    return firstOutside === -1 || routeExposure(route.coords.slice(firstOutside), [zone]).length > 0
+  })
+  for (const zone of zones) {
+    if (zone.kind !== 'caution' && containsPoint(zone, destination) && !blocking.includes(zone)) blocking.push(zone)
+  }
+  return { ...route, exposure, blocking, cautions: exposure.filter((zone) => zone.kind === 'caution'), safe: blocking.length === 0 }
 }
 
 // Where along the route each zone it passes begins (metres from the start),

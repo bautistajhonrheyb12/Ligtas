@@ -440,6 +440,9 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
 .evacuate-now strong { display: block; font-size: 14.5px; }
 .evacuate-now small { display: block; margin-top: 2px; color: rgb(var(--green-94-text)); font-size: 12px; }
 .evacuate-now:disabled { opacity: .8; cursor: progress; }
+.evac-criteria label { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.evac-criteria input[type="number"] { inline-size: 6rem; min-block-size: 36px; }
+.evac-criteria input[type="checkbox"] { min-inline-size: 18px; min-block-size: 18px; }
 .locate-chip {
   display: inline-flex;
   min-height: 30px;

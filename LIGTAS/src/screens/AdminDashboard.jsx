@@ -23,6 +23,7 @@ import {
   deleteAlert,
   deleteMapPoint,
   endAlert,
+  reviseAlert,
   getAlerts,
   getCheckins,
   getEvacuationCenters,
@@ -32,6 +33,9 @@ import {
   getPriorityReviewQueue,
   getStaffHouseholdList,
   adjustHouseholdPriority,
+  getHouseholdEvacuations,
+  startHouseholdEvacuation,
+  updateHouseholdEvacuation,
   getReportEvents,
   getRequestCountry,
   getRescuerLocations,
@@ -66,8 +70,10 @@ import { translate, useLanguage } from '../lib/i18n.js'
 import { markTampered, useReportIntegrity } from '../lib/integrity.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import { AdminOperationsMap } from './admin/AdminMap.jsx'
+import { HistoricalHotspots } from './admin/HistoricalHotspots.jsx'
 import { CenterForm, PointForm } from './admin/AdminForms.jsx'
-import { centerLoad, centerTitle } from '../lib/centers.js'
+import { BARANGAYS, centerLoad, centerTitle } from '../lib/centers.js'
+import { barangayKey } from '../lib/barangays.js'
 import { ActivityFeed, AlertForm, AlertList, CentersPanel, TeamsPanel } from './admin/AdminPanels.jsx'
 import { AnalyticsPanel } from './admin/AnalyticsPanel.jsx'
 import { PriorityPanel } from './admin/PriorityPanel.jsx'
@@ -80,6 +86,7 @@ import { ReportsPanel, reportSignature } from './admin/ReportsPanel.jsx'
 import { SecurityPanel } from './admin/SecurityPanel.jsx'
 import { StandingPanel } from './admin/StandingPanel.jsx'
 import { SmsPanel } from './admin/SmsPanel.jsx'
+import { DrillPanel } from './admin/DrillPanel.jsx'
 import { RescuerReviewPanel } from './admin/RescuerReviewPanel.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
@@ -104,6 +111,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const tr = (key, vars) => translate(langRef.current, key, vars)
   const [toasts, pushToast, dismissToast] = useToasts()
   const [activeTab, setActiveTab] = useState('dashboard')
+  const activeTabRef = useRef(activeTab)
+  activeTabRef.current = activeTab
+  const [historyMap, setHistoryMap] = useState(false)
+  const [historyCells, setHistoryCells] = useState([])
+  const [centerBarangay, setCenterBarangay] = useState('')
   const [isAdminNavOpen, setIsAdminNavOpen] = useState(() => window.matchMedia('(min-width: 901px)').matches)
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
   // Keeps this device's notifications (if turned on) linked to this sign-in.
@@ -164,6 +176,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   // The household list loads when the Priority tab opens or on Refresh (each
   // look is recorded), and is marked out of date when a household changes.
   const [households, setHouseholds] = useState({ list: null, loading: false, error: '', stale: false })
+  const [evacuations, setEvacuations] = useState(null)
   const integrity = useReportIntegrity(reports)
 
   const [addingPoint, setAddingPoint] = useState('')
@@ -240,12 +253,21 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const reloadPriority = useCoalesced(loadPriority)
   const loadHouseholds = () => {
     setHouseholds((current) => ({ ...current, loading: true, error: '' }))
+    // Evacuation help is loaded with the list so the order reflects it; null
+    // (the panel hides it) before the household evacuation migration.
+    getHouseholdEvacuations().then(setEvacuations).catch(() => {})
     return getStaffHouseholdList()
       .then((list) => setHouseholds({ list, loading: false, error: '', stale: false }))
-      .catch((error) => setHouseholds((current) => ({ ...current, loading: false, error })))
+      .catch((error) => setHouseholds((current) => ({ ...current, loading: false, error, stale: Boolean(current.list) })))
   }
+  const reloadHouseholds = useCoalesced(loadHouseholds, 1800)
   useEffect(() => {
-    if (activeTab === 'priority') loadHouseholds()
+    if (activeTab !== 'priority') return
+    reloadHouseholds()
+    const timer = setInterval(() => {
+      if (!document.hidden) reloadHouseholds()
+    }, 60000)
+    return () => clearInterval(timer)
   }, [activeTab])
   const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); loadReports() }
   const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
@@ -268,6 +290,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadRescuerActions()
     reloadBackups()
     reloadPriority()
+    if (activeTabRef.current === 'priority') reloadHouseholds()
   }, onRealtimeRecovered)
 
   useEffect(() => {
@@ -300,6 +323,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         }
         if (change.eventType === 'INSERT' && change.new.report_type === 'SOS') reloadReports.now()
         else reloadReports()
+        if (activeTabRef.current === 'priority') reloadHouseholds()
       }),
       subscribeToTable('report_events', (change) => {
         reloadEvents()
@@ -322,8 +346,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('priority_members', (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
         reloadPriority()
-        setHouseholds((current) => (current.list ? { ...current, stale: true } : current))
+        if (activeTabRef.current === 'priority') reloadHouseholds()
       }),
+      // A home pin or an admin's adjustment changes the priority list too.
+      subscribeToTable('households', () => { if (activeTabRef.current === 'priority') reloadHouseholds() }),
+      subscribeToTable('household_priority_adjustments', () => { if (activeTabRef.current === 'priority') reloadHouseholds() }),
     ]
     const closeOnEscape = (event) => { if (event.key === 'Escape') setIsAdminNavOpen(false) }
     window.addEventListener('keydown', closeOnEscape)
@@ -388,6 +415,14 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       showNotice(error.messageKey ? t(error.messageKey) : error.message, true)
       reloadAlerts()
     }
+  }
+
+  // A correction or all-clear replaces the alert for the same people; errors
+  // are shown in the form, which stays open.
+  const handleReviseAlert = async (changes) => {
+    await reviseAlert(changes)
+    showNotice(t(changes.kind === 'all_clear' ? 'adAllClearSent' : 'adCorrectionSent'))
+    reloadAlerts()
   }
 
   const handleDeleteAlert = async (alert) => {
@@ -480,8 +515,27 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const handleHouseholdAdjust = async (household, level, reason) => {
     await adjustHouseholdPriority(household.owner_id, level, reason)
     showNotice(t('adHhAdjusted', { name: household.display_name || t('adUnnamedAccount') }))
-    loadHouseholds()
+    reloadHouseholds()
   }
+
+  // Evacuation help: started and assigned here, by a person (never automatic).
+  const handleStartEvacuation = async (household, details) => {
+    await startHouseholdEvacuation({ ownerId: household.owner_id, ...details })
+    showNotice(t('evacSaved'))
+    reloadHouseholds.now()
+  }
+  const handleUpdateEvacuation = async (evacuation, changes) => {
+    await updateHouseholdEvacuation(evacuation.id, changes)
+    showNotice(t('evacSaved'))
+    reloadHouseholds.now()
+  }
+  // Live changes to evacuation help, once the table exists (evacuations is
+  // null before the migration, so nothing subscribes to a missing table).
+  const hasEvacuations = evacuations !== null
+  useEffect(() => {
+    if (!hasEvacuations) return undefined
+    return subscribeToTable('household_evacuations', () => { if (activeTabRef.current === 'priority') reloadHouseholds() })
+  }, [hasEvacuations])
 
   const handlePriorityReview = async (member, status, note = null) => {
     setReviewingId(member.id)
@@ -691,25 +745,36 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           ? <AlertForm lang={lang} onCancel={() => setIsAlertFormOpen(false)} onPublished={() => { setIsAlertFormOpen(false); showNotice(t('adAlertPublished')); loadAlerts() }} />
           : <>
             <div class="queue-heading"><div><span class="ops-eyebrow">{t('adSituationUpdates')}</span><h2>{t('adActiveAlerts')}</h2></div><button type="button" class="add-alert-button" onClick={() => { setIsAlertFormOpen(true); setNotice('') }}><Icon name="plus" size={16} /> {t('adCreateAlert')}</button></div>
-            <AlertList alerts={alerts} loading={alertsLoading} error={alertsError} onEnd={handleEndAlert} onDelete={handleDeleteAlert} lang={lang} />
+            <AlertList alerts={alerts} loading={alertsLoading} error={alertsError} onEnd={handleEndAlert} onDelete={handleDeleteAlert} onRevise={handleReviseAlert} lang={lang} />
           </>}
       </section>}
 
       {activeTab === 'map' && <div class="admin-map-layout">
         <AdminOperationsMap
           points={points}
-          centers={centers}
+          centers={centerBarangay ? centers.filter((center) => barangayKey(center.barangay) === centerBarangay) : centers}
           reports={mapReports}
           teams={teams}
           addingPoint={addingPoint}
           onMapClick={handleMapClick}
           newPointIds={newPointIds}
+          historical={historyMap ? historyCells : null}
           isFullscreen={isMapFullscreen}
           onToggleFullscreen={() => setIsMapFullscreen((value) => !value)}
           lang={lang}
         />
         <section class="admin-map-tools">
           <div class="queue-heading"><div><span class="ops-eyebrow">{t('adMapTools')}</span><h2>{t('adAddPoint')}</h2></div></div>
+          <HistoricalHotspots active={historyMap} onToggle={() => { setAddingPoint(''); setHistoryCells([]); setHistoryMap((value) => !value) }} onCells={setHistoryCells} lang={lang} />
+          {!historyMap && <>
+          <label class="admin-status-override">{lang === 'tl' ? 'Barangay ng evacuation center' : 'Evacuation center barangay'}
+            <select value={centerBarangay} onChange={(event) => setCenterBarangay(event.currentTarget.value)}>
+              <option value="">{t('allBarangays')}</option>
+              {BARANGAYS.map((name) => <option key={name} value={barangayKey(name)}>{name}</option>)}
+            </select>
+          </label>
+          <p class="admin-field-help">{lang === 'tl' ? 'Ginagamit ng filter ang nakatalang barangay ng mga center. Wala pang mga hangganan ng barangay sa mapa.' : 'The filter uses each center’s recorded barangay. Barangay boundaries are unavailable on this map.'}</p>
+          <p class="admin-field-help">{lang === 'tl' ? 'Mga operasyonal na marka ang nasa mapa.' : 'Map markers show operational hazards.'} <a href="https://hazardhunter.georisk.gov.ph/" target="_blank" rel="noreferrer">{lang === 'tl' ? 'Opisyal na impormasyon sa posibilidad ng pagbaha' : 'Official flood-susceptibility information'}</a></p>
           <p>{t('adMapToolsHelp')}</p>
           {noticeBanner}
           <div class="admin-point-options">
@@ -728,6 +793,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
             </div>)}
             {points.length === 0 && <EmptyState icon="pin">{t('adNoPoints')}</EmptyState>}
           </div>
+          </>}
         </section>
       </div>}
 
@@ -761,10 +827,16 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           loading={households.loading}
           error={households.error}
           stale={households.stale}
-          onRefresh={loadHouseholds}
+          onRefresh={reloadHouseholds}
           onAdjust={handleHouseholdAdjust}
           zones={hazardZones({ points, reports })}
           alerts={alerts}
+          evacuations={evacuations}
+          rescuers={staff.filter((person) => person.role === 'rescuer')}
+          centers={centers}
+          staffName={(id) => staff.find((person) => person.id === id)?.display_name || t('adUnnamedRescuer')}
+          onStartEvacuation={handleStartEvacuation}
+          onUpdateEvacuation={handleUpdateEvacuation}
           lang={lang}
         />
         <PriorityPanel members={proofQueue} loading={priority.loading} error={priority.error} onRetry={retryPriority} busyId={reviewingId} onReview={handlePriorityReview} lang={lang} />
@@ -775,6 +847,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
         <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onSaveSettings={handleSaveSettings} onGuestSos={handleGuestSos} lang={lang} />
         <SmsPanel lang={lang} />
+        <DrillPanel lang={lang} />
         <RescuerReviewPanel actions={rescuerActions} loading={rescuerActions === undefined} error={rescuerActionsError} onRetry={() => { setRescuerActionsError(''); loadRescuerActions() }} onReview={handleReviewAction} lang={lang} />
       </>}
     </div>}

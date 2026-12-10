@@ -1,0 +1,91 @@
+# LIGTAS audit remediation
+
+## Baseline and working tree
+
+- Branch `Ligtas2`. Starting revision and verified audit baseline `76f42431eb4cf7fb4ed0deacad02636b7e8656e9`. No commits between the audit baseline and the starting revision.
+- The three pre-existing unstaged edits were `LIGTAS/SETUP.md`, `LIGTAS/supabase/functions/send-sms/index.ts`, and `LIGTAS/supabase/functions/send-sms/providers.ts`. The pre-existing untracked file was `LIGTAS/supabase/migrations/20261211110000_sms_one_part.sql`. The index had no staged changes.
+- The remediation brief is available. The separate audit PDF and readiness prompt were unavailable in the supplied attachment and checked project locations. Prior statuses below reflect the brief when it identifies one.
+- Current phase: P0–P2 implemented locally, documentation written, P3 next. No production connections, deployment, Git pushes, or database changes have been requested.
+
+## Existing implementation at baseline
+
+- The baseline already includes household information and priority ranking, a guest public-map RPC, self and third-party SOS, responder tracking, citizen safety check-ins, emergency contacts, a PWA shortcut, and an SMS outbox. These are existing foundations and still require the specific workflow checks in the brief.
+
+## Remediation checklist
+
+The current status of every audit item, with evidence and remaining dependencies, is the table in `docs/FINAL_REMEDIATION_REPORT.md`. Update that table, not a copy here.
+
+## Geographic references
+
+- The Provincial Government inventory lists 24 barangays. [Santa Maria on the provincial website](https://bulacan.gov.ph/cities-and-municipalities/santa-maria/)
+- The existing map boundary is attributed in source to OpenStreetMap relation 17642564. Official flood-susceptibility information is available from DENR-MGB through GeoRiskPH. [HazardHunterPH](https://hazardhunter.georisk.gov.ph/about-hazardhunterph)
+
+## P0 drill and public hazards
+
+- `20261211150000_emergency_drill.sql` adds an isolated schema with its own run state and server-side default-off switch. `drill-sms` can call only the existing mock provider. Admin → Security contains the bilingual exercise panel. Once applied to an isolated database, provision a dummy administrator with MFA and enable the drill using `update ligtas_drill.configuration set enabled = true where id = 1;`. The mock endpoint needs the isolated `SUPABASE_URL` and `SUPABASE_ANON_KEY`. No provider credentials are needed.
+- `20261211151000_public_incident_hazards.sql` adds audited, explicit approval for verified public road hazards. Publications expire after six hours. Changes to incident status, type or coordinates withdraw the publication. The public RPC returns an opaque publication ID, category, generalized coordinates, verification state, and timestamps.
+- Neither migration has been applied. The local Vite test server overrides the application backend URL to loopback. Database behavior still needs an isolated Supabase run.
+
+## Milestone: local database verification (10 Dec, second session)
+
+- All 63 migrations, including the eleven new `20261211110000`–`20261211154000` files, apply in order on a local PGlite database. None has been applied to the shared Supabase project. Nothing has been committed or pushed.
+- The earlier session's 900-check database suite now passes (920 ok, 1 known stale check about center pin counts, failing since before this work). Old checks were rewritten where the new rules deliberately changed behaviour: rescuers claim and close calls only through `claim_incident_report` / `resolve_rescuer_incident`. Teams not on a call see only the dispatch list (no names, notes, live position, messages or household). Headcounts change only through `record_evacuation_center_headcount`. Alerts cannot set `created_at`. Service-role role changes go through `finish_rescuer_creation`.
+- Fixes made during verification:
+  - `20261211130000_sos_submission_reliability.sql`: removed the database refusal of a second self SOS while one is open. `submit_citizen_sos` already returns the open SOS for app retries. A hard refusal would block a new emergency whenever an old SOS was left open by mistake, and the existing `repeat_of` link already flags repeats.
+  - `20261211121000_private_dispatch_data.sql`: the backup-team list policy read `incident_reports`, which other teams can no longer see, so "join as backup" lost its information. It now checks `rescuer_dispatch_queue`.
+  - `20261211121000_private_dispatch_data.sql`: `call_household` again gives the team on the call names, assistance needs and the home landmark when the household's consent is current (the brief: "relevant household information required for assigned responsibilities"). Without current consent the team sees categories and ages only, as before. The new checks are kept: open, assigned call only, self SOS only.
+- Checks run: lint (0 problems), `vite build` (ok), `node --test tests/evacuation.test.js tests/evacuation-sql.test.mjs` (6/6), SMS provider tests (35/35), database suite (920 ok).
+
+## Milestone: SOS emergency-location corrections (brief §9)
+
+- New migration `20261211121500_sos_location_corrections.sql` (not applied). `correct_sos_location(sos_id, lat, lng, place, reason)` lets three people change where an open SOS is: the reporter of an SOS for someone else, the team on the call, and admins. A self SOS still follows the phone through `share_sos_location`.
+  - The signed original (`latitude`, `longitude`, `location`) is never changed, so the tamper check stays valid. The current place is stored in `corrected_latitude`, `corrected_longitude`, `corrected_location` and `location_corrected_at`. These are cleared on insert, so a correction cannot be planted.
+  - Every change is kept in `sos_location_changes`. The reporter, the team on the call and admins can read it.
+  - Each change is logged as "SOS location changed", which notifies the teams on the call and admins, plus the reporter when staff made the change (send-push `index.ts` and `messages.ts`).
+  - Residents must pin inside Santa Maria. Staff may record a place across the boundary, which is flagged `outside_area`.
+  - The dispatch list shows the coarse corrected place.
+- App changes:
+  - `callLocation`, `placeReport` and `citizenPoint` prefer the corrected place. A fresh live position still wins for a self SOS.
+  - New `SosPlaceCorrection` component, shown in three places: the reporter's open third-party SOS, the admin report card, and the team's call card.
+  - Admin cards show the current place.
+  - Rescuer notifications include the change.
+- Also fixed: the earlier session's `SosOutcomeControls` (cancel / report the person safe) used 17 text keys that did not exist, so it showed raw key names. English and Filipino text is now added. A key check script (scratchpad `i18n-check.mjs`) reports 0 missing.
+- Tests:
+  - Database suite: 24 new location-correction checks, all ok. Total 944 ok, plus the 1 known stale pin-count check.
+  - `tests/callLocation.test.js`: 3/3.
+  - Lint 0, build ok.
+
+## Milestone: household evacuation help (brief §19–21)
+
+- §19 and §20 were already in the working tree from the earlier session: risk level with reasons and a filter, and a refresh through realtime, a 60-second poll and a "list may be out of date" notice. Added: households that have already been evacuated or reported safe now sort after the others (`householdRanking.js`, rule 2). The admin list also refreshes when a household or a manual priority change is saved.
+- §21: new migration `20261211160000_household_evacuation.sql` (not applied).
+  - `household_evacuations` holds one open case per household. The stages are not evacuated, needs assistance, team assigned, moving, evacuated, safe and unknown. `household_evacuation_events` keeps the history.
+  - `start_household_evacuation` is admin only. It checks that the team is a rescuer and that the center is open.
+  - `update_household_evacuation`: admins can change everything. The assigned team can record only moving, evacuated, safe, not evacuated and unknown, and only on its own open case. A team is required for "assigned" and "moving", and a destination for "evacuated".
+  - `evacuation_household` gives the team the members (names and needs only with current household consent, otherwise categories and ages), the barangay, and the contact, phone and home pin only when MDRRMO ticked "share the home with the team". Every look is recorded in the household access log.
+  - Each step notifies the newly assigned team, and admins when a team records a step (send-push type `evacuation`).
+- App:
+  - Admin → Households: an evacuation section on each household card, a status filter and an open-cases count.
+  - Rescuer → Active: an "Evacuation help" card for each assigned household, with the household on tap and the step buttons.
+  - The privacy notice now says what the team sees and that the home pin is shared only for evacuation help.
+- Checks: database suite green (29 new evacuation checks), `node --test` 9/9, lint 0, translation check 0 missing, `vite build` ok, esbuild syntax check of send-push and send-sms ok. Not yet seen on a real phone.
+
+## Milestone: checks for the other session's migrations, and missing screens
+
+- New database checks (scratchpad `pg/remediation-block.mjs`, 78 checks, all ok) for migrations that had none: SOS cancellation review (§10), historical hotspots and duplicate links (§17), the public hazard layer (§18), alert sources, barangay targets and corrections (§24), the drill (§7), audited exports (§26), and the new public flood history.
+- Fixes found while checking:
+  - My Reports showed "Withdraw" on a pending SOS. The new database rule refuses that, so the resident saw an error. Withdraw is now hidden for an SOS; the SOS sheet's reviewed cancel request is the way to cancel.
+  - The lead team could review a cancel or "person is safe" request in the database but had no button. The call card now shows the review controls to the lead team, and the team's notifications list the request.
+- New: `20261211161000_public_flood_history.sql` (not applied). `public_flood_history()` is open to guests and residents. It returns only squares of about 1 km with at least 3 verified flood reports in the last 3 years. Confirmed duplicates and SOS calls are excluded. The citizen map has a "Past flood reports" layer, off by default, that explains it is not a forecast and not the official flood map.
+- New admin screens for database features that had none:
+  - Alerts: the barangay box is now 24 tap-to-choose barangays from the inventory (the database refuses other names). Optional "Issued by", "Source" and an https link. "Correct" and "All-clear" on each sent alert, which need who issued it and the source; nothing is pre-filled.
+  - Reports: "Same incident as another report" links a verified report to an earlier verified report of the same type within 1 km, so hotspots count it once. Nothing is deleted or merged, and the link can be removed.
+- Browser checks with mocked data (scratchpad `perf/evac-ui.mjs`, `perf/admin-alerts-ui.mjs`; 30 + 14 checks, all ok; screenshots in scratchpad `shots-evac/`): rescuer evacuation card, citizen flood layer, admin alert correction and barangay chips, in English and Filipino, light and dark.
+- Checks: database suite green (61 migrations; remediation 78, evacuation 29, location corrections 24), `node --test` 9/9, lint 0, translation check 0 missing, `vite build` ok.
+
+## Verification and next task
+
+- Application directory is `LIGTAS/`. Start with `npm run build` there. Keep development, testing, notification sinks, and restores isolated from live operations.
+- Local database suite: `bash <scratchpad>/pg/run-suite.sh` (session scratchpad, not in the repo). The repository tests need `LIGTAS_PGLITE_MODULE` set to a PGlite `dist/index.js` file URL.
+- Written: `docs/TECHNICAL_IMPLEMENTATION.md` (§38), `docs/DEFENSE_DEMO_CHECKLIST.md` (§39), `docs/FINAL_REMEDIATION_REPORT.md` (§42, with the remediation table).
+- Next task: P3 admin statistics (§25) in the existing Analytics tab, then accessibility and responsive checks on real devices. Before any of it goes live: apply the `20261211…` migrations to an isolated Supabase project and run the demo checklist there.

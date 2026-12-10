@@ -29,6 +29,11 @@ const listeners = new Set()
 
 const phoneOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false
 
+export function isNetworkError(error) {
+  const message = error?.message ?? String(error ?? '')
+  return error instanceof TypeError || error?.name === 'AuthRetryableFetchError' || /failed to fetch|networkerror|load failed|network request failed/i.test(message)
+}
+
 function compute(now = Date.now()) {
   slowAt = slowAt.filter((at) => now - at < SLOW_MEMORY_MS)
   if (consecutiveFailures >= DOWN_AFTER) return 'down'

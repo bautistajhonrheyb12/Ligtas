@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { addSosUpdate, findMyOpenSosSince, isNetworkError, saveCheckin, sendSosMessage, shareSosLocation, submitIncidentReport } from '../../lib/supabase.js'
+import { addSosUpdate, isNetworkError, sendSosMessage, shareSosLocation, submitCitizenSos } from '../../lib/supabase.js'
 import { GettingWorseButton } from '../../components/SosConversation.jsx'
+import { SosOutcomeControls } from '../../components/SosOutcomeControls.jsx'
+import { SosPlaceCorrection } from '../../components/SosPlaceCorrection.jsx'
 import { PinPicker } from '../../components/PinPicker.jsx'
 import { isRoughFix } from '../../lib/map.js'
 import { nationalEmergency, rescueHotline } from '../../lib/hotlines.js'
 import { inServiceArea } from '../../lib/santaMaria.js'
+import { queueReport, reportRetryable } from '../../lib/offlineQueue.js'
 import { Icon, getCurrentPosition, timeAgo, useDialogFocus } from '../../lib/ui.jsx'
 
 // The map's live location counts if it is this recent.
@@ -14,9 +17,6 @@ const LIVE_POSITION_MAX_AGE_MS = 2 * 60 * 1000
 // itself is not cancelled: if the answer comes later, the SOS shows as sent.
 const SEND_SLOW_MS = 8000
 const SEND_WAIT_MS = 20000
-// Before sending again, the server is asked for an SOS sent since the first
-// try, allowing this much for the phone's clock being off.
-const CLOCK_SLACK_MS = 2 * 60 * 1000
 
 // SOS skips admin review and reaches rescuers immediately, so it asks for
 // one deliberate confirmation and always offers a phone fallback. It is never
@@ -33,18 +33,16 @@ const UPDATE_ERRORS = [[/closed/i, 'sosUpdateClosed'], [/wait a few seconds/i, '
 // The database's refusals for an SOS for someone else, translated.
 const OTHER_ERRORS = [[/outside Santa Maria/i, 'sosOtherOutside'], [/3 open SOS for other people/i, 'sosOtherTooMany'], [/mark where they are/i, 'sosOtherWhereNeeded']]
 
-// Two tries of the same SOS for someone else: same pin, or (no pin) same place text.
-const sameOtherSos = (report, pin, location) => (pin
-  ? report.latitude != null && Math.abs(report.latitude - pin.latitude) < 1e-5 && Math.abs(report.longitude - pin.longitude) < 1e-5
-  : report.latitude == null && (report.location ?? '').trim() === location.trim())
-
-export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, onClose, onSent }) {
+export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, ownerId = null, onClose, onSent, onSaved }) {
   const [requested, setRequested] = useState(null)
   const [requestFailure, setRequestFailure] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [locationText, setLocationText] = useState('')
   const [note, setNote] = useState('')
   const [phase, setPhase] = useState(openSos ? 'active' : 'confirm')
+  const [activeId, setActiveId] = useState(openSos?.id ?? null)
+  const activeSos = openSos?.id === activeId ? openSos : null
+  const view = phase === 'active' && !activeSos ? 'closed' : phase
   const [update, setUpdate] = useState('')
   const [updating, setUpdating] = useState(false)
   const [updateStatus, setUpdateStatus] = useState(null)
@@ -92,7 +90,10 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   // emergency shortcut, or SOS tapped at once): an open SOS found meanwhile
   // turns the form into that SOS, so a second one is not sent by mistake.
   useEffect(() => {
-    if (openSos && openSos.request_mode !== 'other' && phase === 'confirm' && mode === 'self' && !sentRef.current) setPhase('active')
+    if (openSos && openSos.request_mode !== 'other' && phase === 'confirm' && mode === 'self' && !sentRef.current) {
+      setActiveId(openSos.id)
+      setPhase('active')
+    }
   }, [openSos?.id])
 
   useEffect(() => {
@@ -112,39 +113,33 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       .finally(() => { isAddingLocation.current = false })
   }, [pendingSosId, position, locationAdded])
 
-  // Each press of Send is one attempt; an answer to an older attempt that comes
-  // in late still counts (the SOS did arrive), but only once.
   const attemptRef = useRef(0)
-  const firstTryAtRef = useRef(null)
+  const sendingRef = useRef(false)
+  const submissionRef = useRef(null)
   const sentRef = useRef(false)
   const [isSlow, setIsSlow] = useState(false)
 
-  // The server has the SOS (its id): only now is it shown as sent.
-  // An SOS for someone else changes nothing about the person's own status
-  // or location: no "Need help" check-in, no live location.
-  const markSent = (sosId, hadPosition, sendMode) => {
+  const markSent = (result) => {
     if (sentRef.current) return
     sentRef.current = true
-    setSentMode(sendMode)
-    if (sendMode === 'other') {
+    setSentMode(result.mode)
+    if (!['Pending', 'Verified'].includes(result.status)) {
+      setPhase('closed')
+    } else {
       setPhase('sent')
-      onSent('other')
-      return
     }
-    saveCheckin({ status: 'Need help', note: note.trim() || null, latitude: ownPlace?.latitude ?? null, longitude: ownPlace?.longitude ?? null }).catch(() => {})
-    if (!hadPosition && sosId) {
-      setPendingSosId(sosId)
+    if (result.mode === 'self' && result.status === 'Verified' && !result.has_position) {
+      setPendingSosId(result.id)
       setGpsFailedAtSend(locationState === 'failed')
       // One more try in the background; a fix found is added to the SOS.
       if (locationState === 'failed') setAttempt((count) => count + 1)
     }
-    setPhase('sent')
-    onSent('self')
+    onSent(result, submissionRef.current?.requestKey)
   }
 
   const send = async (event) => {
     event?.preventDefault()
-    if (sentRef.current) return
+    if (sentRef.current || sendingRef.current) return
     const sendMode = mode
     const landmark = locationText.replace(/\s+/g, ' ').trim()
     // For someone else, where they are is needed: a pin or a description.
@@ -158,22 +153,6 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         return
       }
     }
-    if (!navigator.onLine) {
-      setPhase('offline')
-      return
-    }
-    const attemptNumber = attemptRef.current + 1
-    attemptRef.current = attemptNumber
-    if (!firstTryAtRef.current) firstTryAtRef.current = Date.now()
-    setPhase('sending')
-    setError('')
-    setIsSlow(false)
-    const slowTimer = setTimeout(() => { if (attemptRef.current === attemptNumber) setIsSlow(true) }, SEND_SLOW_MS)
-    const waitTimer = setTimeout(() => {
-      if (attemptRef.current === attemptNumber && !sentRef.current) setPhase((current) => (current === 'sending' ? 'unconfirmed' : current))
-    }, SEND_WAIT_MS)
-    const stopTimers = () => { clearTimeout(slowTimer); clearTimeout(waitTimer) }
-    // What is sent: the place (a pin, or the person's own GPS) and its text.
     const place = sendMode === 'other' ? (otherPin ? { ...otherPin, source: 'pin' } : null) : ownPlace
     const coordinates = place && `${place.source === 'pin' ? 'Pin' : 'GPS'} ${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)}`
     // What rescuers read when there is no position yet (staff screens are in English).
@@ -181,58 +160,78 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       || (locationState === 'failed' ? 'Location unknown: GPS unavailable. Call the person.' : 'Location not known yet: GPS still searching, added automatically.')
     const location = !place ? noPositionText.slice(0, 160)
       : place.source === 'pin' && landmark ? `${coordinates} · ${landmark}`.slice(0, 160) : coordinates
-    // A try with no answer may still have reached the server: ask before
-    // sending again, so rescuers never get the same SOS twice.
-    if (attemptNumber > 1) {
-      try {
-        const earlier = await findMyOpenSosSince(new Date(firstTryAtRef.current - CLOCK_SLACK_MS).toISOString(), sendMode)
-        if (earlier && (sendMode === 'self' || sameOtherSos(earlier, place, location))) {
-          stopTimers()
-          markSent(earlier.id, earlier.latitude != null, sendMode)
-          return
-        }
-      } catch {
-        // Could not ask: sending again is safer than not sending. The
-        // database marks a repeat from the same person for rescuers.
-      }
-    }
-    const hadPosition = Boolean(place)
-    try {
-      const sosId = await submitIncidentReport({
+    if (!submissionRef.current) {
+      submissionRef.current = {
         reportType: 'SOS',
+        requestKey: crypto.randomUUID(),
+        requestMode: sendMode,
         location,
         notes: note.trim() || (sendMode === 'other' ? 'SOS for someone else: needs immediate help.' : 'SOS: needs immediate help.'),
         latitude: place?.latitude ?? null,
         longitude: place?.longitude ?? null,
         locationSource: place?.source ?? null,
         locationAccuracy: place?.source === 'gps' ? place.accuracy : null,
-        priority: 'Critical',
         ...(sendMode === 'other' && {
-          requestMode: 'other',
           victimName: victimName.replace(/\s+/g, ' ').trim() || null,
           victimPhone: victimPhone.trim() || null,
           peopleAffected: people,
         }),
-      })
-      stopTimers()
-      markSent(sosId, hadPosition, sendMode)
-    } catch (sendError) {
-      stopTimers()
-      // A newer attempt is under way (or the SOS already counts as sent).
+      }
+    }
+    if (!navigator.onLine) {
+      setPhase(attemptRef.current ? 'unconfirmed' : 'offline')
+      return
+    }
+
+    const attemptNumber = ++attemptRef.current
+    sendingRef.current = true
+    setPhase('sending')
+    setError('')
+    setIsSlow(false)
+    const slowTimer = setTimeout(() => { if (attemptRef.current === attemptNumber) setIsSlow(true) }, SEND_SLOW_MS)
+    const waitTimer = setTimeout(() => {
       if (attemptRef.current !== attemptNumber || sentRef.current) return
-      if (isNetworkError(sendError)) {
-        setPhase(navigator.onLine ? 'unconfirmed' : 'offline')
+      sendingRef.current = false
+      setPhase('unconfirmed')
+    }, SEND_WAIT_MS)
+    try {
+      markSent(await submitCitizenSos(submissionRef.current, ownerId))
+    } catch (sendError) {
+      if (attemptRef.current !== attemptNumber || sentRef.current) return
+      if (isNetworkError(sendError) || sendError.status === 408 || sendError.status >= 500) {
+        setPhase('unconfirmed')
         return
       }
       const message = sendError instanceof Error ? sendError.message : ''
       const known = sendMode === 'other' && OTHER_ERRORS.find(([pattern]) => pattern.test(message))
       setError(known ? t(known[1]) : message || t('sosFailed'))
-      setPhase('confirm')
+      if (reportRetryable(sendError)) setPhase('failed')
+      else {
+        submissionRef.current = null
+        setPhase('confirm')
+      }
+    } finally {
+      clearTimeout(slowTimer)
+      clearTimeout(waitTimer)
+      if (attemptRef.current === attemptNumber) sendingRef.current = false
+    }
+  }
+
+  const saveForLater = () => {
+    if (!submissionRef.current || sentRef.current) return
+    try {
+      queueReport(submissionRef.current, ownerId)
+      setError('')
+      setPhase('queued')
+      onSaved?.()
+    } catch {
+      setError(t('queueStorageFailed'))
     }
   }
 
   const sendUpdate = async (event) => {
     event.preventDefault()
+    if (!activeSos || updating) return
     const text = update.replace(/\s+/g, ' ').trim()
     if (text.length < 2) {
       setUpdateStatus({ key: 'sosUpdateFirst', isError: true })
@@ -245,12 +244,12 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
     setUpdating(true)
     setUpdateStatus(null)
     try {
-      await addSosUpdate(openSos.id, text)
+      await addSosUpdate(activeSos.id, text)
       setUpdate('')
       setUpdateStatus({ key: 'sosUpdateSent' })
       // Only the person's own SOS follows this phone.
-      if (openSos.request_mode !== 'other' && position && inServiceArea(position.latitude, position.longitude)) {
-        shareSosLocation({ sosId: openSos.id, latitude: position.latitude, longitude: position.longitude, accuracy: position.accuracy }).catch(() => {})
+      if (activeSos.request_mode !== 'other' && position && inServiceArea(position.latitude, position.longitude)) {
+        shareSosLocation({ sosId: activeSos.id, latitude: position.latitude, longitude: position.longitude, accuracy: position.accuracy }).catch(() => {})
       }
     } catch (updateError) {
       const known = UPDATE_ERRORS.find(([pattern]) => pattern.test(updateError?.message ?? ''))
@@ -269,6 +268,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   const chooseMode = (next) => {
     // While their own SOS is open, "I need help" goes back to it.
     if (next === 'self' && openSos && openSos.request_mode !== 'other') {
+      setActiveId(openSos.id)
       setPhase('active')
       return
     }
@@ -292,18 +292,18 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   // The form (and the Send button that had focus) is replaced by the result:
   // focus moves to the result so a screen reader reads it out at once.
   const resultRef = useRef(null)
-  useEffect(() => { if (phase === 'sent' || phase === 'offline' || phase === 'unconfirmed') resultRef.current?.focus({ preventScroll: true }) }, [phase])
+  useEffect(() => { resultRef.current?.focus({ preventScroll: true }) }, [view])
   return <div class="alert-modal-backdrop sos-backdrop" onClick={(event) => {
     if (event.target === event.currentTarget && phase !== 'sending') onClose()
   }}>
     <section ref={dialogRef} class={`alert-modal sos-dialog${isOther && phase !== 'sent' ? ' is-other' : ''}`} role="alertdialog" aria-modal="true" aria-labelledby="sos-title" aria-describedby="sos-text">
       <div class={`sos-badge${phase === 'sent' ? ' is-sent' : ''}`} aria-hidden="true"><Icon name={phase === 'sent' ? 'check' : 'sos'} size={34} /></div>
-      {phase === 'active' && <form class="sos-active" onSubmit={sendUpdate}>
+      {view === 'active' && <form class="sos-active" onSubmit={sendUpdate}>
         <h2 id="sos-title">{t('sosActiveTitle')}</h2>
-        {openSos.request_mode === 'other' && <p class="sos-other-note"><Icon name="users" size={15} /> {t('sosTrackOther')}{openSos.victim_name ? `: ${openSos.victim_name}` : ''}</p>}
-        <p id="sos-text">{t('sosActiveText', { time: timeAgo(openSos.created_at, lang).toLowerCase() })}</p>
+        {activeSos.request_mode === 'other' && <p class="sos-other-note"><Icon name="users" size={15} /> {t('sosTrackOther')}{activeSos.victim_name ? `: ${activeSos.victim_name}` : ''}</p>}
+        <p id="sos-text">{t('sosActiveText', { time: timeAgo(activeSos.created_at, lang).toLowerCase() })}</p>
         {openStep && <p class="sos-active-step"><Icon name="clock" size={15} /> {t('sosActiveStep', { step: t('sosSteps')[openStep] })}</p>}
-        <GettingWorseButton onSend={(kind, body) => sendSosMessage(openSos.id, kind, body)} lang={lang} />
+        <GettingWorseButton onSend={(kind, body) => sendSosMessage(activeSos.id, kind, body)} lang={lang} />
         <label class="sos-note">
           {t('sosUpdateLabel')}
           <textarea class="sos-update-input" rows="2" maxLength="300" value={update} onInput={(event) => { setUpdate(event.currentTarget.value); setUpdateStatus(null) }} placeholder={t('sosUpdatePlaceholder')} />
@@ -316,11 +316,21 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
             {t('sosUpdateSend')}
           </button>
         </div>
-        {openSos.request_mode === 'other'
+        <SosOutcomeControls key={activeSos.id} report={activeSos} lang={lang} />
+        {activeSos.request_mode === 'other' && <SosPlaceCorrection key={`place:${activeSos.id}`} report={activeSos} lang={lang} />}
+        {activeSos.request_mode === 'other'
           ? <button type="button" class="sos-other-switch" onClick={() => { setMode('self'); setUpdateStatus(null); setIsPinning(false); setPhase('confirm') }}><Icon name="user" size={15} /> {t('sosModeSelf')}</button>
           : <button type="button" class="sos-other-switch" onClick={() => { setMode('other'); setUpdateStatus(null); setIsPinning(!otherPin); setPhase('confirm') }}><Icon name="users" size={15} /> {t('sosModeOther')}</button>}
         <button type="button" class="sos-cancel sos-active-close" onClick={onClose}>{t('close')}</button>
       </form>}
+      {view === 'closed' && <div class="sos-result" ref={resultRef} tabIndex="-1">
+        <h2 id="sos-title">{t('sosTitle')}</h2>
+        <p id="sos-text" role="status">{t('sosNoLongerActive')}</p>
+        <div class="sos-actions">
+          <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
+          <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
+        </div>
+      </div>}
       {(phase === 'confirm' || phase === 'sending') && <form onSubmit={send}>
         <h2 id="sos-title">{t('sosConfirmTitle')}</h2>
         <div class="guest-chips sos-mode" role="radiogroup" aria-label={t('sosModeLabel')}>
@@ -409,26 +419,21 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
           <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
         </div>
       </div>}
-      {phase === 'offline' && <div class="sos-result" ref={resultRef} tabIndex="-1">
-        <h2 id="sos-title">{t('sosTitle')}</h2>
-        <p id="sos-text" class="sos-offline">{t('sosOffline')}</p>
+      {['offline', 'unconfirmed', 'failed', 'queued'].includes(view) && <div class="sos-result" ref={resultRef} tabIndex="-1">
+        <h2 id="sos-title">{t(view === 'unconfirmed' ? 'sosUnconfirmedTitle' : view === 'queued' ? 'sosSavedTitle' : 'sosTitle')}</h2>
+        <p id="sos-text" class="sos-offline">{view === 'failed' ? t('sosRateLimited') : t({ offline: 'sosOffline', unconfirmed: 'sosSubmissionPending', queued: 'sosSavedDevice' }[view])}</p>
         <div class="sos-actions">
           <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
           <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
         </div>
-        <button type="button" class="sos-retry" onClick={send}><Icon name="refresh" size={15} /> {t('sosTryAgain')}</button>
-      </div>}
-      {/* No answer from the server: the SOS may or may not have arrived. It is
-          never shown as sent until the server has it; trying again checks
-          first, so it is never sent twice. */}
-      {phase === 'unconfirmed' && <div class="sos-result sos-unconfirmed" ref={resultRef} tabIndex="-1">
-        <h2 id="sos-title">{t('sosUnconfirmedTitle')}</h2>
-        <p id="sos-text" class="sos-offline">{t('sosUnconfirmedText')}</p>
-        <div class="sos-actions">
-          <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
-          <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
-        </div>
-        <button type="button" class="sos-retry" onClick={send}><Icon name="refresh" size={15} /> {t('sosCheckAndRetry')}</button>
+        {error && view !== 'queued' && <p class="form-error" role="alert">{error}</p>}
+        {view !== 'queued' && <>
+          <button type="button" class="sos-retry" onClick={send}><Icon name="refresh" size={15} /> {t('sosTryAgain')}</button>
+          {ownerId && <>
+            <p class="section-hint">{t('sosSaveDeviceHint')}</p>
+            <button type="button" class="sos-retry" onClick={saveForLater}><Icon name="download" size={15} /> {t('sosSaveDevice')}</button>
+          </>}
+        </>}
       </div>}
     </section>
   </div>

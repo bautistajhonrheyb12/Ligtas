@@ -79,9 +79,11 @@ function errorFor(status, body) {
 
 // Waits so requests to the public server stay spaced out.
 async function takeTurn() {
-  const wait = lastRequestAt + MIN_GAP_MS - Date.now()
+  const now = Date.now()
+  const next = Math.max(now, lastRequestAt + MIN_GAP_MS)
+  const wait = next - now
+  lastRequestAt = next
   if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-  lastRequestAt = Date.now()
 }
 
 // Named roads near a spot, nearest first: [{ name, distanceM }]. Many small
@@ -135,6 +137,7 @@ export async function requestNearbyRoads({ latitude, longitude, signal }) {
 // { distanceM, timeS }, or null when no road route reaches it.
 export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid = [], signal }) {
   await takeTurn()
+  if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
   const body = {
     sources: [{ lat: origin[0], lon: origin[1] }],
     targets: targets.map(([lat, lon]) => ({ lat, lon, search_cutoff: 500 })),
@@ -143,7 +146,8 @@ export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid
   if (avoid.length) body.exclude_polygons = avoid
   const timeout = new AbortController()
   const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS)
-  signal?.addEventListener('abort', () => timeout.abort())
+  const cancel = () => timeout.abort()
+  signal?.addEventListener('abort', cancel)
   let response
   try {
     response = await fetch(`${ROUTING_URL}/sources_to_targets`, {
@@ -156,6 +160,7 @@ export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid
     throw new RoutingError(signal?.aborted ? 'cancelled' : 'offline', 'Cannot reach the routing service. Check your connection and try again.')
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
   }
   const json = await response.json().catch(() => null)
   if (!response.ok || !json?.sources_to_targets) throw errorFor(response.status, json)
@@ -168,6 +173,7 @@ export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid
 // does not start with a U-turn. Returns the main route first, then alternatives.
 export async function requestRoutes({ origin, destination, mode = 'auto', avoid = [], alternatives = 2, heading = null, signal }) {
   await takeTurn()
+  if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
 
   const start = { lat: origin[0], lon: origin[1], type: 'break' }
   if (heading != null) Object.assign(start, { heading: Math.round(heading), heading_tolerance: 60 })
@@ -183,7 +189,8 @@ export async function requestRoutes({ origin, destination, mode = 'auto', avoid 
 
   const timeout = new AbortController()
   const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS)
-  signal?.addEventListener('abort', () => timeout.abort())
+  const cancel = () => timeout.abort()
+  signal?.addEventListener('abort', cancel)
   let response
   try {
     response = await fetch(`${ROUTING_URL}/route`, {
@@ -199,6 +206,7 @@ export async function requestRoutes({ origin, destination, mode = 'auto', avoid 
       : 'Cannot reach the routing service. Check your connection and try again.')
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
   }
 
   const json = await response.json().catch(() => null)

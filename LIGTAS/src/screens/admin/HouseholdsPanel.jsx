@@ -1,8 +1,9 @@
 import { useState } from 'preact/hooks'
 import { Icon, LoadingCards, timeAgo } from '../../lib/ui.jsx'
 import { PRIORITY_CATEGORIES, PRIORITY_ICONS, STAFF_LABELS, countCategories } from '../../lib/priority.js'
-import { rankHouseholds } from '../../lib/householdRanking.js'
+import { householdRisk, rankHouseholds } from '../../lib/householdRanking.js'
 import { BARANGAYS } from '../../lib/centers.js'
+import { barangayKey } from '../../lib/barangays.js'
 import { priorityLabel, responseStepLabel } from '../../lib/rescue.js'
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
@@ -12,8 +13,34 @@ import { translate } from '../../lib/i18n.js'
 // hazard exposure, the open call and who has it, and the admin's adjustment.
 // Opening this list is recorded (public.household_access_log).
 
-const STATUS_FILTERS = ['priority', 'all', 'call', 'unverified', 'adjusted']
+const STATUS_FILTERS = ['priority', 'all', 'call', 'evacuation', 'unverified', 'adjusted']
 const HAZARD_FILTERS = ['any', 'exposed', 'area', 'alert']
+const riskText = {
+  en: {
+    label: 'Household risk',
+    levels: { high: 'High', moderate: 'Moderate', low: 'Low', unknown: 'Insufficient information' },
+    reasons: {
+      hazardAndNeeds: 'Verified hazard at the home and a declared assistance need.',
+      exposureAndNeeds: 'Recorded exposure and a declared assistance need.',
+      exposure: 'Recorded hazard or active barangay alert.',
+      assistance: 'Declared assistance need.',
+      missingDetails: 'Home location or household roster is missing.',
+      noRecordedFactors: 'No exposure or assistance need in the available records.',
+    },
+  },
+  tl: {
+    label: 'Panganib sa sambahayan',
+    levels: { high: 'Mataas', moderate: 'Katamtaman', low: 'Mababa', unknown: 'Kulang ang impormasyon' },
+    reasons: {
+      hazardAndNeeds: 'May kumpirmadong panganib sa tahanan at nakatalang pangangailangan ng tulong.',
+      exposureAndNeeds: 'May nakatalang panganib at pangangailangan ng tulong.',
+      exposure: 'May nakatalang panganib o aktibong babala sa barangay.',
+      assistance: 'May nakatalang pangangailangan ng tulong.',
+      missingDetails: 'Kulang ang lokasyon o listahan ng mga kasambahay.',
+      noRecordedFactors: 'Walang panganib o pangangailangan ng tulong sa kasalukuyang tala.',
+    },
+  },
+}
 
 const categoryLabel = (category, lang) => translate(lang, 'priorityNeeds')[category] ?? STAFF_LABELS[category]
 
@@ -66,7 +93,117 @@ function AdjustForm({ household, lang, onAdjust, onDone }) {
   </form>
 }
 
-function HouseholdCard({ household, rank, lang, onAdjust }) {
+const EVACUATION_STAGES = ['not_evacuated', 'needs_assistance', 'assigned', 'in_progress', 'evacuated', 'safe', 'unknown']
+
+// Evacuation help for one household: started and assigned by an admin, never
+// automatically (public.start_household_evacuation, update_household_evacuation).
+function EvacuationForm({ household, evacuation, rescuers, centers, lang, onStart, onUpdate, onDone }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const stages = t('evacStages')
+  const [stage, setStage] = useState(evacuation?.stage ?? '')
+  const [team, setTeam] = useState(evacuation?.assigned_to ?? '')
+  const [center, setCenter] = useState(evacuation?.destination_center_id ?? '')
+  const [destinationText, setDestinationText] = useState('')
+  const [shareHome, setShareHome] = useState(Boolean(evacuation?.share_home))
+  const [assistance, setAssistance] = useState('')
+  const [outcome, setOutcome] = useState('')
+  const [remarks, setRemarks] = useState('')
+  const [error, setError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+  const openCenters = centers.filter((item) => item.is_open || item.id === evacuation?.destination_center_id)
+  const save = async (event) => {
+    event.preventDefault()
+    setIsSaving(true)
+    setError('')
+    try {
+      if (evacuation) {
+        await onUpdate(evacuation, {
+          stage: stage && stage !== evacuation.stage ? stage : null,
+          assign: team && team !== evacuation.assigned_to ? team : null,
+          unassign: !team && Boolean(evacuation.assigned_to),
+          destination: center && center !== evacuation.destination_center_id ? center : null,
+          destinationText,
+          shareHome: shareHome !== Boolean(evacuation.share_home) ? shareHome : null,
+          assistance,
+          outcome,
+          remarks,
+        })
+      } else {
+        await onStart(household, { assign: team || null, destination: center || null, destinationText, shareHome, note: remarks })
+      }
+      onDone()
+    } catch (saveError) {
+      setError(saveError.message || t('evacFailed'))
+      setIsSaving(false)
+    }
+  }
+  return <form class="hh-adjust" onSubmit={save} noValidate>
+    {evacuation && <label>{t('evacStep')}
+      <select value={stage} onChange={(event) => setStage(event.currentTarget.value)}>
+        {EVACUATION_STAGES.map((id) => <option value={id} key={id}>{stages[id]}</option>)}
+      </select>
+    </label>}
+    <label>{t('adEvacTeam')}
+      <select value={team} onChange={(event) => setTeam(event.currentTarget.value)}>
+        <option value="">{evacuation?.assigned_to ? t('adEvacUnassign') : t('adEvacNoTeam')}</option>
+        {rescuers.map((person) => <option value={person.id} key={person.id}>{person.display_name || t('adUnnamedRescuer')}</option>)}
+      </select>
+    </label>
+    <label>{t('evacDestination')}
+      <select value={center} onChange={(event) => setCenter(event.currentTarget.value)}>
+        <option value="">{t('evacNoCenter')}</option>
+        {openCenters.map((item) => <option value={item.id} key={item.id}>{item.name}{item.barangay ? ` · ${item.barangay}` : ''}</option>)}
+      </select>
+    </label>
+    <label>{t('evacDestinationNote')}
+      <input type="text" maxLength="200" value={destinationText} placeholder={evacuation?.destination_note ?? ''} onInput={(event) => setDestinationText(event.currentTarget.value)} />
+    </label>
+    <label class="hh-evac-share">
+      <input type="checkbox" checked={shareHome} onChange={(event) => setShareHome(event.currentTarget.checked)} /> {t('adEvacShareHome')}
+    </label>
+    {evacuation && <>
+      <label>{t('evacAssistance')}
+        <textarea rows="2" maxLength="300" value={assistance} placeholder={evacuation.assistance ?? ''} onInput={(event) => setAssistance(event.currentTarget.value)} />
+      </label>
+      <label>{t('evacOutcome')}
+        <textarea rows="2" maxLength="300" value={outcome} placeholder={evacuation.outcome ?? ''} onInput={(event) => setOutcome(event.currentTarget.value)} />
+      </label>
+    </>}
+    <label>{evacuation ? t('evacRemarks') : t('adEvacNote')}
+      <textarea rows="2" maxLength="500" value={remarks} placeholder={evacuation?.remarks ?? ''} onInput={(event) => setRemarks(event.currentTarget.value)} />
+    </label>
+    <p class="admin-field-help">{t('adEvacManual')} {t('evacSafeNote')}</p>
+    {error && <p class="form-error" role="alert">{error}</p>}
+    <div class="hh-adjust-actions">
+      <button type="button" class="admin-chip-button" onClick={onDone} disabled={isSaving}>{t('cancel')}</button>
+      <button type="submit" class="approve-button" disabled={isSaving}>
+        {isSaving && <span class="btn-spinner" aria-hidden="true" />} {evacuation ? t('evacSave') : t('adEvacStart')}
+      </button>
+    </div>
+  </form>
+}
+
+function EvacuationSection({ household, rescuers, centers, staffName, lang, onStart, onUpdate }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const [isEditing, setIsEditing] = useState(false)
+  const stages = t('evacStages')
+  const evacuation = household.evacuation
+  const open = evacuation && !evacuation.closed_at
+  const centerName = (id) => centers.find((item) => item.id === id)?.name
+  if (!onStart) return null
+  return <div class="hh-evac">
+    {open && <p class="admin-field-help"><strong>{t('evacHeading')}:</strong> {t('adEvacOpen', { stage: stages[evacuation.stage], team: evacuation.assigned_to ? staffName(evacuation.assigned_to) : t('adEvacNoTeam') })}
+      {(evacuation.destination_center_id || evacuation.destination_note) && ` · ${centerName(evacuation.destination_center_id) ?? evacuation.destination_note}`}
+      {` · ${timeAgo(evacuation.updated_at, lang)}`}</p>}
+    {evacuation && !open && <p class="admin-field-help">{t('adEvacClosed', { stage: stages[evacuation.stage], time: timeAgo(evacuation.closed_at, lang) })}
+      {evacuation.arrived_at && (evacuation.destination_center_id || evacuation.destination_note) && ` · ${centerName(evacuation.destination_center_id) ?? evacuation.destination_note}`}</p>}
+    {isEditing
+      ? <EvacuationForm household={household} evacuation={open ? evacuation : null} rescuers={rescuers} centers={centers} lang={lang} onStart={onStart} onUpdate={onUpdate} onDone={() => setIsEditing(false)} />
+      : <button type="button" class="admin-chip-button" onClick={() => setIsEditing(true)}><Icon name="home" size={13} /> {open ? t('adEvacUpdate') : t('adEvacStart')}</button>}
+  </div>
+}
+
+function HouseholdCard({ household, rank, lang, onAdjust, evacuationProps }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [isAdjusting, setIsAdjusting] = useState(false)
   const relationships = t('hhRelationships')
@@ -94,6 +231,8 @@ function HouseholdCard({ household, rank, lang, onAdjust }) {
       {household.unverified > 0 && <span class="hh-flag is-unverified" title={t('priorityPendingTitle')}><Icon name="info" size={13} /> {t('adHhUnverified', { n: household.unverified })}</span>}
       {household.adjustment_level && household.adjustment_level !== 'normal' && <span class={`hh-flag is-${household.adjustment_level}`}><Icon name={household.adjustment_level === 'raised' ? 'raise' : 'lower'} size={13} /> {levels[household.adjustment_level]}</span>}
     </div>
+    <p class="admin-field-help"><strong>{riskText[lang].label} · {riskText[lang].levels[household.risk.level]}</strong> {riskText[lang].reasons[household.risk.reason]}</p>
+    {evacuationProps && <EvacuationSection household={household} lang={lang} {...evacuationProps} />}
     <details class="hh-admin-more">
       <summary>{t('adHhDetails')}</summary>
       <ul class="hh-admin-members">
@@ -116,22 +255,33 @@ function HouseholdCard({ household, rank, lang, onAdjust }) {
   </article>
 }
 
-export function HouseholdsPanel({ households, loading, error, stale, onRefresh, onAdjust, zones, alerts, lang = 'en' }) {
+export function HouseholdsPanel({ households, loading, error, stale, onRefresh, onAdjust, zones, alerts, evacuations = null, rescuers = [], centers = [], staffName = () => '', onStartEvacuation, onUpdateEvacuation, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [status, setStatus] = useState('priority')
   const [barangay, setBarangay] = useState('')
   const [category, setCategory] = useState('')
   const [hazard, setHazard] = useState('any')
+  const [risk, setRisk] = useState('')
   const [search, setSearch] = useState('')
-  const ranked = rankHouseholds(households ?? [], { zones, alerts })
+  // The latest evacuation help per household (newest first from the database;
+  // a household has at most one open at a time). null before the migration.
+  const latestEvacuation = new Map()
+  for (const item of evacuations ?? []) if (!latestEvacuation.has(item.owner_id)) latestEvacuation.set(item.owner_id, item)
+  const withEvacuation = (households ?? []).map((household) => ({ ...household, evacuation: latestEvacuation.get(household.owner_id) ?? null }))
+  const evacuationProps = evacuations && onStartEvacuation ? { rescuers, centers, staffName, onStart: onStartEvacuation, onUpdate: onUpdateEvacuation } : null
+  const ranked = rankHouseholds(withEvacuation, { zones, alerts }).map((household) => ({
+    ...household, risk: householdRisk(household, household.exposure),
+  }))
   const query = search.trim().toLowerCase()
   const shown = ranked
     .filter((household) => status === 'all'
       || (status === 'priority' && household.priority_people > 0)
       || (status === 'call' && household.open_call)
+      || (status === 'evacuation' && household.evacuation && !household.evacuation.closed_at)
       || (status === 'unverified' && household.unverified > 0)
       || (status === 'adjusted' && household.adjustment_level && household.adjustment_level !== 'normal'))
-    .filter((household) => !barangay || household.barangay === barangay)
+    .filter((household) => !barangay || barangayKey(household.barangay) === barangayKey(barangay))
+    .filter((household) => !risk || household.risk.level === risk)
     .filter((household) => !category || household.categories?.includes(category))
     .filter((household) => hazard === 'any'
       || (hazard === 'exposed' && household.exposure.level > 0)
@@ -143,6 +293,7 @@ export function HouseholdsPanel({ households, loading, error, stale, onRefresh, 
     people: ranked.reduce((sum, household) => sum + (household.priority_people ?? 0), 0),
     exposed: ranked.filter((household) => household.priority_people > 0 && household.exposure.level > 0).length,
     calls: ranked.filter((household) => household.open_call).length,
+    evacuations: ranked.filter((household) => household.evacuation && !household.evacuation.closed_at).length,
   }
   const statusLabels = t('adHhStatusFilters')
   const hazardLabels = t('adHhHazardFilters')
@@ -163,6 +314,7 @@ export function HouseholdsPanel({ households, loading, error, stale, onRefresh, 
       <span><b>{totals.people}</b> {t('adHhStatPeople')}</span>
       <span><b>{totals.exposed}</b> {t('adHhStatExposed')}</span>
       <span><b>{totals.calls}</b> {t('adHhStatCalls')}</span>
+      {evacuationProps && <span><b>{totals.evacuations}</b> {t('adEvacStatOpen')}</span>}
     </div>
     <div class="hh-admin-filters">
       <label>{t('adHhFilterStatus')}
@@ -187,13 +339,19 @@ export function HouseholdsPanel({ households, loading, error, stale, onRefresh, 
           {HAZARD_FILTERS.map((id) => <option value={id} key={id}>{hazardLabels[id]}</option>)}
         </select>
       </label>
+      <label>{riskText[lang].label}
+        <select value={risk} onChange={(event) => setRisk(event.currentTarget.value)}>
+          <option value="">{t('adHhAll')}</option>
+          {Object.entries(riskText[lang].levels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+        </select>
+      </label>
       <input type="search" value={search} placeholder={t('adHhSearch')} aria-label={t('adHhSearch')} onInput={(event) => setSearch(event.currentTarget.value)} />
     </div>
     <LoadError error={error} onRetry={onRefresh} text={t} />
     {loading && !households
       ? <LoadingCards label={t('adHhLoading')} count={2} />
       : <div class="hh-admin-list">
-        {shown.map((household) => <HouseholdCard key={household.owner_id} household={household} rank={ranked.indexOf(household) + 1} lang={lang} onAdjust={onAdjust} />)}
+        {shown.map((household) => <HouseholdCard key={household.owner_id} household={household} rank={ranked.indexOf(household) + 1} lang={lang} onAdjust={onAdjust} evacuationProps={evacuationProps} />)}
         {shown.length === 0 && <EmptyState icon="users">{t('adHhNone')}</EmptyState>}
       </div>}
     <p class="admin-field-help">{t('adHhOrderHelp')}</p>

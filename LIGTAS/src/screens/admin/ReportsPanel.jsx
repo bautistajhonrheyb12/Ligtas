@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { getReportPhotoUrl } from '../../lib/supabase.js'
+import { exportIncidentReportSummary, getReportPhotoUrl } from '../../lib/supabase.js'
+import { PublishHazard } from './PublishHazard.jsx'
+import { LinkDuplicate } from './LinkDuplicate.jsx'
+import { SosOutcomeControls } from '../../components/SosOutcomeControls.jsx'
 import { Icon, LoadingCards, REPORT_CATEGORIES, downloadCsv, reportTypeLabel, reportTypeStyle, timeAgo, useFreshIds } from '../../lib/ui.jsx'
-import { STAFF_LABELS, countCategories, splitPriority } from '../../lib/priority.js'
 import { PriorityTags } from '../../components/PriorityTags.jsx'
 import { useConfirm } from '../../components/ConfirmDialog.jsx'
 import { assignQuestion, rejectQuestion, statusQuestion } from './reportDecisions.js'
@@ -13,6 +15,8 @@ import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks
 import { ConfirmFalseReport } from './StandingPanel.jsx'
 import { SafeNote, SosConversation } from '../../components/SosConversation.jsx'
 import { SosKindBadge } from '../../components/SosKind.jsx'
+import { SosPlaceCorrection } from '../../components/SosPlaceCorrection.jsx'
+import { callLocation, currentPlace } from '../../lib/callLocation.js'
 import { VERIFICATION_LABELS, verificationLabel } from '../../lib/verification.js'
 import { SUGGEST_URGENT_AT, corroboration, incidentGroups } from '../../lib/clusters.js'
 
@@ -132,6 +136,8 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
   // A report category, or '' for every category.
   const [category, setCategory] = useState('')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
   const rescuers = staff.filter((person) => person.role === 'rescuer')
   const staffName = (id) => staff.find((person) => person.id === id)?.display_name || t('adUnnamedRescuer')
   const fresh = useFreshIds(reports, reportSignature, { ready: !loading })
@@ -238,40 +244,33 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
   // Today's categories, then any older ones that past reports still use.
   const categoryOptions = [...REPORT_CATEGORIES, ...new Set(reports.map((report) => report.report_type).filter((type) => type !== 'SOS' && !REPORT_CATEGORIES.includes(type)))]
 
-  // The spreadsheet stays in English whoever exports it, so files from
-  // different people line up column for column.
-  const exportCsv = () => {
-    const rows = [[
-      'Submitted', 'Type', 'Priority', 'Status', 'Location', 'Latitude', 'Longitude', 'People affected',
-      'Vulnerable people', 'Verified priority', 'Unverified priority', 'Notes', 'Reporter', 'Reporter phone', 'SOS for', 'Person needing help', 'Their phone', 'Assigned team', 'Response stage', 'Resolved at', 'Outcome', 'Resolution note',
-    ]]
-    const categories = (list) => countCategories(list).map(([category, count]) => `${STAFF_LABELS[category]}${count > 1 ? ` x${count}` : ''}`).join('; ')
-    const csvName = (id) => staff.find((person) => person.id === id)?.display_name || 'Unnamed rescuer'
-    ordered.forEach((report) => rows.push([
-      new Date(report.created_at).toLocaleString(),
-      reportTypeLabel(report),
-      report.priority,
-      report.status,
-      report.location,
-      report.latitude ?? '',
-      report.longitude ?? '',
-      report.people_affected ?? '',
-      report.vulnerable_people ? 'Yes' : 'No',
-      categories(splitPriority(report).verified),
-      categories(splitPriority(report).unverified),
-      report.notes,
-      report.contact_name ?? '',
-      report.contact_phone ?? '',
-      report.report_type === 'SOS' ? (report.request_mode === 'other' ? 'Someone else' : 'Self') : '',
-      report.victim_name ?? '',
-      report.victim_phone ?? '',
-      report.assigned_to ? csvName(report.assigned_to) : '',
-      report.response_stage ?? '',
-      report.resolved_at ? new Date(report.resolved_at).toLocaleString() : '',
-      report.resolution_outcome ?? '',
-      report.resolution_note ?? '',
-    ]))
-    downloadCsv(`ligtas-reports-${new Date().toISOString().slice(0, 10)}.csv`, rows)
+  const exportCsv = async () => {
+    if (exporting || !ordered.length) return
+    setExportError('')
+    setExporting(true)
+    try {
+      const reports = await exportIncidentReportSummary(ordered.map((report) => report.id))
+      const rows = [[
+        'Submitted (UTC)', 'Type', 'Priority', 'Status', 'People affected', 'Vulnerable people',
+        'SOS for', 'Response stage', 'Resolved at (UTC)', 'Outcome',
+      ], ...reports.map((report) => [
+        new Date(report.created_at).toISOString(),
+        report.report_type,
+        report.priority,
+        report.status,
+        report.people_affected,
+        report.vulnerable_people ? 'Yes' : 'No',
+        report.request_mode === 'other' ? 'Someone else' : report.request_mode === 'self' ? 'Self' : '',
+        report.response_stage,
+        report.resolved_at ? new Date(report.resolved_at).toISOString() : '',
+        report.resolution_outcome,
+      ])]
+      downloadCsv(`ligtas-reports-${new Date().toISOString().slice(0, 10)}.csv`, rows)
+    } catch (error) {
+      setExportError(error.message || t('adReportExportFailed'))
+    } finally {
+      setExporting(false)
+    }
   }
 
   const reportCard = (report) => {
@@ -296,8 +295,8 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
             <small>{timeAgo(report.created_at, lang)} · {new Date(report.created_at).toLocaleString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>
           </div>
         </div>
-        <p class="admin-report-location"><Icon name="pin" size={14} /> {report.location}
-          {report.latitude != null && <a href={`https://www.google.com/maps?q=${report.latitude},${report.longitude}`} target="_blank" rel="noreferrer">{t('adOpenMap')}</a>}
+        <p class="admin-report-location"><Icon name="pin" size={14} /> {currentPlace(report)}
+          {callLocation(report) && <a href={`https://www.google.com/maps?q=${callLocation(report).latitude},${callLocation(report).longitude}`} target="_blank" rel="noreferrer">{t('adOpenMap')}</a>}
         </p>
         {integrity[report.id] === 'tampered' && <p class="integrity-warning" role="alert">
           <Icon name="alert" size={14} /><span><b>{t('adTamperedTitle')}</b> {t('adTamperedText')}</span>
@@ -373,6 +372,10 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         {/* Backup teams: only on an open SOS that has a lead team (null before the migration). */}
         {backups && report.report_type === 'SOS' && report.status === 'Verified' && report.assigned_to && <BackupTeams report={report} rows={backups.filter((row) => row.report_id === report.id)} rescuers={rescuers} teamLabel={teamLabel} staffName={staffName} confirm={confirm} onAdd={onAddBackup} onRemove={onRemoveBackup} lang={lang} />}
         <ConfirmFalseReport report={report} isConfirmed={falseReportIds.has(report.id)} onConfirm={onConfirmFalse} lang={lang} />
+        <PublishHazard key={report.id} report={report} integrity={integrity[report.id]} lang={lang} />
+        <LinkDuplicate key={`duplicate:${report.id}`} report={report} reports={reports} lang={lang} />
+        {report.report_type === 'SOS' && <SosOutcomeControls key={`outcome:${report.id}`} report={report} lang={lang} viewer="admin" onChanged={onRetry} />}
+        {report.report_type === 'SOS' && <SosPlaceCorrection key={`place:${report.id}`} report={report} lang={lang} onChanged={onRetry} />}
         {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">{t('adByName', { name: staffName(report.assigned_to) })}{report.resolved_at ? ` · ${timeAgo(report.resolved_at, lang)}` : ''}</small>}
         {report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
           <span>{t('adChangeStatus')}</span>
@@ -404,7 +407,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         <select class="admin-report-category" aria-label={t('adSortLabel')} value={sort} onChange={(event) => { setSort(event.currentTarget.value); setVisibleCount(PAGE_SIZE) }}>
           {Object.keys(SORTS).map((key) => <option value={key} key={key}>{sortLabels[key]}</option>)}
         </select>
-        <button type="button" class="admin-export-button" onClick={exportCsv} disabled={!filtered.length}><Icon name="download" size={16} /> {t('adExportCsv')}</button>
+        <button type="button" class="admin-export-button" onClick={exportCsv} disabled={!filtered.length || exporting}><Icon name="download" size={16} /> {t(exporting ? 'adReportExporting' : 'adExportCsv')}</button>
       </div>
       <div class="admin-report-filters">
         {FILTERS.map((item) => {
@@ -413,6 +416,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         })}
       </div>
     </div>
+    {exportError && <p class="admin-backup-error" role="alert">{exportError}</p>}
     <LoadError error={loadError} onRetry={onRetry} text={t} />
     {/* Outside the list and of no height, so showing it moves nothing. */}
     {!loading && newAbove > 0 && <div class="admin-new-above">

@@ -5,9 +5,8 @@ import { PRIORITY_ICONS, priorityPeopleOf } from '../../lib/priority.js'
 import { translate } from '../../lib/i18n.js'
 
 // The household of a call, for the team on it while it is open: closed until
-// tapped, then read once from the database (public.call_household checks that
-// this rescuer is on the call, and records the look). Households that agreed
-// before 9 December 2026 show categories and ages only, until they agree again.
+// tapped. The database checks the assignment, returns assistance categories
+// and records the access.
 export function CallHousehold({ report, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [state, setState] = useState({ status: 'idle', data: null, error: '' })

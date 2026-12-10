@@ -55,7 +55,7 @@ export const privacy = {
         { p: 'Information about disability, pregnancy, health and age is **sensitive personal information** under the Data Privacy Act. LIGTAS collects it only for priority rescue, and only after you give your consent.' },
         { list: [
           'Administrators see names, details and proofs, only to check them.',
-          'Rescuers see only the categories on your household\'s SOS and reports (for example, "Senior citizen ×2"), marked as verified once an administrator has checked the proof. They never see names, details or proofs.',
+          'The rescue team assigned to an open SOS or report from your household sees the names, ages, needs and the help each person needs, as you agreed when you listed them. If you have not agreed to the current wording, the team sees only the needs and ages. Supporting documents and the saved home pin stay private to authorized administrators and the household account. When MDRRMO arranges evacuation help for your household, an administrator may share the home pin with the assigned team for that task; this is recorded.',
           'Proofs are kept in private storage that only you and administrators can open, through links that expire after 5 minutes.',
           'You can withdraw your consent at any time in Prepare → Priority rescue. This deletes every entry and proof at once.',
         ] },
@@ -85,7 +85,7 @@ export const privacy = {
       { id: 'see', title: 'Who can see your information', blocks: [
         { who: [
           ['You', 'Your profile and its photo (no one else can see your photo), your reports and their status, your check-in, and your priority entries and proofs.'],
-          ['Rescuers', 'Every SOS and every verified report, with the reporter\'s name, mobile number, location, address, notes and photo; the priority categories on those calls; and safety check-ins.'],
+          ['Rescuers', 'A dispatch list with the type, approximate area and status of verified calls. An assigned team can open the contact details, exact emergency location, notes, photos and conversation for its open calls and see safety check-ins relevant to its assignments.'],
           ['Administrators', 'Everything rescuers see, plus all reports, profiles, priority entries and proofs, security records and the activity log.'],
           ['Your family (only if you join one)', 'Your name, barangay and safety check-in, and whether you sent an SOS in the last 24 hours and how the response is going. Never your location, reports or phone number. Anyone can leave the family at any time.'],
           ['Other residents', 'None of your personal information. A verified report may become a hazard point on the map, without your name or number.'],
@@ -111,16 +111,16 @@ export const privacy = {
           'LIGTAS uses your location only while it is open, and only if you allow it. It does not track you in the background or after you close it.',
           'Showing you on the map happens on your phone. (The map images it downloads show OpenStreetMap the area you are viewing.)',
           'Your location leaves your phone only when you send a report, SOS or safety check-in; while you share your live location after an SOS; when LIGTAS looks up the address of a spot you pin; when it works out travel times to the nearest evacuation centers (which it does automatically while open); or when you ask for directions.',
-          'After you send an SOS, while LIGTAS stays open, your phone keeps sending its position for that SOS, so rescuers can find you if you move. It stops when the SOS is resolved, 6 hours after you sent it, or when you tap Stop. Rescuers and administrators see it. Only the latest position is kept, and it is removed 7 days after the SOS is closed; the place you sent the SOS from stays with the report.',
+          'When you share live location for your own SOS, your phone keeps sending its position while LIGTAS is open. It stops when the SOS is resolved, 6 hours after you sent it, or when you tap Stop. Assigned responders and administrators can see it. The report keeps the original incident location, and its latest live position is cleared after the retention period.',
           'Routes you plan are not saved by LIGTAS.',
-          'Rescuers share their location with administrators only while location sharing is turned on.',
+          'While a rescuer shares their position, administrators can see it. The person who sent an open SOS can see a recent position from their assigned responder.',
           'Voice directions use your phone\'s own speech feature. Some phones may use an online voice service from the phone\'s maker.',
         ] },
       ] },
       { id: 'phone', title: 'Information stored on your phone', blocks: [
         { list: [
           'Recent alerts, evacuation centers, map points, your profile, your reports, your safety check-in and your family\'s latest status are saved on your phone, so they still show, and LIGTAS still opens, without a connection. This saved copy is deleted when you sign out.',
-          'Rescuers\' phones also keep the latest list of calls, including each reporter\'s name and number, so they can still respond when only phone calls work. It is deleted when they sign out.',
+          'The rescuer dashboard loads operational call records from the server. It does not save the call list, contacts or emergency locations for offline use.',
           'Reports written without a connection wait on your phone, and are sent when you are back online.',
           'Your language, go-bag checklist and the map images you have viewed stay on your phone for offline use.',
           'Signing in keeps a session key on your phone. LIGTAS uses no advertising or tracking cookies, and no analytics.',
@@ -230,7 +230,7 @@ export const privacy = {
         { p: 'Ang impormasyon tungkol sa kapansanan, pagbubuntis, kalusugan at edad ay **sensitibong personal na impormasyon** sa ilalim ng Data Privacy Act. Kinokolekta lang ito ng LIGTAS para sa priority rescue, at matapos mo lang ibigay ang pahintulot mo.' },
         { list: [
           'Nakikita ng mga administrator ang mga pangalan, detalye at patunay, para lang suriin ang mga ito.',
-          'Kategorya lang ang nakikita ng mga rescuer sa SOS at mga ulat ng bahay mo (halimbawa, "Senior citizen ×2"), na may markang beripikado kapag nasuri na ng administrator ang patunay. Hindi nila kailanman nakikita ang pangalan, detalye o patunay.',
+          'Makikita ng rescue team na nakatalaga sa bukas na SOS o ulat ng iyong sambahayan ang mga pangalan, edad, pangangailangan at tulong na kailangan ng bawat isa, ayon sa pinayagan mo nang ilista mo sila. Kung hindi ka pa pumapayag sa kasalukuyang paliwanag, pangangailangan at edad lang ang makikita ng team. Sa account ng sambahayan at sa mga awtorisadong administrator lamang makikita ang mga patunay at ang naka-save na pin ng bahay. Kapag nag-ayos ang MDRRMO ng tulong sa paglikas para sa iyong sambahayan, maaaring ibahagi ng administrator ang pin ng bahay sa nakatalagang team para sa gawaing iyon; itinatala ito.',
           'Nakatago ang mga patunay sa pribadong storage na ikaw at ang mga administrator lang ang makakabukas, gamit ang link na nag-e-expire pagkalipas ng 5 minuto.',
           'Puwede mong bawiin ang pahintulot mo anumang oras sa Maghanda → Priority rescue. Mabubura nito agad ang lahat ng entry at patunay.',
         ] },
@@ -260,7 +260,7 @@ export const privacy = {
       { id: 'see', title: 'Sino ang nakakakita ng impormasyon mo', blocks: [
         { who: [
           ['Ikaw', 'Ang profile mo at ang larawan nito (walang ibang nakakakita ng larawan mo), ang mga ulat mo at ang status ng mga ito, ang check-in mo, at ang mga priority entry at patunay mo.'],
-          ['Mga rescuer', 'Bawat SOS at bawat beripikadong ulat, kasama ang pangalan, numero, lokasyon, address, tala at litrato ng nag-ulat; ang mga kategorya ng priority sa mga tawag na iyon; at mga safety check-in.'],
+          ['Mga rescuer', 'Listahan ng mga beripikadong tawag na may uri, tinatayang lugar at status. Makikita ng nakatalagang team ang contact details, eksaktong lugar ng insidente, mga tala, litrato at usapan para sa mga bukas nitong tawag, pati ang mga safety check-in na kaugnay ng mga nakatalaga rito.'],
           ['Mga administrator', 'Lahat ng nakikita ng mga rescuer, pati ang lahat ng ulat, profile, priority entry at patunay, rekord pangseguridad, at talaan ng aktibidad.'],
           ['Ang pamilya mo (kung sumali ka lang)', 'Ang pangalan, barangay at safety check-in mo, at kung nagpadala ka ng SOS sa nakaraang 24 na oras at kumusta ang pagtugon. Hindi kailanman ang lokasyon, mga ulat o numero ng telepono mo. Puwedeng umalis sa pamilya ang sinuman anumang oras.'],
           ['Ibang residente', 'Wala sa personal mong impormasyon. Puwedeng maging hazard point sa mapa ang beripikadong ulat, nang wala ang pangalan o numero mo.'],
@@ -286,16 +286,16 @@ export const privacy = {
           'Ginagamit lang ng LIGTAS ang lokasyon mo habang bukas ito, at kung papayagan mo lang. Hindi ka nito sinusubaybayan sa background o kapag nakasara na ito.',
           'Sa telepono mo mismo nangyayari ang pagpapakita sa iyo sa mapa. (Ang mga larawan ng mapa na dina-download nito ay nagpapakita sa OpenStreetMap ng lugar na tinitingnan mo.)',
           'Lumalabas lang sa telepono mo ang lokasyon mo kapag nagpadala ka ng ulat, SOS o safety check-in; habang ibinabahagi mo ang live na lokasyon mo pagkatapos ng SOS; kapag hinahanap ng LIGTAS ang address ng lugar na pinin mo; kapag kinukuwenta nito ang tagal ng biyahe papunta sa pinakamalapit na evacuation center (awtomatiko habang bukas ito); o kapag humingi ka ng direksyon.',
-          'Pagkatapos mong magpadala ng SOS, habang bukas ang LIGTAS, patuloy na ipinapadala ng telepono mo ang posisyon nito para sa SOS na iyon, para mahanap ka ng mga rescuer kahit lumipat ka. Titigil ito kapag nalutas ang SOS, 6 na oras matapos mo itong ipadala, o kapag pinindot mo ang Itigil. Nakikita ito ng mga rescuer at administrator. Ang pinakahuling posisyon lang ang iniingatan, at binubura ito 7 araw matapos maisara ang SOS; nananatili sa ulat ang lugar kung saan mo ipinadala ang SOS.',
+          'Kapag ibinahagi mo ang live na lokasyon para sa sarili mong SOS, patuloy itong ipinapadala ng telepono mo habang bukas ang LIGTAS. Titigil ito kapag nalutas ang SOS, 6 na oras matapos itong ipadala, o kapag pinindot mo ang Itigil. Makikita ito ng nakatalagang team at mga administrator. Nananatili ang orihinal na lugar ng insidente sa ulat at binubura ang pinakahuling live na lokasyon matapos ang takdang panahon ng pag-iingat.',
           'Hindi sine-save ng LIGTAS ang mga rutang pinaplano mo.',
-          'Ibinabahagi lang ng mga rescuer ang lokasyon nila sa mga administrator habang naka-on ang pagbabahagi ng lokasyon.',
+          'Nakikita ng mga administrator ang lokasyon ng rescuer habang ibinabahagi ito. Makikita ng nagpadala ng bukas na SOS ang kamakailang lokasyon ng rescuer na nakatalaga sa kaniya.',
           'Ginagamit ng voice direction ang sariling speech feature ng telepono mo. May mga teleponong puwedeng gumamit ng online na voice service mula sa gumawa ng telepono.',
         ] },
       ] },
       { id: 'phone', title: 'Impormasyong naka-save sa telepono mo', blocks: [
         { list: [
           'Naka-save sa telepono mo ang mga bagong babala, evacuation center, map point, ang profile, mga ulat at safety check-in mo, at ang pinakahuling katayuan ng pamilya mo, para lumabas pa rin ang mga ito, at bumukas pa rin ang LIGTAS, kahit walang koneksyon. Nabubura ang naka-save na kopyang ito kapag nag-sign out ka.',
-          'Nag-iingat din ang telepono ng mga rescuer ng pinakahuling listahan ng mga tawag, kasama ang pangalan at numero ng bawat nag-ulat, para makatugon pa rin sila kahit tawag lang ang gumagana. Binubura ito kapag nag-sign out sila.',
+          'Kinukuha ng rescuer dashboard sa server ang mga rekord ng tawag. Hindi nito sine-save ang listahan ng tawag, contact details o lugar ng insidente para sa offline na paggamit.',
           'Ang mga ulat na isinulat nang walang koneksyon ay naghihintay sa telepono mo, at ipinapadala kapag may koneksyon na.',
           'Nananatili sa telepono mo ang wika, go-bag checklist at mga larawan ng mapang natingnan mo, para magamit offline.',
           'Nag-iiwan ng session key sa telepono mo ang pag-sign in. Walang advertising o tracking cookie at walang analytics ang LIGTAS.',

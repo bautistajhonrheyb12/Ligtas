@@ -1,81 +1,111 @@
-import { isNetworkError } from './supabase.js'
+import { isNetworkError } from './connection.js'
 
-// Reports written while offline are saved on the device and sent once the
-// connection returns. Photos are not queued: they can be too large for storage.
-// Each report remembers who wrote it, so a shared phone never sends one
-// person's report from another person's account.
 const QUEUE_KEY = 'ligtas-report-queue'
+const activeFlushes = new Map()
+const confirmedLocally = new Set()
 
 function readQueue() {
+  const queue = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '[]')
+  if (!Array.isArray(queue)) throw new Error('The local report queue could not be read.')
+  return queue
+}
+
+function saveQueue(queue) {
+  localStorage.setItem(QUEUE_KEY, JSON.stringify(queue))
+}
+
+const belongsTo = (ownerId) => (report) => Boolean(ownerId) && report.ownerId === ownerId
+export const queuedReportId = (report) => report.queueId ?? report.queuedAt
+
+export const QUEUE_STALE_MS = 2 * 60 * 60 * 1000
+export const isStaleQueued = (report, now = Date.now()) => now - new Date(report.queuedAt).getTime() > QUEUE_STALE_MS
+export const requiresQueuedReview = (report) => report.reportType === 'SOS' || Boolean(report.needsReview) || isStaleQueued(report)
+
+export function getQueuedReports(ownerId) {
   try {
-    return JSON.parse(localStorage.getItem(QUEUE_KEY)) ?? []
+    return readQueue().filter(belongsTo(ownerId))
   } catch {
     return []
   }
 }
 
-function saveQueue(queue) {
-  try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(queue))
-  } catch {
-    // Storage unavailable; the caller already showed the report as queued.
-  }
-}
-
-const belongsTo = (ownerId) => (report) => !report.ownerId || report.ownerId === ownerId
-
-// A report saved this long ago is not sent by itself when the connection
-// returns: what it describes may be over, and responders would treat it as
-// new. The person sees it in My reports and chooses Send now or Delete.
-export const QUEUE_STALE_MS = 2 * 60 * 60 * 1000
-export const isStaleQueued = (report, now = Date.now()) => now - new Date(report.queuedAt).getTime() > QUEUE_STALE_MS
-
-export function getQueuedReports(ownerId) {
-  return readQueue().filter(belongsTo(ownerId))
-}
-
 export function queueReport(report, ownerId) {
-  const { photoFile: _photo, ...rest } = report
-  // By the time it is sent the person may have moved, so a GPS position is
-  // marked as saved and the database does not treat it as their live location.
+  if (!ownerId) throw new Error('The local report queue needs a signed-in owner.')
+  const { photoFile: _photo, victimName: _name, victimPhone: _phone, ...rest } = report
   const locationSource = rest.locationSource === 'gps' ? 'saved' : rest.locationSource
-  saveQueue([...readQueue(), { ...rest, locationSource, ownerId: ownerId ?? null, queuedAt: new Date().toISOString() }])
+  const queue = readQueue()
+  if (rest.requestKey && queue.some((item) => item.ownerId === ownerId && item.requestKey === rest.requestKey)) return
+  saveQueue([...queue, { ...rest, locationSource, queueId: crypto.randomUUID(), ownerId, queuedAt: new Date().toISOString() }])
 }
 
-// Sends this person's queued reports in order. Reports that fail because of the
-// connection or the rate limit stay queued; reports the server refuses for any
-// other reason are dropped and returned so the person can be told. Old ones
-// (isStaleQueued) stay queued and are counted in held, unless only is given:
-// the queuedAt of the one report to send now (the person chose Send now).
-export async function flushQueuedReports(submit, ownerId, { only = null } = {}) {
+export function reportRetryable(error) {
+  return isNetworkError(error) || error?.status === 429 || error?.code === 'PT429' || /several reports|\d+ reports (in the last|waiting for review)|SOS limit|already have 3 open SOS/i.test(error?.message ?? '')
+}
+
+function updateQueuedReport(id, ownerId, next) {
   const queue = readQueue()
-  const mine = queue.filter(belongsTo(ownerId))
-  if (!mine.length) return { sent: 0, failed: [], held: 0 }
-  const remaining = queue.filter((report) => !belongsTo(ownerId)(report))
-  const failed = []
-  let sent = 0
-  let held = 0
+  const index = queue.findIndex((report) => queuedReportId(report) === id && belongsTo(ownerId)(report))
+  if (index === -1) return
+  if (next) queue[index] = next
+  else queue.splice(index, 1)
+  saveQueue(queue)
+}
+
+async function deliverQueuedReports(submit, ownerId, only) {
+  const mine = readQueue().filter(belongsTo(ownerId))
+  const result = { sent: 0, failed: [], held: 0, storageFailed: false }
   for (const report of mine) {
-    const chosen = only ? report.queuedAt === only : !isStaleQueued(report)
-    if (!chosen) {
-      if (!only) held += 1
-      remaining.push(report)
+    const id = queuedReportId(report)
+    const confirmationKey = ownerId + ':' + id
+    if (only ? id !== only : requiresQueuedReview(report)) {
+      if (!only && isStaleQueued(report)) result.held += 1
       continue
     }
+    // The queue can change while a previous report is sending.
+    if (!readQueue().some((item) => queuedReportId(item) === id && belongsTo(ownerId)(item))) continue
+    if (!confirmedLocally.has(confirmationKey)) {
+      try {
+        const { queuedAt: _time, queueId: _id, ownerId: _owner, needsReview: _review, ...payload } = report
+        await submit(payload)
+        confirmedLocally.add(confirmationKey)
+        result.sent += 1
+      } catch (error) {
+        if (!reportRetryable(error)) {
+          result.failed.push({ report, message: error?.message ?? String(error) })
+          try { updateQueuedReport(id, ownerId, { ...report, needsReview: true }) } catch { result.storageFailed = true }
+        }
+        continue
+      }
+    }
     try {
-      const { queuedAt: _queuedAt, ownerId: _owner, ...payload } = report
-      await submit(payload)
-      sent += 1
-    } catch (error) {
-      if (isNetworkError(error) || /several reports/i.test(error?.message ?? '')) remaining.push(report)
-      else failed.push({ report, message: error.message })
+      updateQueuedReport(id, ownerId, null)
+      confirmedLocally.delete(confirmationKey)
+    } catch {
+      result.storageFailed = true
     }
   }
-  saveQueue(remaining)
-  return { sent, failed, held }
+  return result
 }
 
-// Deletes one queued report (the person chose Delete).
-export function removeQueuedReport(queuedAt, ownerId) {
-  saveQueue(readQueue().filter((report) => !(report.queuedAt === queuedAt && belongsTo(ownerId)(report))))
+export async function flushQueuedReports(submit, ownerId, { only = null } = {}) {
+  // Serialize open tabs where possible and re-read storage before mutating it,
+  // so saves during an in-flight submission stay in the queue.
+  const previous = activeFlushes.get(ownerId) ?? Promise.resolve()
+  const flush = previous.catch(() => {}).then(() => {
+    const send = () => deliverQueuedReports(submit, ownerId, only)
+    return globalThis.navigator?.locks ? navigator.locks.request(QUEUE_KEY + ':' + ownerId, send) : send()
+  })
+  activeFlushes.set(ownerId, flush)
+  try {
+    return await flush
+  } catch {
+    return { sent: 0, failed: [], held: 0, storageFailed: true }
+  } finally {
+    if (activeFlushes.get(ownerId) === flush) activeFlushes.delete(ownerId)
+  }
+}
+
+export function removeQueuedReport(id, ownerId) {
+  updateQueuedReport(id, ownerId, null)
+  confirmedLocally.delete(ownerId + ':' + id)
 }

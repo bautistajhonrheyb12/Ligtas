@@ -186,3 +186,6 @@
 .alert-photo { display: block; width: 100%; max-width: 480px; aspect-ratio: 16 / 9; max-height: 240px; margin: 4px 0 2px; overflow: hidden; border: 1px solid var(--ui-border-line); border-radius: 12px; background: rgb(var(--gray-96-bg)); }
 .alert-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .alert-photo:focus-visible { outline: 3px solid rgb(var(--green-50-line) / 0.4); outline-offset: 2px; }
+
+/* A correction or all-clear being written: the full width of the alert card. */
+.alert-card .alert-revision { grid-column: 1 / -1; }

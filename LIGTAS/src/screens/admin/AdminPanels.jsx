@@ -1,10 +1,14 @@
 import { Fragment } from 'preact'
 import { useState } from 'preact/hooks'
-import { createRescuerAccount, deleteEvacuationCenter, publishAlert, updateEvacuationCenterStatus } from '../../lib/supabase.js'
+import { createRescuerAccount, deleteEvacuationCenter, publishAlert, recordEvacuationCenterHeadcount, updateEvacuationCenterStatus } from '../../lib/supabase.js'
+import { AlertAttribution } from '../../components/AlertAttribution.jsx'
+import { BARANGAYS } from '../../lib/centers.js'
 import { Icon, LoadingCards, PasswordChecklist, alertEndText, alertIcon, alertTypeLabel, passwordProblem, reportTypeLabel, reportTypeStyle, timeAgo, useFreshIds, useMinuteClock } from '../../lib/ui.jsx'
 import {
   MDRRMO_GUIDANCE,
+  OCCUPANT_LIMIT,
   addressParts,
+  centerAvailabilityKey,
   centerCapacity,
   centerLoad,
   centerSummary,
@@ -16,7 +20,6 @@ import {
   googleMapsUrl,
   hasPin,
   locationStatusOf,
-  occupantLimit,
 } from '../../lib/centers.js'
 import { AlertPhoto, AlertPhotoField, AlertTypeField, ExpiryField, alertTypeProblem, expiryFor } from '../../components/AlertFields.jsx'
 import { availabilityLabel, availabilityOf, responseStepLabel } from '../../lib/rescue.js'
@@ -46,7 +49,6 @@ function fillSlots(template, slots) {
 
 // The wording for each pin state and capacity level (shared with residents).
 const LOCATION_KEYS = { confirmed: 'locConfirmed', unconfirmed: 'locUnconfirmed', unknown: 'adLocUnknown' }
-const LEVEL_KEYS = { open: 'capOpen', busy: 'capBusy', critical: 'capCritical', unknown: 'capUnknown' }
 
 function capacityText(center, t) {
   const load = centerLoad(center)
@@ -58,6 +60,7 @@ function capacityText(center, t) {
 function CenterCard({ center, onEdit, onNotice, onChanged, lang, isFresh = false }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [isSaving, setIsSaving] = useState(false)
+  const [headcount, setHeadcount] = useState(null)
   const [confirm, confirmDialog] = useConfirm()
   const load = centerLoad(center)
   const kind = classificationOf(center)
@@ -67,21 +70,28 @@ function CenterCard({ center, onEdit, onNotice, onChanged, lang, isFresh = false
   const address = addressParts(center)
   const mapsUrl = googleMapsUrl(center)
 
-  // Only the changed fields are written, so nothing else about the center is touched.
-  const save = async (changes) => {
+  const saveChange = async (run) => {
     setIsSaving(true)
     try {
-      await updateEvacuationCenterStatus(center.id, changes)
+      await run()
       onChanged()
+      return true
     } catch (error) {
       onNotice(error.message, true)
+      onChanged()
+      return false
     } finally {
       setIsSaving(false)
     }
   }
 
-  const limit = occupantLimit(center)
-  const adjust = (delta) => save({ occupants: Math.min(Math.max(center.occupants + delta, 0), limit) })
+  const save = (changes) => saveChange(() => updateEvacuationCenterStatus(center.id, changes))
+  const adjust = (delta) => saveChange(() => recordEvacuationCenterHeadcount(center.id, { delta }))
+  const submitHeadcount = async (event) => {
+    event.preventDefault()
+    await saveChange(() => recordEvacuationCenterHeadcount(center.id, { count: Number(headcount.count), version: headcount.version }))
+    setHeadcount(null)
+  }
 
   // Closing hides the center from citizens' "nearest center" and directions,
   // so it is confirmed; opening is not.
@@ -149,20 +159,26 @@ function CenterCard({ center, onEdit, onNotice, onChanged, lang, isFresh = false
       {center.verification_notes && <details class="center-notes"><summary>{t('adStillChecking')}</summary><p>{center.verification_notes}</p></details>}
       {location === 'unconfirmed' && <button type="button" class="center-confirm-pin" disabled={isSaving} onClick={confirmPin}><Icon name="check" size={14} /> {t('adMarkPinChecked')}</button>}
       <div class="admin-center-chips">
-        <span class={`capacity-chip capacity-chip--${center.is_open ? load.level : 'closed'}`}>{center.is_open ? t(LEVEL_KEYS[load.level]) : t('closed')}</span>
+        <span class={`capacity-chip capacity-chip--${load.level}`}>{t(centerAvailabilityKey(center, load))}</span>
         <small>{t('adUpdatedAgo', { time: timeAgo(center.updated_at, lang).toLowerCase() })}</small>
       </div>
     </div>
     <div class="admin-center-capacity">
       <strong>{capacity.main}</strong>
       <span>{capacity.sub}</span>
+      <small>{center.occupancy_updated_at ? t('headcountUpdated', { time: timeAgo(center.occupancy_updated_at, lang) }) : t('headcountTimeUnknown')}</small>
       {load.percent != null && <div><i data-level={load.level} style={{ width: `${load.percent}%` }} /></div>}
       <div class="admin-occupancy-controls" aria-label={t('adAdjustOccupants', { name: title })}>
         <button type="button" disabled={isSaving || center.occupants === 0} onClick={() => adjust(-10)}>−10</button>
         <button type="button" disabled={isSaving || center.occupants === 0} onClick={() => adjust(-1)}>−1</button>
-        <button type="button" disabled={isSaving || center.occupants >= limit} onClick={() => adjust(1)}>+1</button>
-        <button type="button" disabled={isSaving || center.occupants >= limit} onClick={() => adjust(10)}>+10</button>
+        <button type="button" disabled={isSaving || center.occupants >= OCCUPANT_LIMIT} onClick={() => adjust(1)}>+1</button>
+        <button type="button" disabled={isSaving || center.occupants >= OCCUPANT_LIMIT} onClick={() => adjust(10)}>+10</button>
       </div>
+      {headcount ? <form class="center-compose-grid" onSubmit={submitHeadcount}>
+        <label class="is-wide">{t('adPeopleHereNow')}<input type="number" min="0" max={OCCUPANT_LIMIT} required value={headcount.count} onInput={(event) => setHeadcount({ ...headcount, count: event.currentTarget.value })} /></label>
+        <button class="secondary-action" type="submit" disabled={isSaving}>{t('adSaveHeadcount')}</button>
+        <button class="inline-link" type="button" disabled={isSaving} onClick={() => setHeadcount(null)}>{t('cancel')}</button>
+      </form> : <button type="button" class="inline-link" disabled={isSaving} onClick={() => setHeadcount({ count: center.occupants, version: center.occupancy_version })}>{t('adRecordHeadcount')}</button>}
     </div>
     <div class="admin-center-actions">
       <button type="button" class={`admin-toggle${center.is_open ? ' is-on' : ''}`} role="switch" aria-checked={center.is_open} disabled={isSaving} onClick={toggleOpen}>
@@ -206,7 +222,7 @@ const CENTER_SORTS = {
   space: (a, b) => (centerLoad(b).spaceLow ?? -1) - (centerLoad(a).spaceLow ?? -1) || byKindThenPlace(a, b),
   name: (a, b) => a.name.localeCompare(b.name) || (a.barangay ?? '').localeCompare(b.barangay ?? ''),
 }
-const centerSignature = (center) => [center.occupants, center.is_open, center.capacity, center.capacity_max, center.location_status, center.name].join('|')
+const centerSignature = (center) => [center.occupancy_version, center.occupants, center.is_open, center.capacity, center.capacity_max, center.location_status, center.name].join('|')
 
 export function CentersPanel({ centers, loading, loadError, onRetry, onAdd, onEdit, onNotice, onChanged, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
@@ -443,6 +459,69 @@ function audienceText(roles, lang) {
   return roles.includes('rescuer') ? text.rescuers : text.citizens
 }
 
+// Who issued the information and where it came from. Optional on a new alert,
+// required on a correction or all-clear. Never filled in for the admin, so no
+// source is ever made up.
+const sourceFields = (form) => ({
+  authority: String(form.get('authority') ?? '').trim(),
+  source: String(form.get('source') ?? '').trim(),
+  url: String(form.get('sourceUrl') ?? '').trim(),
+})
+function sourceProblem({ authority, source, url }, required, t) {
+  if (required && (authority.length < 2 || source.length < 2)) return t('adAlertSourceNeeded')
+  if (authority.length === 1 || source.length === 1) return t('adAlertSourceShort')
+  if (url && !/^https:\/\/\S+$/i.test(url)) return t('adAlertSourceUrlBad')
+  return ''
+}
+function SourceFields({ alert = null, required = false, lang }) {
+  const t = (key) => translate(lang, key)
+  return <>
+    <div class="alert-compose-grid">
+      <label>{t('adAlertAuthority')}<small class="admin-field-help">{t(required ? 'adAlertAuthorityHelpNeeded' : 'adAlertAuthorityHelp')}</small><input name="authority" maxLength="120" required={required} defaultValue={alert?.authority ?? ''} placeholder={t('adAlertAuthorityExample')} /></label>
+      <label>{t('adAlertSource')}<small class="admin-field-help">{t('adAlertSourceHelp')}</small><input name="source" maxLength="120" required={required} defaultValue={alert?.sourceName ?? ''} placeholder={t('adAlertSourceExample')} /></label>
+    </div>
+    <label>{t('adAlertSourceUrl')}<input name="sourceUrl" type="url" maxLength="500" defaultValue={alert?.sourceUrl ?? ''} placeholder="https://" /></label>
+  </>
+}
+
+// A correction or an all-clear for an alert that was sent (revise_local_alert).
+function AlertRevision({ alert, kind, onCancel, onRevise, lang }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async (event) => {
+    event.preventDefault()
+    if (busy) return
+    const form = new FormData(event.currentTarget)
+    const source = sourceFields(form)
+    const problem = sourceProblem(source, true, t)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await onRevise({ alertId: alert.id, kind, title: String(form.get('title')).trim(), message: String(form.get('message')).trim(), ...source })
+    } catch (failure) {
+      setError(failure.messageKey ? t(failure.messageKey) : failure.message)
+      setBusy(false)
+    }
+  }
+  return <form class="admin-create-alert alert-compose alert-revision" onSubmit={submit}><section class="alert-compose-section">
+    <h3>{t(kind === 'all_clear' ? 'adAllClearTitle' : 'adCorrectTitle')}</h3>
+    <p class="admin-field-help">{t(kind === 'all_clear' ? 'adAllClearHelp' : 'adCorrectHelp')}</p>
+    <label>{t('adAlertTitle')}<input name="title" required minLength="2" maxLength="68" defaultValue={kind === 'correction' ? alert.title.replace(/^(Correction|All-clear): /, '').slice(0, 68) : ''} /></label>
+    <label>{t('adAlertMessage')}<textarea name="message" required maxLength="1000" rows="3" defaultValue={kind === 'correction' ? alert.description : ''} /></label>
+    <SourceFields alert={alert} required lang={lang} />
+    {error && <p class="form-error" role="alert">{error}</p>}
+    <div class="alert-compose-actions">
+      <button type="button" class="alert-cancel-button" onClick={onCancel} disabled={busy}>{t('cancel')}</button>
+      <button class="admin-publish-button" type="submit" disabled={busy}>{busy && <span class="btn-spinner" aria-hidden="true" />}{t(kind === 'all_clear' ? 'adSendAllClear' : 'adSendCorrection')}</button>
+    </div>
+  </section></form>
+}
+
 export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const severityHints = t('adSevHints')
@@ -452,6 +531,8 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [typeOther, setTypeOther] = useState('')
   const [severity, setSeverity] = useState('High')
   const [audience, setAudience] = useState(['Citizens', 'Rescuers'])
+  // Chosen from the 24-barangay inventory; none means the whole town.
+  const [barangays, setBarangays] = useState([])
   const [expiryChoice, setExpiryChoice] = useState('')
   const [customEnd, setCustomEnd] = useState('')
   // An optional photo, ready to send (components/AlertFields.jsx).
@@ -460,6 +541,7 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [error, setError] = useState('')
 
   const toggleAudience = (value) => setAudience((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value])
+  const toggleBarangay = (name) => setBarangays((current) => current.includes(name) ? current.filter((item) => item !== name) : [...current, name])
 
   const submit = async (event) => {
     event.preventDefault()
@@ -471,12 +553,12 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
     // Worked out again at the moment of sending, so a time chosen a while ago
     // is checked against the current time.
     const expiry = expiryFor(expiryChoice, customEnd, Date.now(), lang)
-    const problem = typeProblem || expiry.error || (!targetRoles.length ? t('adChooseAudience') : '')
+    const source = sourceFields(form)
+    const problem = typeProblem || expiry.error || (!targetRoles.length ? t('adChooseAudience') : '') || sourceProblem(source, false, t)
     if (problem) {
       setError(problem)
       return
     }
-    const barangays = form.get('barangays').split(',').map((item) => item.trim()).filter(Boolean)
     setIsSaving(true)
     setError('')
     try {
@@ -491,6 +573,9 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         barangays,
         expiresAt: expiry.expiresAt,
         photo,
+        authority: source.authority,
+        sourceName: source.source,
+        sourceUrl: source.url,
       })
       onPublished()
     } catch (publishError) {
@@ -521,14 +606,23 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         <label>{t('adAlertTitle')}<input name="title" required minLength="2" maxLength="80" placeholder={t('adAlertTitleExample')} /></label>
         <label>{t('adAlertMessage')}<textarea name="message" required maxLength="1000" rows="3" placeholder={t('adAlertMessageHint')} /></label>
         <AlertPhotoField file={photo} onChange={(value) => { setPhoto(value); setError('') }} disabled={isSaving} lang={lang} />
+        <SourceFields lang={lang} />
       </section>
 
       <section class="alert-compose-section" aria-labelledby="alert-step-where">
         <h3 id="alert-step-where"><span aria-hidden="true">3</span> {t('adStepWhere')}</h3>
-        <div class="alert-compose-grid">
-          <label>{t('adAffectedArea')}<small class="admin-field-help">{t('adAffectedAreaHelp')}</small><input name="location" required minLength="2" maxLength="160" placeholder={t('adAffectedAreaExample')} /></label>
-          <label>{t('adNotifyBarangays')}<small class="admin-field-help">{t('adNotifyBarangaysHelp')}</small><input name="barangays" maxLength="400" placeholder={t('adNotifyBarangaysExample')} /></label>
-        </div>
+        <label>{t('adAffectedArea')}<small class="admin-field-help">{t('adAffectedAreaHelp')}</small><input name="location" required minLength="2" maxLength="160" placeholder={t('adAffectedAreaExample')} /></label>
+        <fieldset class="admin-audience">
+          <legend>{t('adNotifyBarangays')}</legend>
+          <small class="admin-field-help">{t('adNotifyBarangaysPick')}</small>
+          <div class="alert-audience-chips">
+            {BARANGAYS.map((name) => <label class={`alert-audience-chip${barangays.includes(name) ? ' is-checked' : ''}`} key={name}>
+              <input type="checkbox" name="barangays" value={name} checked={barangays.includes(name)} onChange={() => toggleBarangay(name)} />
+              {barangays.includes(name) && <Icon name="check" size={14} />}
+              {name}
+            </label>)}
+          </div>
+        </fieldset>
       </section>
 
       <section class="alert-compose-section" aria-labelledby="alert-step-who">
@@ -558,8 +652,10 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   </>
 }
 
-export function AlertList({ alerts, loading, error, onEnd, onDelete, lang = 'en' }) {
+export function AlertList({ alerts, loading, error, onEnd, onDelete, onRevise, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
+  // { id, kind } while a correction or all-clear is being written.
+  const [revising, setRevising] = useState(null)
   const now = useMinuteClock()
   const fresh = useFreshIds(alerts, (alert) => [alert.title, alert.expiresAt].join('|'), { ready: !loading })
   return <div class="ops-alert-list">
@@ -575,6 +671,7 @@ export function AlertList({ alerts, loading, error, onEnd, onDelete, lang = 'en'
           </div>
           <h3>{alert.title}</h3>
           <p>{alert.description}</p>
+          <AlertAttribution alert={alert} lang={lang} />
           {alert.photoPath && <AlertPhoto path={alert.photoPath} title={alert.title} lang={lang} />}
           <ul class="alert-card-facts">
             <li><Icon name="pin" size={13} /> {alert.location}</li>
@@ -583,7 +680,10 @@ export function AlertList({ alerts, loading, error, onEnd, onDelete, lang = 'en'
             <li><Icon name="send" size={13} /> {t('adSentAgo', { time: timeAgo(alert.createdAt, lang).toLowerCase() })}</li>
           </ul>
         </div>
-        {(onEnd || onDelete) && <div class="admin-alert-actions">
+        {revising?.id === alert.id && <AlertRevision alert={alert} kind={revising.kind} lang={lang} onCancel={() => setRevising(null)} onRevise={async (changes) => { await onRevise(changes); setRevising(null) }} />}
+        {(onEnd || onDelete || onRevise) && revising?.id !== alert.id && <div class="admin-alert-actions">
+          {onRevise && <button type="button" class="admin-alert-end" onClick={() => setRevising({ id: alert.id, kind: 'correction' })}><Icon name="edit" size={13} /> {t('adCorrectAlert')}</button>}
+          {onRevise && alert.kind !== 'all_clear' && <button type="button" class="admin-alert-end" onClick={() => setRevising({ id: alert.id, kind: 'all_clear' })}><Icon name="check" size={13} /> {t('adAllClearAlert')}</button>}
           {onEnd && <ConfirmButton class="admin-alert-end" label={t('adEndLabel', { title: alert.title })} onConfirm={() => onEnd(alert)} ask={{
             title: t('adEndTitle', { title: alert.title }),
             message: t('adEndText'),

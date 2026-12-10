@@ -23,7 +23,7 @@ export function useReportIntegrity(reports) {
 
   useEffect(() => {
     if (Date.now() < pausedUntilRef.current) return
-    const pending = reports.filter((report) => checkedRef.current.get(report.id) !== fingerprint(report))
+    const pending = reports.filter((report) => !report.dispatch_summary && checkedRef.current.get(report.id) !== fingerprint(report))
     if (!pending.length) return
     pending.forEach((report) => checkedRef.current.set(report.id, fingerprint(report)))
 
@@ -48,7 +48,7 @@ export function useReportIntegrity(reports) {
 
 // Map markers say when a report was changed outside the app.
 export function markTampered(reports, statuses) {
-  return reports.map((report) => statuses[report.id] === 'tampered'
+  return reports.map((report) => !report.dispatch_summary && statuses[report.id] === 'tampered'
     ? { ...report, location: `⚠ Changed outside the app · ${report.location}` }
     : report)
 }

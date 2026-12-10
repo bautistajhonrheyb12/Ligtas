@@ -2,20 +2,27 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import { Icon } from '../../lib/ui.jsx'
 import { centerMapLabels } from '../../components/CentersDirectory.jsx'
+import { canNavigateToCenter } from '../../lib/centers.js'
 import { MapLegend, SAMPLES, placeGroups } from '../../components/MapLegend.jsx'
 import { freshnessText, initialsOf } from './SosTracking.jsx'
+import { getPublicFloodHistory } from '../../lib/supabase.js'
 import {
   AREA_EDGE,
   createLigtasMap,
   createRescuerMarker,
   isRoughFix,
   drawEvacuationCenters,
+  drawFloodHistory,
   drawMapPoints,
+  drawPublicHazards,
   drawRoute,
   drawSosPoint,
   drawUserPosition,
+  FLOOD_HISTORY_FILL,
+  FLOOD_HISTORY_STROKE,
   frameArea,
   refitArea,
+  reportMarkerColors,
   showsWholeTown,
   removeLigtasMap,
   removeRescuerMarker,
@@ -28,6 +35,7 @@ import {
 // The map key slides between its two places in this time (account for it
 // before measuring where the key ended up).
 const LEGEND_MOVE_MS = 280
+const NO_PUBLIC_INCIDENTS = []
 
 // Where an element sits in the page once any slide-in animation has finished:
 // offsets ignore transforms, so the header and panel are measured at rest even
@@ -83,7 +91,7 @@ function refit(map, container, wholeTown) {
 
 // isSheetOpen: the panel is pulled up over the map (on phones the key then
 // steps aside instead of hiding under it).
-export function CitizenMap({ points, centers, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, isSheetOpen = false, t, lang = 'en', onNavigateCenter, onCenterDetails, tracking = null }) {
+export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDENTS, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, isSheetOpen = false, t, lang = 'en', onNavigateCenter, onCenterDetails, tracking = null }) {
   // The popup buttons always call the latest handlers.
   const centerActionsRef = useRef({})
   centerActionsRef.current = { navigate: onNavigateCenter, details: onCenterDetails }
@@ -95,7 +103,15 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
   const centersLayerRef = useRef(null)
   const drawCentersRef = useRef(() => {})
   // Map layers the person switched off in the map key (for this visit only).
-  const [shown, setShown] = useState({ hazards: true, centers: true })
+  // Past flood reports start off, and are fetched only when switched on.
+  const [shown, setShown] = useState({ hazards: true, centers: true, publicIncidents: true, floodHistory: false })
+  const [floodHistory, setFloodHistory] = useState(null)
+  useEffect(() => {
+    if (!shown.floodHistory || floodHistory) return undefined
+    let alive = true
+    getPublicFloodHistory().then((squares) => { if (alive) setFloodHistory(squares) }).catch(() => {})
+    return () => { alive = false }
+  }, [shown.floodHistory])
   const userLayerRef = useRef(null)
   const trackLayerRef = useRef(null)
   const framedSosRef = useRef(null)
@@ -158,7 +174,9 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
+    if (shown.floodHistory && floodHistory) drawFloodHistory(layer, floodHistory, { t })
     if (shown.hazards) drawMapPoints(layer, points, { lang })
+    if (shown.publicIncidents) drawPublicHazards(layer, publicIncidents, { t, lang })
     drawCentersRef.current = () => {
       const centersLayer = centersLayerRef.current
       if (!centersLayer || !mapInstanceRef.current) return
@@ -168,13 +186,13 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
         map: mapInstanceRef.current,
         labels: centerMapLabels(t, lang),
         actions: [
-          { key: 'navigate', label: t('navigate'), icon: 'navigate', run: (center) => centerActionsRef.current.navigate?.(center) },
+          { key: 'navigate', label: t('navigate'), icon: 'navigate', when: canNavigateToCenter, run: (center) => centerActionsRef.current.navigate?.(center) },
           { key: 'details', label: t('centerDetails'), run: (center) => centerActionsRef.current.details?.(center) },
         ],
       })
     }
     drawCentersRef.current()
-  }, [points, centers, lang, shown.hazards, shown.centers])
+  }, [points, centers, publicIncidents, lang, shown.hazards, shown.centers, shown.publicIncidents, shown.floodHistory, floodHistory])
 
   useEffect(() => {
     const map = mapInstanceRef.current
@@ -294,11 +312,13 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
       credit="© OpenStreetMap contributors"
       isHidden={isSheetOpen}
-      groups={citizenLegend({ t, points, centers, userPosition, trackingMode, tracking, isShown })}
+      groups={citizenLegend({ t, points, centers, publicIncidents, floodHistory: shown.floodHistory ? floodHistory : null, userPosition, trackingMode, tracking, isShown })}
       note={!trackingMode ? t('legendSosNote') : teamsOnMap(tracking, isShown).length === 0 ? t('legendWaitingTeam') : ''}
       layers={[
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
+        { id: 'publicIncidents', label: t('publicHazardTitle'), on: shown.publicIncidents, onToggle: (on) => setShown((current) => ({ ...current, publicIncidents: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
+        { id: 'floodHistory', label: t('floodHistoryTitle'), on: shown.floodHistory, onToggle: (on) => setShown((current) => ({ ...current, floodHistory: on })) },
       ]}
     />
   </div>
@@ -320,7 +340,7 @@ function teamsOnMap(tracking, isShown) {
 // state a team is shown in gets its own line: coming (with the direction
 // arrow when the map shows one), a location a few minutes old, the last
 // known place.
-function citizenLegend({ t, points, centers, userPosition, trackingMode, tracking, isShown }) {
+function citizenLegend({ t, points, centers, publicIncidents, floodHistory, userPosition, trackingMode, tracking, isShown }) {
   const teams = trackingMode ? teamsOnMap(tracking, isShown) : []
   const has = (state) => teams.some((team) => team.state === state)
   // The map draws the arrow for a live or few-minutes-old team with a known
@@ -335,6 +355,12 @@ function citizenLegend({ t, points, centers, userPosition, trackingMode, trackin
       tracking?.route?.coords?.length > 1 && { id: 'route', sample: SAMPLES.route(Boolean(tracking.route.old)), label: tracking.route.old ? t('legendRouteOld') : t('legendRoute') },
     ].filter(Boolean) },
     ...placeGroups(t, { points, centers }),
+    publicIncidents.length > 0 && { id: 'verified-hazards', title: t('publicHazardTitle'), items: [
+      { id: 'approximate', sample: SAMPLES.report(...reportMarkerColors.Urgent, { label: '!' }), label: t('publicHazardApproximate') },
+    ] },
+    floodHistory && { id: 'flood-history', title: t('floodHistoryTitle'), items: [
+      { id: 'squares', sample: <span class="map-key-area" style={{ borderColor: FLOOD_HISTORY_STROKE, borderStyle: 'dashed', borderRadius: '3px', background: FLOOD_HISTORY_FILL }} />, label: floodHistory.length ? t('floodHistoryLegend') : t('floodHistoryNone') },
+    ] },
     userPosition && { id: 'you', title: t('legendGroupYou'), items: [
       { id: 'you', sample: isRoughFix(userPosition.accuracy) ? SAMPLES.youRough() : SAMPLES.you(), label: isRoughFix(userPosition.accuracy) ? t('legendYouRough') : t('legendYou') },
     ] },

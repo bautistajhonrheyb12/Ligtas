@@ -87,7 +87,7 @@ export function ActiveOps({ calls, loading, myId, myPosition, integrity, staffNa
       backups={backupsFor(call.id)}
       lang={lang}
       footer={<>
-        {call.status === 'Verified' && <CallHousehold report={call} lang={lang} />}
+        {!call.dispatch_summary && call.status === 'Verified' && call.report_type === 'SOS' && call.request_mode !== 'other' && call.reporter_kind !== 'guest' && <CallHousehold report={call} lang={lang} />}
         <FieldNotes call={call} notes={notesFor(call.id) ?? []} staffName={staffName} myId={myId} canAdd onAdd={onAddNote} lang={lang} />
       </>}
     >

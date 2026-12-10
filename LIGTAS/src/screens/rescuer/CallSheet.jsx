@@ -6,7 +6,7 @@ import { avoidAreas, hazardZones } from '../../lib/hazards.js'
 import { distanceM, formatMeters, formatMinutes } from '../../lib/navigation.js'
 import { requestTravelTimes } from '../../lib/routing.js'
 import { Icon, directionsUrl, reportTypeLabel, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
-import { centerLoad, centerTitle, hasPin, mayHaveRoom } from '../../lib/centers.js'
+import { centerAvailabilityKey, centerLoad, centerTitle, hasPin } from '../../lib/centers.js'
 import { priorityLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
 import { acknowledgeOnce } from '../../lib/useAcknowledgeOnView.js'
@@ -34,6 +34,7 @@ function positionLine(report, t, lang) {
 // capacity is never shown as a number.
 function spaceText(center, t) {
   const load = centerLoad(center)
+  if (load.availability === 'full' || !load.occupancyRecorded) return t(centerAvailabilityKey(center, load))
   if (load.status === 'unverified') return center.occupants > 0 ? t('rxShelteredUnconfirmed', { n: center.occupants }) : t('rxCapacityUnconfirmed')
   if (load.status === 'estimated') return t('rxSpaceEstimate', { low: load.spaceLow, high: load.spaceHigh })
   return t('rxSpaceFree', { free: load.spaceLow, capacity: center.capacity })
@@ -151,9 +152,9 @@ export function CallSheet({ report, myPosition, points, reports, centers = [], i
     {centers.length > 0 && <div class="rx-sheet-centers">
       <h4><Icon name="home" size={14} /> {t('rxNearestCenters')}</h4>
       <ul>
-        {nearestCenters(centers, target).map(({ center, meters }) => <li key={center.id} class={mayHaveRoom(center) ? '' : 'is-full'}>
+        {nearestCenters(centers, target).map(({ center, meters }) => <li key={center.id} class={centerLoad(center).availability === 'full' ? 'is-full' : ''}>
           <strong>{centerTitle(center)}</strong>
-          <span>{t('rxFromCall', { m: formatMeters(meters) })} · {mayHaveRoom(center) ? spaceText(center, t) : t('rxFull')}</span>
+          <span>{t('rxFromCall', { m: formatMeters(meters) })} · {spaceText(center, t)}</span>
         </li>)}
       </ul>
     </div>}

@@ -14,6 +14,8 @@ export const BARANGAYS = [
 ]
 
 export const FACILITY_TYPES = ['evacuation_center', 'covered_court', 'school', 'chapel', 'barangay_hall', 'other']
+export const ACCESSIBILITY_STATUSES = ['unknown', 'wheelchair_accessible', 'limited']
+export const OCCUPANT_LIMIT = 100000
 const FACILITY_LABELS = {
   en: { evacuation_center: 'Evacuation center', covered_court: 'Covered court', school: 'School', chapel: 'Chapel', barangay_hall: 'Barangay hall', other: 'Other facility' },
   tl: { evacuation_center: 'Evacuation center', covered_court: 'Covered court', school: 'Paaralan', chapel: 'Kapilya', barangay_hall: 'Barangay hall', other: 'Ibang pasilidad' },
@@ -46,32 +48,35 @@ export function centerCapacity(center) {
 // end, so a center reads "near capacity" early rather than late.
 export function centerLoad(center) {
   const { status, low, high } = centerCapacity(center)
-  if (status === 'unverified') return { status, level: 'unknown', percent: null, spaceLow: null, spaceHigh: null }
+  const occupancyRecorded = Boolean(center.occupancy_updated_at)
+  if (status === 'unverified') return { status, level: 'unknown', availability: center.is_open ? 'unknown' : 'closed', occupancyRecorded, percent: null, spaceLow: null, spaceHigh: null }
   const ratio = center.occupants / low
-  const level = ratio >= 0.85 ? 'critical' : ratio >= 0.6 ? 'busy' : 'open'
+  const spaceLow = Math.max(low - center.occupants, 0)
+  const spaceHigh = Math.max(high - center.occupants, 0)
+  const availability = !center.is_open ? 'closed' : !spaceHigh ? 'full' : !occupancyRecorded ? 'unknown' : ratio >= 0.85 ? 'nearFull' : 'available'
   return {
     status,
-    level,
+    availability,
+    occupancyRecorded,
+    level: { closed: 'closed', full: 'critical', nearFull: 'busy', available: 'open', unknown: 'unknown' }[availability],
     percent: Math.min(100, Math.round(ratio * 100)),
-    spaceLow: Math.max(low - center.occupants, 0),
-    spaceHigh: Math.max(high - center.occupants, 0),
+    spaceLow,
+    spaceHigh,
   }
 }
 
-// Not known to be full: where people may still be sent. A center whose capacity
-// is not confirmed is not assumed to be full.
-export function mayHaveRoom(center) {
-  const { status, high } = centerCapacity(center)
-  return status === 'unverified' || center.occupants < high
+export function centerAvailabilityKey(center, load = centerLoad(center)) {
+  const { availability, status } = load
+  if (availability === 'closed') return 'closed'
+  if (availability === 'full') return status === 'estimated' ? 'capFullEstimated' : 'capFull'
+  if (availability === 'nearFull') return status === 'estimated' ? 'capNearFullEstimated' : 'capNearFull'
+  if (availability === 'available') return status === 'estimated' ? 'capAvailableEstimated' : 'capOpen'
+  return status === 'unverified' ? 'capUnknown' : 'capOccupancyUnknown'
 }
 
-// The most a center can be set to hold (for the occupant buttons).
-export function occupantLimit(center) {
-  const { status, high } = centerCapacity(center)
-  return status === 'unverified' ? 100000 : high
-}
+export const canNavigateToCenter = (center) => hasPin(center) && center.is_open && centerLoad(center).availability !== 'full'
 
-export const hasPin = (center) => center.latitude != null && center.longitude != null
+export const hasPin = (center) => Number.isFinite(center.latitude) && Number.isFinite(center.longitude)
 export const locationStatusOf = (center) => center.location_status ?? (hasPin(center) ? 'unconfirmed' : 'unknown')
 
 // Many facilities share a generic name ("Covered Court"), so lists add the
