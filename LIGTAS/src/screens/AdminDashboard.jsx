@@ -79,6 +79,7 @@ import { placeReport } from '../lib/callLocation.js'
 import { ReportsPanel, reportSignature } from './admin/ReportsPanel.jsx'
 import { SecurityPanel } from './admin/SecurityPanel.jsx'
 import { StandingPanel } from './admin/StandingPanel.jsx'
+import { SmsPanel } from './admin/SmsPanel.jsx'
 import { RescuerReviewPanel } from './admin/RescuerReviewPanel.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
@@ -773,6 +774,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         {noticeBanner}
         <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
         <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onSaveSettings={handleSaveSettings} onGuestSos={handleGuestSos} lang={lang} />
+        <SmsPanel lang={lang} />
         <RescuerReviewPanel actions={rescuerActions} loading={rescuerActions === undefined} error={rescuerActionsError} onRetry={() => { setRescuerActionsError(''); loadRescuerActions() }} onReview={handleReviewAction} lang={lang} />
       </>}
     </div>}

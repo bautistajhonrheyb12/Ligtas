@@ -36,8 +36,10 @@ const REPORT_COLUMNS_TRUST = `${REPORT_COLUMNS_CHECKS}, reporter_id, device_id, 
 const REPORT_COLUMNS_HOUSEHOLD = `${REPORT_COLUMNS_TRUST}, priority_people`
 // Sent with or without an account, and the bot check of a guest SOS (guest mode migration).
 const REPORT_COLUMNS_GUEST = `${REPORT_COLUMNS_HOUSEHOLD}, reporter_kind, guest_check`
-const REPORT_COLUMN_SETS = [REPORT_COLUMNS_GUEST, REPORT_COLUMNS_HOUSEHOLD, REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
-let reportColumns = REPORT_COLUMNS_GUEST
+// An SOS for someone else and that person's details (third-party SOS migration).
+const REPORT_COLUMNS_THIRD = `${REPORT_COLUMNS_GUEST}, request_mode, victim_name, victim_phone`
+const REPORT_COLUMN_SETS = [REPORT_COLUMNS_THIRD, REPORT_COLUMNS_GUEST, REPORT_COLUMNS_HOUSEHOLD, REPORT_COLUMNS_TRUST, REPORT_COLUMNS_CHECKS, REPORT_COLUMNS_REPEAT, REPORT_COLUMNS_OUTCOME, REPORT_COLUMNS_OTHER, REPORT_COLUMNS_LIVE, REPORT_COLUMNS_BASE]
+let reportColumns = REPORT_COLUMNS_THIRD
 
 const isMissingColumn = (error) => error?.code === '42703' || error?.code === 'PGRST204'
 
@@ -637,6 +639,11 @@ export async function submitIncidentReport({
   peopleAffected = null,
   vulnerablePeople = false,
   locationAccuracy = null,
+  // An SOS for someone else (third-party SOS migration): the person's
+  // optional name and number. requestMode 'self' sends nothing new.
+  requestMode = 'self',
+  victimName = null,
+  victimPhone = null,
 }) {
   const client = requireClient()
   const userId = await currentUserId()
@@ -659,6 +666,11 @@ export async function submitIncidentReport({
     location_accuracy: latitude != null && locationSource === 'gps' && Number.isFinite(locationAccuracy) ? Math.round(locationAccuracy) : null,
   }
   if (reportType === 'Other' && reportTypeOther) row.report_type_other = reportTypeOther
+  if (isSos && requestMode === 'other') {
+    row.request_mode = 'other'
+    row.victim_name = victimName?.trim() || null
+    row.victim_phone = victimPhone?.trim() || null
+  }
   const device = deviceCode()
   if (device) row.device_id = device
   if (photoPath && photoSource) {
@@ -666,6 +678,11 @@ export async function submitIncidentReport({
     if (photoTakenAt) row.photo_taken_at = photoTakenAt
   }
   let { data, error } = await client.from('incident_reports').insert(row).select('id')
+  // Never sent as the reporter's own SOS when the database cannot tell the
+  // difference yet: the rescue would go to the wrong person.
+  if (isMissingColumn(error) && row.request_mode && /request_mode|victim_/.test(error.message ?? '')) {
+    throw localError('failSosOtherNeedsUpdate')
+  }
   // Before the trust migration the device code is not kept, and before the
   // report checks migration neither is the photo's source: only the column the
   // database does not have yet is left out.
@@ -779,17 +796,23 @@ async function loadMyReports(userId) {
 // before sending an SOS again after no answer came back: the first one may
 // have arrived, and a second would only be a duplicate. Never read from the
 // offline cache: only the server can say whether it arrived.
-export async function findMyOpenSosSince(since) {
+// mode: 'self' or 'other' (an SOS for someone else is a different SOS).
+export async function findMyOpenSosSince(since, mode = 'self') {
   const userId = await currentUserId()
-  const { data, error } = await requireClient()
-    .from('incident_reports')
-    .select('id, created_at, latitude, status')
-    .eq('reporter_id', userId)
-    .eq('report_type', 'SOS')
-    .in('status', ['Pending', 'Verified'])
-    .gte('created_at', since)
-    .order('created_at', { ascending: false })
-    .limit(1)
+  const query = (withMode) => {
+    let request = requireClient()
+      .from('incident_reports')
+      .select('id, created_at, latitude, longitude, location, status')
+      .eq('reporter_id', userId)
+      .eq('report_type', 'SOS')
+      .in('status', ['Pending', 'Verified'])
+      .gte('created_at', since)
+    if (withMode) request = request.eq('request_mode', mode)
+    return request.order('created_at', { ascending: false }).limit(1)
+  }
+  let { data, error } = await query(true)
+  // Before the third-party SOS migration every SOS is the person's own.
+  if (isMissingColumn(error) && mode === 'self') ({ data, error } = await query(false))
   if (error) throw error
   return data?.[0] ?? null
 }
@@ -1224,7 +1247,7 @@ export async function getRescuerActivity() {
   const { data, error } = await requireClient()
     .from('report_events')
     .select('id, report_id, actor_id, action, detail, created_at')
-    .in('action', ['Assigned', 'Field note', 'Priority changed', 'SOS update'])
+    .in('action', ['Assigned', 'Field note', 'Priority changed', 'SOS update', 'Marked safe'])
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(200)
@@ -1637,6 +1660,112 @@ async function loadMyCheckin(userId) {
   }
 
   return data
+}
+
+// "I'm safe": saved, and told to the team on the person's open SOS (the
+// safe-checkin-sync migration). Resolves only once the database has it, with
+// { status, updated_at, report_id, told_responders }.
+export async function markSafe({ latitude = null, longitude = null } = {}) {
+  const { data, error } = await requireClient().rpc('mark_safe', { lat: latitude, lng: longitude })
+  if (error?.code === 'PGRST202') {
+    // Database not updated yet: save as before (the family is still told).
+    await saveCheckin({ status: 'Safe', latitude, longitude })
+    return { status: 'Safe', updated_at: new Date().toISOString(), report_id: null, told_responders: false }
+  }
+  if (error) {
+    await failIfSessionEnded(error)
+    throw localError('failSaveCheckIn', error.message)
+  }
+  return data
+}
+
+// ---------------------------------------------------------------------------
+// Text messages (SMS migration). Emergency contacts are private to the
+// citizen; texts are queued by the database and sent by send-sms.
+// ---------------------------------------------------------------------------
+const CONTACT_COLUMNS = 'id, name, relationship, phone, sms_opt_in, opted_in_at, created_at'
+
+// null before the SMS migration (the screen then says it is not available).
+export async function listEmergencyContacts() {
+  const { data, error } = await requireClient().from('emergency_contacts').select(CONTACT_COLUMNS).order('created_at')
+  if (isMissingTable(error)) return null
+  if (error) {
+    await failIfSessionEnded(error)
+    throw error
+  }
+  return data ?? []
+}
+
+// Adds (no id) or changes a contact. The database checks the number and the
+// limit; its English message is translated by the screen.
+export async function saveEmergencyContact({ id = null, name, relationship = '', phone, smsOptIn = false }) {
+  const client = requireClient()
+  const row = { name, relationship: relationship || null, phone, sms_opt_in: Boolean(smsOptIn) }
+  const request = id
+    ? client.from('emergency_contacts').update(row).eq('id', id).select(CONTACT_COLUMNS)
+    : client.from('emergency_contacts').insert({ ...row, owner_id: await currentUserId() }).select(CONTACT_COLUMNS)
+  const { data, error } = await request
+  if (error) {
+    await failIfSessionEnded(error)
+    throw error
+  }
+  return data?.[0] ?? null
+}
+
+export async function deleteEmergencyContact(id) {
+  const { error } = await requireClient().from('emergency_contacts').delete().eq('id', id)
+  if (error) {
+    await failIfSessionEnded(error)
+    throw error
+  }
+}
+
+// 'off', 'mock' (test mode) or 'live'; 'off' before the migration.
+export async function getSmsAvailability() {
+  const { data, error } = await requireClient().rpc('sms_available')
+  if (error) return 'off'
+  return data ?? 'off'
+}
+
+// The texts about one SOS to the citizen's own contacts (never the numbers).
+export async function getSmsForReport(reportId) {
+  const { data, error } = await requireClient()
+    .from('sms_outbox')
+    .select('id, contact_id, kind, mode, status, created_at')
+    .eq('report_id', reportId)
+    .order('id')
+  if (error) return []
+  return data ?? []
+}
+
+// Admins: settings, recent texts (numbers mostly hidden), and sending again.
+export async function getSmsSettings() {
+  const { data, error } = await requireClient().from('sms_settings').select('*').eq('id', 1).maybeSingle()
+  if (isMissingTable(error)) return null
+  if (error) throw localError('failLoadSms', error.message)
+  return data
+}
+
+export async function saveSmsSettings(changes) {
+  const { data, error } = await requireClient().from('sms_settings').update(changes).eq('id', 1).select('*')
+  if (error) {
+    await failIfSessionEnded(error)
+    throw error
+  }
+  if (!data?.length) throw localError('failSaveSms')
+  return data[0]
+}
+
+export async function getSmsOutbox(limit = 30) {
+  const { data, error } = await requireClient().rpc('sms_admin_outbox', { max_rows: limit })
+  if (error?.code === 'PGRST202') return null
+  if (error) throw localError('failLoadSms', error.message)
+  return data ?? []
+}
+
+export async function retrySms(id) {
+  const { error } = await requireClient().rpc('sms_admin_retry', { message_id: id })
+  if (error) throw error
 }
 
 export async function saveCheckin({ status, note = null, latitude = null, longitude = null }) {

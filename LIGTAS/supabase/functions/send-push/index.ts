@@ -25,10 +25,13 @@ const corsHeaders = {
 
 const RECENT_MS = 15 * 60 * 1000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress', 'SOS update', 'SOS escalated', 'Message to reporter', 'Backup team added']
+const NOTIFY_ACTIONS = ['SOS sent', 'Submitted', 'Verified', 'Rejected', 'Resolved', 'Assigned', 'Unassigned', 'En route', 'On scene', 'Acknowledged', 'In progress', 'SOS update', 'SOS escalated', 'Message to reporter', 'Backup team added', 'Marked safe']
 // Events whose notices also go to an SOS's backup teams.
-const BACKUP_ACTIONS = ['SOS update', 'SOS escalated', 'Backup team added']
-const REPORT_COLUMNS = 'id, report_type, location, status, reporter_id, assigned_to, people_affected, priority_needs'
+const BACKUP_ACTIONS = ['SOS update', 'SOS escalated', 'Backup team added', 'Marked safe']
+const REPORT_COLUMNS_BASE = 'id, report_type, location, status, reporter_id, assigned_to, people_affected, priority_needs'
+// request_mode arrives with the third-party SOS migration; reports still load
+// (as an SOS for the reporter) if the function is deployed before it.
+const REPORT_COLUMNS = `${REPORT_COLUMNS_BASE}, request_mode`
 const ALERT_COLUMNS_BASE = 'id, created_by, alert_type, severity, title, message, location, target_roles, barangays, expires_at, created_at'
 // alert_type_other arrives with the alert-types migration; alerts still go out
 // (without it) if the function is deployed before the migration is run.
@@ -137,7 +140,8 @@ Deno.serve(async (req) => {
 
   async function reportEvent(event: EventRow & { created_at: string }) {
     if (!NOTIFY_ACTIONS.includes(event.action) || !isRecent(event.created_at)) return
-    const { data: report, error } = await admin.from('incident_reports').select(REPORT_COLUMNS).eq('id', event.report_id).maybeSingle()
+    let { data: report, error } = await admin.from('incident_reports').select(REPORT_COLUMNS).eq('id', event.report_id).maybeSingle()
+    if (error?.code === '42703') ({ data: report, error } = await admin.from('incident_reports').select(REPORT_COLUMNS_BASE).eq('id', event.report_id).maybeSingle())
     if (error) throw error
     if (!report) return
     // Backup teams on an SOS ([] before the backup teams migration).
@@ -148,8 +152,9 @@ Deno.serve(async (req) => {
       backups = (rows ?? []).map((row: { rescuer_id: string }) => row.rescuer_id)
     }
     const notices = reportNotices(event, report as ReportRow, backups)
-    // An SOS is also told to the person's family.
-    if (event.action === 'SOS sent' && report.reporter_id) {
+    // An SOS is also told to the person's family (not one sent for someone
+    // else: the reporter is not the one in danger).
+    if (event.action === 'SOS sent' && report.reporter_id && report.request_mode !== 'other') {
       const { family, name } = await familyOf(report.reporter_id)
       if (family.length) notices.push(familySosNotice(report.reporter_id, name, family))
     }

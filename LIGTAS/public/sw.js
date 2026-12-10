@@ -89,14 +89,21 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
   const url = new URL(request.url)
 
+  // Contact cards (/contacts/*.vcf, Save contact on a hotline) open the
+  // phone's add-contact screen: left to the browser, never the app shell.
+  // (Offline, the app makes the card itself.)
+  if (url.origin === self.location.origin && url.pathname.startsWith('/contacts/')) return
+
   // Page loads: try the network first so updates arrive, fall back to the cached shell.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone()
-          caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy))
+          // Only the app page itself becomes the offline copy: an error page
+          // or another file must never replace it.
           if (response.ok && (response.headers.get('content-type') ?? '').includes('text/html')) {
+            const copy = response.clone()
+            caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy))
             event.waitUntil(response.clone().text().then(pruneAssets).catch(() => {}))
           }
           return response

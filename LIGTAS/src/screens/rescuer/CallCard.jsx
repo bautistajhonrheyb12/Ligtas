@@ -6,7 +6,7 @@ import { PriorityTags, hasPriority } from '../../components/PriorityTags.jsx'
 import { RESPONSE_STEPS, backupStageLabel, outcomeLabel, priorityLabel, responseStep, stepLabel } from '../../lib/rescue.js'
 import { translate } from '../../lib/i18n.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
-import { SosConversation } from '../../components/SosConversation.jsx'
+import { SafeNote, SosConversation } from '../../components/SosConversation.jsx'
 import { SosKindBadge } from '../../components/SosKind.jsx'
 import { verificationLabel } from '../../lib/verification.js'
 
@@ -85,7 +85,8 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
       <Icon name="alert" size={15} /><span><b>{t('rxRepeatSos')}</b> {t('rxRepeatSosText')}</span>
     </p>}
     {report.notes && <p class="rx-call-notes">{report.notes}</p>}
-    {!isResolved && conversation && <SosConversation viewer="staff" messages={conversation.messages} canSend={conversation.canSend} myId={myId} nameOf={(id) => staffName(id)} onSend={conversation.onSend} lang={lang} />}
+    {!isResolved && conversation && <SafeNote messages={conversation.messages} lang={lang} />}
+    {!isResolved && conversation && <SosConversation viewer="staff" messages={conversation.messages} canSend={conversation.canSend} myId={myId} nameOf={(id) => staffName(id)} onSend={conversation.onSend} toReporter={report.request_mode === 'other'} lang={lang} />}
     {!isResolved && !conversation && sosUpdates?.length > 0 && <section class="rx-sos-updates" aria-label={t('rxSosUpdates')}>
       <h4><Icon name="user" size={14} /> {t('rxSosUpdates')}</h4>
       <ol>
@@ -95,8 +96,14 @@ export function CallCard({ report, myId, myPosition, isTampered, staffName, onSh
         </li>)}
       </ol>
     </section>}
+    {report.request_mode === 'other' && !isResolved && <div class="rx-call-contact rx-call-victim">
+      <span><Icon name="heart" size={14} /> <b>{t('victimLabel')}:</b> {report.victim_name || t('victimNoName')}</span>
+      {report.victim_phone
+        ? <a href={`tel:${report.victim_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> {t('rxCallNumber', { number: report.victim_phone })}</a>
+        : <small>{t('rxNoPhoneGiven')}</small>}
+    </div>}
     {(report.contact_name || report.contact_phone) && !isResolved && <div class="rx-call-contact">
-      <span><Icon name="user" size={14} /> {report.contact_name || t('reporter')}</span>
+      <span><Icon name="user" size={14} /> {report.request_mode === 'other' && <b>{t('reportedByLabel')}:</b>} {report.contact_name || t('reporter')}</span>
       {report.contact_phone
         ? <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> {t('rxCallNumber', { number: report.contact_phone })}</a>
         : <small>{t('rxNoPhoneGiven')}</small>}

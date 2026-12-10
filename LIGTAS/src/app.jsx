@@ -29,6 +29,7 @@ import { AboutPage } from './screens/AboutPage.jsx'
 import { AuthScreen } from './screens/AuthScreen.jsx'
 import { ResetPasswordScreen } from './screens/ResetPasswordScreen.jsx'
 import { TwoStepScreen } from './screens/TwoStepScreen.jsx'
+import { EmergencyScreen } from './screens/EmergencyScreen.jsx'
 // Loaded here, before the app styles, so the app's map overrides keep winning.
 import 'leaflet/dist/leaflet.css'
 import './app.css'
@@ -107,6 +108,8 @@ const STAFF_DEVICE_KEY = 'ligtas-staff-device'
 const isStaffDevice = () => { try { return localStorage.getItem(STAFF_DEVICE_KEY) === '1' } catch { return false } }
 const rememberStaffDevice = () => { try { localStorage.setItem(STAFF_DEVICE_KEY, '1') } catch { /* storage unavailable: the staff link still works */ } }
 const isAboutAddress = () => window.location.hash === '#about-us'
+// The emergency screen: the home-screen shortcut "Emergency" opens /#emergency.
+const isEmergencyAddress = () => window.location.hash === '#emergency'
 // The Terms of Use and Privacy Policy open from anywhere, signed in or not.
 const legalAt = () => ({ '#terms': 'terms', '#privacy': 'privacy' })[window.location.hash] ?? null
 // The sign-in screens have addresses too, so the browser's Back and Forward
@@ -173,6 +176,9 @@ export function App() {
   useEffect(() => { if (isStaffAccess) rememberStaffDevice() }, [isStaffAccess])
   const [menuOpen, setMenuOpen] = useState(false)
   const [showAbout, setShowAbout] = useState(isAboutAddress)
+  const [showEmergency, setShowEmergency] = useState(isEmergencyAddress)
+  // "Send an SOS" on the emergency screen: the citizen screen opens on the SOS form.
+  const [sosOnOpen, setSosOnOpen] = useState(false)
   const [legalDoc, setLegalDoc] = useState(legalAt)
   const openedLegalInAppRef = useRef(false)
   // Staff accept the terms over their dashboard: 'accepted', 'needed' or 'update'.
@@ -511,6 +517,7 @@ export function App() {
     const legal = legalAt()
     const auth = authAt()
     setShowAbout(isAboutAddress())
+    setShowEmergency(isEmergencyAddress())
     setLegalDoc(legal)
     if (legal) openedLegalInAppRef.current = true
     setMenuOpen(false)
@@ -565,6 +572,11 @@ export function App() {
     if (want && hash !== want) window.history.replaceState(null, '', want)
     else if (!want && authAt(hash)) window.history.replaceState(null, '', homeAddress())
   }, [showAuth, shownRole, authMode, isStaffAccess, isAuthenticated, userRole, twoStep])
+
+  // The SOS form opens once: the citizen screen reads startSos when it opens.
+  useEffect(() => {
+    if (sosOnOpen && dashboard.Dashboard && isAuthenticated && !showEmergency) setSosOnOpen(false)
+  }, [sosOnOpen, dashboard.Dashboard, isAuthenticated, showEmergency])
 
   useEffect(() => {
     // Coming back from the About page to a section link (like #how-it-works)
@@ -622,11 +634,31 @@ export function App() {
         : <span class="btn-spinner" aria-hidden="true" />}
     </main>
   }
+  // Shown before the sign-in is known: calling never waits for it. The SOS
+  // button waits, so a signed-in citizen gets their own SOS form and anyone
+  // else (signed out, or a session that ended) the public one.
+  if (showEmergency) {
+    const emergencyState = isRestoring ? 'checking' : isAuthenticated && userRole ? (userRole === 'citizen' ? 'citizen' : 'staff') : 'signedOut'
+    return <EmergencyScreen
+      t={t}
+      lang={lang}
+      onToggleLang={toggleLang}
+      state={emergencyState}
+      onSos={() => {
+        if (emergencyState === 'citizen') {
+          setSosOnOpen(true)
+          goTo('')
+        } else goTo('#map/sos')
+      }}
+      onSignIn={() => goTo('#login')}
+      onOpenApp={() => goTo('')}
+    />
+  }
   if (isRestoring) return <main class="app-splash" aria-busy="true" aria-label={t('loadingApp')}><Logo /><span class="btn-spinner" aria-hidden="true" /></main>
   if (showAuth) return <main class="site auth-site"><AuthScreen staff={isStaffAccess} role={shownRole} mode={authMode} onChooseRole={(role) => { setAuthMessage(null); goTo(authAddress(role, 'login')) }} onModeChange={(mode) => goTo(authAddress(shownRole, mode))} onBack={() => goTo('#staff')} onClose={() => goTo('')} onLogin={handleLogin} onGoogleCredential={handleGoogleCredential} authMessage={authMessage} expiredLink={expiredLink} lang={lang} setLang={setLang} t={t} /></main>
   if (isAuthenticated && userRole) {
     if (dashboard.Dashboard) return <>
-      <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} notice={confirmedNotice ? 'emailConfirmedToast' : null} onNoticeShown={() => setConfirmedNotice(false)} />
+      <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} notice={confirmedNotice ? 'emailConfirmedToast' : null} onNoticeShown={() => setConfirmedNotice(false)} startSos={sosOnOpen} />
       {staffTerms !== 'accepted' && <TermsGate isStaff isUpdate={staffTerms === 'update'} onAccepted={() => setStaffTerms('accepted')} onSignOut={handleSignOut} />}
     </>
     return <main class="app-splash" aria-busy={!dashboard.error} aria-label={t('loadingApp')}>
@@ -667,6 +699,8 @@ export function App() {
         <InstallButton class="nav-install" lang={lang} />
         <button class="nav-cta" onClick={openAuth}>{t('navLogin')}</button>
       </div>
+      {/* Phones: the top bar's own Log in (the links above are in the menu). */}
+      <button type="button" class="topbar-login" onClick={openAuth}>{t('navLogin')}</button>
       <button type="button" class="lang-toggle topbar-lang" onClick={toggleLang} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
       <button class="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label={t('navMenu')} aria-expanded={menuOpen}><span/><span/></button>
     </nav>
@@ -705,7 +739,7 @@ export function App() {
         </div>
         {/* Emergency first: a call to MDRRMO Rescue in one tap (the phone's
             own dialer, nothing to load), the map without an account and the
-            hotlines; then signing in. */}
+            hotlines. Log in (and from there Register) is in the top bar. */}
         <nav class="hero-hub" aria-label={t('hubLabel')}>
           <div class="hub-main">
             <a class="hub-call" href={`tel:${rescueHotline.number}`} aria-label={t('hubCallLabel', { number: rescueHotline.display })}>
@@ -718,11 +752,6 @@ export function App() {
             </button>
           </div>
           <button type="button" class="hub-hotlines" onClick={() => openGuest('hotlines')}><Icon name="phone" size={18} /> {t('hubHotlines')}</button>
-          <div class="hub-account">
-            <button type="button" class="primary" onClick={openAuth}>{t('navLogin')} <b>→</b></button>
-            {!isStaffAccess && <button type="button" class="hub-register" onClick={() => goTo('#signup')}>{t('guestRegister')}</button>}
-            <InstallButton class="hero-install" lang={lang} />
-          </div>
         </nav>
         <div class="progress" aria-label={t('slideOf', { n: active + 1, total: slides.length })}>{slides.map((_, index) => <button key={index} class={index === active ? 'active' : ''} onClick={() => setActive(index)} aria-label={t('goToSlide', { n: index + 1 })} />)}</div>
       </div>

@@ -12,8 +12,9 @@ import {
   getMyReports,
   getPublicMapData,
   endGuestSession,
+  isNetworkError,
   isSessionEnded,
-  saveCheckin,
+  markSafe as saveSafeCheckin,
   submitIncidentReport,
   onRealtimeRecovered,
   subscribeToTable,
@@ -72,6 +73,7 @@ import { SosDialog } from './citizen/SosDialog.jsx'
 import { GuestSosDialog } from './citizen/GuestSosDialog.jsx'
 import { rescueHotline } from '../lib/hotlines.js'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
+import { EmergencyContactsPage } from './citizen/EmergencyContacts.jsx'
 import { FamilyStatus } from './citizen/Family.jsx'
 import { HouseholdPage, consentIsOld } from './citizen/Household.jsx'
 import { Tour } from '../components/Tour.jsx'
@@ -100,7 +102,7 @@ function alertMatchesArea(alert, barangay) {
 // How often the public map is read again in guest mode (no live updates there).
 const GUEST_REFRESH_MS = 60000
 
-export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, guest = null }) {
+export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, guest = null, startSos = false }) {
   const isGuest = Boolean(guest)
   const { lang, setLang, t } = useLanguage()
   // Realtime callbacks are created once; read translations through a ref so they follow language changes.
@@ -183,7 +185,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // Keeps this phone's notifications (if turned on) linked to this sign-in and language.
   useEffect(() => { if (!isGuest) syncPush(lang) }, [lang])
   const [focusTarget, setFocusTarget] = useState(null)
-  const [dialog, setDialog] = useState(() => (guest?.startSos ? 'sos' : null))
+  // The SOS form at once: #map/sos (public map), or "Send an SOS" on the
+  // emergency screen (startSos). It still asks for confirmation.
+  const [dialog, setDialog] = useState(() => (guest?.startSos || startSos ? 'sos' : null))
   // #map/sos opens the SOS form once; a refresh then reopens the map (and the
   // rescue being followed), not the form again.
   useEffect(() => { if (guest?.startSos && window.location.hash === '#map/sos') window.history.replaceState(window.history.state, '', '#map') }, [])
@@ -555,12 +559,13 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const markSafe = async () => {
     setIsSavingCheckin(true)
     try {
-      await saveCheckin({ status: 'Safe', latitude: userPosition?.latitude ?? null, longitude: userPosition?.longitude ?? null })
-      setCheckin({ status: 'Safe', updated_at: new Date().toISOString() })
-      pushToast(t('safeSaved'), 'success')
+      // Success only once the database has it (lib/supabase.js markSafe).
+      const saved = await saveSafeCheckin({ latitude: userPosition?.latitude ?? null, longitude: userPosition?.longitude ?? null })
+      setCheckin({ status: 'Safe', updated_at: saved?.updated_at ?? new Date().toISOString() })
+      pushToast(t(saved?.told_responders ? 'safeSavedSos' : 'safeSaved'), 'success')
       loadFamily()
     } catch (error) {
-      pushToast(error.message, 'urgent')
+      pushToast(isNetworkError(error) ? t('safeOffline') : error.message, 'urgent')
     } finally {
       setIsSavingCheckin(false)
     }
@@ -593,9 +598,16 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // Which SOS window is open, fixed when it opens: a guest's form stays on its
   // own "sent" message even though the SOS it sent is now open.
   const sosKindRef = useRef(null)
-  if (dialog !== 'sos') sosKindRef.current = null
+  // Opened from the tracking card's "Add update": the SOS followed there, even
+  // one sent for someone else. The SOS button itself goes to the person's own.
+  const sosUpdateRef = useRef(false)
+  if (dialog !== 'sos') {
+    sosKindRef.current = null
+    sosUpdateRef.current = false
+  }
   else if (!sosKindRef.current) sosKindRef.current = isGuest && !openSos ? 'guest' : 'account'
   const sosDialogKind = sosKindRef.current
+  const dialogOpenSos = openSos && (openSos.request_mode !== 'other' || sosUpdateRef.current) ? openSos : null
 
   const tabs = isGuest
     ? [
@@ -620,14 +632,19 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         <ConnectionChip state={connection} text={t} />
         <button type="button" class="lang-toggle" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
         {isGuest && <button type="button" class="citizen-map-fullscreen guest-theme" onClick={() => setTheme(isDarkLook() ? 'light' : 'dark')} aria-label={t('guestThemeLabel')} title={t('guestThemeLabel')}><Icon name="moon" size={17} /></button>}
+        {/* Hides or shows the panel (at the side on wider screens, at the
+            bottom on phones), so the icon shows that panel, not full screen. */}
         <button
           type="button"
-          class="citizen-map-fullscreen"
+          class="citizen-map-fullscreen citizen-panel-toggle"
           onClick={() => setIsMapFullscreen((value) => !value)}
-          aria-label={isMapFullscreen ? t('fullscreenExit') : t('fullscreenOpen')}
-          title={isMapFullscreen ? t('fullscreenExit') : t('fullscreenOpen')}
+          aria-label={isMapFullscreen ? t('panelShow') : t('panelHide')}
+          title={isMapFullscreen ? t('panelShow') : t('panelHide')}
+          aria-expanded={!isMapFullscreen}
+          aria-controls="citizen-panel"
         >
-          <Icon name={isMapFullscreen ? 'collapse' : 'expand'} size={18} />
+          <span class="panel-icon-side"><Icon name={isMapFullscreen ? 'panelRightOpen' : 'panelRightClose'} size={18} /></span>
+          <span class="panel-icon-bottom"><Icon name={isMapFullscreen ? 'panelBottomOpen' : 'panelBottomClose'} size={18} /></span>
         </button>
         {isGuest
           ? <>
@@ -643,7 +660,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       </div>
     </div>
 
-    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${sheetState === 'partial' ? ' is-partial' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}${activeTab === 'home' ? ' is-home' : ''}`} aria-label="Citizen information and actions">
+    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${sheetState === 'partial' ? ' is-partial' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}${activeTab === 'home' ? ' is-home' : ''}`} id="citizen-panel" aria-label="Citizen information and actions">
       {/* Tap: closed → half → full → closed. Drag up or down: one step that way. */}
       <button
         type="button"
@@ -703,7 +720,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       <div class="citizen-sheet-scroll">
 
         {activeTab === 'home' && <>
-          <SosTracking tracking={sosTracking} t={t} lang={lang} onUpdate={() => setDialog('sos')} />
+          <SosTracking tracking={sosTracking} t={t} lang={lang} onUpdate={() => { sosUpdateRef.current = true; setDialog('sos') }} />
           {sosLive.sharing && <div class="sos-live-banner" role="status">
             <span class="sos-live-dot" aria-hidden="true" />
             <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt, lang).toLowerCase() })}</small></span>
@@ -934,8 +951,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         reloadMyReports()
       }}
     />}
-    {sosDialogKind === 'account' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={openSos} openStep={openSosStep} onClose={() => setDialog(null)} onSent={() => {
-      setCheckin({ status: 'Need help', updated_at: new Date().toISOString() })
+    {sosDialogKind === 'account' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={dialogOpenSos} openStep={dialogOpenSos ? openSosStep : null} onClose={() => setDialog(null)} onSent={(sentMode) => {
+      // An SOS for someone else does not change the person's own status.
+      if (sentMode !== 'other') setCheckin({ status: 'Need help', updated_at: new Date().toISOString() })
       loadMyReports()
       loadFamily()
     }} />}
@@ -964,6 +982,13 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           onWithdrawn={() => { updateProfile({ priority_consent_at: null }); setHousehold(null); loadPriority() }}
           onToast={pushToast}
         />,
+      }, {
+        key: 'contacts',
+        group: t('hhGroup'),
+        icon: 'phone',
+        title: t('ecTitle'),
+        hint: t('ecMenuHint'),
+        render: () => <EmergencyContactsPage t={t} onToast={pushToast} />,
       }]}
       onProfileSaved={updateProfile}
       onClose={() => setProfileView(null)}

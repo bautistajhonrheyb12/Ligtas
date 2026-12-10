@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { addSosUpdate, findMyOpenSosSince, isNetworkError, saveCheckin, sendSosMessage, shareSosLocation, submitIncidentReport } from '../../lib/supabase.js'
 import { GettingWorseButton } from '../../components/SosConversation.jsx'
+import { PinPicker } from '../../components/PinPicker.jsx'
+import { isRoughFix } from '../../lib/map.js'
 import { nationalEmergency, rescueHotline } from '../../lib/hotlines.js'
 import { inServiceArea } from '../../lib/santaMaria.js'
 import { Icon, getCurrentPosition, timeAgo, useDialogFocus } from '../../lib/ui.jsx'
@@ -28,6 +30,13 @@ const CLOCK_SLACK_MS = 2 * 60 * 1000
 // the SOS has reached (lib/sosTracking.js).
 // The database's answers are in English; the ones people meet are translated.
 const UPDATE_ERRORS = [[/closed/i, 'sosUpdateClosed'], [/wait a few seconds/i, 'sosUpdateTooSoon'], [/30 updates/i, 'sosUpdateTooMany']]
+// The database's refusals for an SOS for someone else, translated.
+const OTHER_ERRORS = [[/outside Santa Maria/i, 'sosOtherOutside'], [/3 open SOS for other people/i, 'sosOtherTooMany'], [/mark where they are/i, 'sosOtherWhereNeeded']]
+
+// Two tries of the same SOS for someone else: same pin, or (no pin) same place text.
+const sameOtherSos = (report, pin, location) => (pin
+  ? report.latitude != null && Math.abs(report.latitude - pin.latitude) < 1e-5 && Math.abs(report.longitude - pin.longitude) < 1e-5
+  : report.latitude == null && (report.location ?? '').trim() === location.trim())
 
 export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, onClose, onSent }) {
   const [requested, setRequested] = useState(null)
@@ -45,12 +54,30 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   const [locationAdded, setLocationAdded] = useState(false)
   const [gpsFailedAtSend, setGpsFailedAtSend] = useState(false)
   const isAddingLocation = useRef(false)
+  // Who needs help: 'self' (the fast flow, as before) or 'other' (someone
+  // else, at the place the person marks; never this phone's GPS).
+  const [mode, setMode] = useState('self')
+  const [sentMode, setSentMode] = useState('self')
+  // A place marked on the map: the person's own when GPS failed or is rough,
+  // or where the other person is.
+  const [ownPin, setOwnPin] = useState(null)
+  const [otherPin, setOtherPin] = useState(null)
+  const [isPinning, setIsPinning] = useState(false)
+  const [pinOutside, setPinOutside] = useState(false)
+  const [victimName, setVictimName] = useState('')
+  const [victimPhone, setVictimPhone] = useState('')
+  const [people, setPeople] = useState(1)
+  const isOther = mode === 'other'
 
   // The map already follows the person, so a recent fix from it is ready at
   // once. A fresh fix is still requested, and the more accurate one is used.
   const live = livePosition && Date.now() - livePosition.at < LIVE_POSITION_MAX_AGE_MS ? livePosition : null
   const position = [requested, live].filter(Boolean).sort((a, b) => a.accuracy - b.accuracy)[0] ?? null
   const locationState = position ? 'ready' : requestFailure ? 'failed' : 'locating'
+  // The place sent with the person's own SOS: their pin, else the GPS fix.
+  const ownPlace = ownPin ? { ...ownPin, source: 'pin' } : position ? { ...position, source: 'gps' } : null
+  // Kept the same object between renders, so typing does not move the map.
+  const ownPickerPosition = useMemo(() => ownPin ?? (position ? { ...position, source: 'gps' } : null), [ownPin, position])
 
   useEffect(() => {
     let isMounted = true
@@ -60,6 +87,13 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       .catch((locationError) => { if (isMounted) setRequestFailure(locationError.message) })
     return () => { isMounted = false }
   }, [attempt])
+
+  // The person's reports may still be loading when the form opens (from the
+  // emergency shortcut, or SOS tapped at once): an open SOS found meanwhile
+  // turns the form into that SOS, so a second one is not sent by mistake.
+  useEffect(() => {
+    if (openSos && openSos.request_mode !== 'other' && phase === 'confirm' && mode === 'self' && !sentRef.current) setPhase('active')
+  }, [openSos?.id])
 
   useEffect(() => {
     const closeOnEscape = (event) => { if (event.key === 'Escape' && phase !== 'sending') onClose() }
@@ -86,10 +120,18 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   const [isSlow, setIsSlow] = useState(false)
 
   // The server has the SOS (its id): only now is it shown as sent.
-  const markSent = (sosId, hadPosition) => {
+  // An SOS for someone else changes nothing about the person's own status
+  // or location: no "Need help" check-in, no live location.
+  const markSent = (sosId, hadPosition, sendMode) => {
     if (sentRef.current) return
     sentRef.current = true
-    saveCheckin({ status: 'Need help', note: note.trim() || null, latitude: position?.latitude ?? null, longitude: position?.longitude ?? null }).catch(() => {})
+    setSentMode(sendMode)
+    if (sendMode === 'other') {
+      setPhase('sent')
+      onSent('other')
+      return
+    }
+    saveCheckin({ status: 'Need help', note: note.trim() || null, latitude: ownPlace?.latitude ?? null, longitude: ownPlace?.longitude ?? null }).catch(() => {})
     if (!hadPosition && sosId) {
       setPendingSosId(sosId)
       setGpsFailedAtSend(locationState === 'failed')
@@ -97,12 +139,25 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       if (locationState === 'failed') setAttempt((count) => count + 1)
     }
     setPhase('sent')
-    onSent()
+    onSent('self')
   }
 
   const send = async (event) => {
     event?.preventDefault()
     if (sentRef.current) return
+    const sendMode = mode
+    const landmark = locationText.replace(/\s+/g, ' ').trim()
+    // For someone else, where they are is needed: a pin or a description.
+    if (sendMode === 'other') {
+      if (!otherPin && landmark.length < 3) {
+        setError(t('sosOtherWhereNeeded'))
+        return
+      }
+      if (victimPhone.trim() && victimPhone.replace(/\D/g, '').length < 7) {
+        setError(t('sosOtherPhoneInvalid'))
+        return
+      }
+    }
     if (!navigator.onLine) {
       setPhase('offline')
       return
@@ -118,14 +173,22 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       if (attemptRef.current === attemptNumber && !sentRef.current) setPhase((current) => (current === 'sending' ? 'unconfirmed' : current))
     }, SEND_WAIT_MS)
     const stopTimers = () => { clearTimeout(slowTimer); clearTimeout(waitTimer) }
+    // What is sent: the place (a pin, or the person's own GPS) and its text.
+    const place = sendMode === 'other' ? (otherPin ? { ...otherPin, source: 'pin' } : null) : ownPlace
+    const coordinates = place && `${place.source === 'pin' ? 'Pin' : 'GPS'} ${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)}`
+    // What rescuers read when there is no position yet (staff screens are in English).
+    const noPositionText = landmark
+      || (locationState === 'failed' ? 'Location unknown: GPS unavailable. Call the person.' : 'Location not known yet: GPS still searching, added automatically.')
+    const location = !place ? noPositionText.slice(0, 160)
+      : place.source === 'pin' && landmark ? `${coordinates} · ${landmark}`.slice(0, 160) : coordinates
     // A try with no answer may still have reached the server: ask before
     // sending again, so rescuers never get the same SOS twice.
     if (attemptNumber > 1) {
       try {
-        const earlier = await findMyOpenSosSince(new Date(firstTryAtRef.current - CLOCK_SLACK_MS).toISOString())
-        if (earlier) {
+        const earlier = await findMyOpenSosSince(new Date(firstTryAtRef.current - CLOCK_SLACK_MS).toISOString(), sendMode)
+        if (earlier && (sendMode === 'self' || sameOtherSos(earlier, place, location))) {
           stopTimers()
-          markSent(earlier.id, earlier.latitude != null)
+          markSent(earlier.id, earlier.latitude != null, sendMode)
           return
         }
       } catch {
@@ -133,23 +196,26 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         // database marks a repeat from the same person for rescuers.
       }
     }
-    // What rescuers read when there is no position yet (staff screens are in English).
-    const noPositionText = locationText.trim()
-      || (locationState === 'failed' ? 'Location unknown: GPS unavailable. Call the person.' : 'Location not known yet: GPS still searching, added automatically.')
-    const hadPosition = Boolean(position)
+    const hadPosition = Boolean(place)
     try {
       const sosId = await submitIncidentReport({
         reportType: 'SOS',
-        location: position ? `GPS ${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)}` : noPositionText,
-        notes: note.trim() || 'SOS: needs immediate help.',
-        latitude: position?.latitude ?? null,
-        longitude: position?.longitude ?? null,
-        locationSource: position ? 'gps' : null,
-        locationAccuracy: position?.accuracy ?? null,
+        location,
+        notes: note.trim() || (sendMode === 'other' ? 'SOS for someone else: needs immediate help.' : 'SOS: needs immediate help.'),
+        latitude: place?.latitude ?? null,
+        longitude: place?.longitude ?? null,
+        locationSource: place?.source ?? null,
+        locationAccuracy: place?.source === 'gps' ? place.accuracy : null,
         priority: 'Critical',
+        ...(sendMode === 'other' && {
+          requestMode: 'other',
+          victimName: victimName.replace(/\s+/g, ' ').trim() || null,
+          victimPhone: victimPhone.trim() || null,
+          peopleAffected: people,
+        }),
       })
       stopTimers()
-      markSent(sosId, hadPosition)
+      markSent(sosId, hadPosition, sendMode)
     } catch (sendError) {
       stopTimers()
       // A newer attempt is under way (or the SOS already counts as sent).
@@ -158,7 +224,9 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         setPhase(navigator.onLine ? 'unconfirmed' : 'offline')
         return
       }
-      setError(sendError instanceof Error ? sendError.message : t('sosFailed'))
+      const message = sendError instanceof Error ? sendError.message : ''
+      const known = sendMode === 'other' && OTHER_ERRORS.find(([pattern]) => pattern.test(message))
+      setError(known ? t(known[1]) : message || t('sosFailed'))
       setPhase('confirm')
     }
   }
@@ -180,7 +248,8 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       await addSosUpdate(openSos.id, text)
       setUpdate('')
       setUpdateStatus({ key: 'sosUpdateSent' })
-      if (position && inServiceArea(position.latitude, position.longitude)) {
+      // Only the person's own SOS follows this phone.
+      if (openSos.request_mode !== 'other' && position && inServiceArea(position.latitude, position.longitude)) {
         shareSosLocation({ sosId: openSos.id, latitude: position.latitude, longitude: position.longitude, accuracy: position.accuracy }).catch(() => {})
       }
     } catch (updateError) {
@@ -191,10 +260,29 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
     }
   }
 
-  const needsLocationText = locationState === 'failed'
+  const needsLocationText = locationState === 'failed' && !ownPin
+  // A pin is offered when GPS failed or is too rough to find the person by.
+  const canPinOwn = locationState === 'failed' || Boolean(ownPin) || (Boolean(position) && isRoughFix(position.accuracy))
   // Outside the area LIGTAS serves (with the database's slack for GPS error):
   // the SOS still goes out, and the person is told and given 911 as well.
-  const isOutside = Boolean(position) && !inServiceArea(position.latitude, position.longitude)
+  const isOutside = !isOther && !ownPin && Boolean(position) && !inServiceArea(position.latitude, position.longitude)
+  const chooseMode = (next) => {
+    // While their own SOS is open, "I need help" goes back to it.
+    if (next === 'self' && openSos && openSos.request_mode !== 'other') {
+      setPhase('active')
+      return
+    }
+    setMode(next)
+    setError('')
+    setPinOutside(false)
+    setIsPinning(next === 'other' && !otherPin)
+  }
+  const pinMap = (pin, setPin, hint) => isPinning && <div class="guest-pin-map sos-pin-map">
+    <PinPicker position={pin} onChange={(next) => { setPin(next); setPinOutside(false); setError('') }} onOutside={() => setPinOutside(true)} />
+    <p class={`section-hint${pinOutside ? ' is-error' : ''}`} role={pinOutside ? 'alert' : undefined}>
+      {pinOutside ? isOther ? <>{t('sosOtherOutside')} <a href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={13} /> {t('sosCall911')}</a></> : t('guestPinOutside') : t(hint)}
+    </p>
+  </div>
   const outsideNote = isOutside && <p class="sos-outside" role="note">
     <Icon name="alert" size={16} /><span>{t('sosOutside')} <a href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={14} /> {t('sosCall911')}</a></span>
   </p>
@@ -208,10 +296,11 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   return <div class="alert-modal-backdrop sos-backdrop" onClick={(event) => {
     if (event.target === event.currentTarget && phase !== 'sending') onClose()
   }}>
-    <section ref={dialogRef} class="alert-modal sos-dialog" role="alertdialog" aria-modal="true" aria-labelledby="sos-title" aria-describedby="sos-text">
+    <section ref={dialogRef} class={`alert-modal sos-dialog${isOther && phase !== 'sent' ? ' is-other' : ''}`} role="alertdialog" aria-modal="true" aria-labelledby="sos-title" aria-describedby="sos-text">
       <div class={`sos-badge${phase === 'sent' ? ' is-sent' : ''}`} aria-hidden="true"><Icon name={phase === 'sent' ? 'check' : 'sos'} size={34} /></div>
       {phase === 'active' && <form class="sos-active" onSubmit={sendUpdate}>
         <h2 id="sos-title">{t('sosActiveTitle')}</h2>
+        {openSos.request_mode === 'other' && <p class="sos-other-note"><Icon name="users" size={15} /> {t('sosTrackOther')}{openSos.victim_name ? `: ${openSos.victim_name}` : ''}</p>}
         <p id="sos-text">{t('sosActiveText', { time: timeAgo(openSos.created_at, lang).toLowerCase() })}</p>
         {openStep && <p class="sos-active-step"><Icon name="clock" size={15} /> {t('sosActiveStep', { step: t('sosSteps')[openStep] })}</p>}
         <GettingWorseButton onSend={(kind, body) => sendSosMessage(openSos.id, kind, body)} lang={lang} />
@@ -227,28 +316,74 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
             {t('sosUpdateSend')}
           </button>
         </div>
+        {openSos.request_mode === 'other'
+          ? <button type="button" class="sos-other-switch" onClick={() => { setMode('self'); setUpdateStatus(null); setIsPinning(false); setPhase('confirm') }}><Icon name="user" size={15} /> {t('sosModeSelf')}</button>
+          : <button type="button" class="sos-other-switch" onClick={() => { setMode('other'); setUpdateStatus(null); setIsPinning(!otherPin); setPhase('confirm') }}><Icon name="users" size={15} /> {t('sosModeOther')}</button>}
         <button type="button" class="sos-cancel sos-active-close" onClick={onClose}>{t('close')}</button>
       </form>}
       {(phase === 'confirm' || phase === 'sending') && <form onSubmit={send}>
         <h2 id="sos-title">{t('sosConfirmTitle')}</h2>
-        <p id="sos-text">{t('sosConfirmText')}</p>
-        {outsideNote}
-        <div class={`sos-location sos-location--${locationState}`}>
-          <Icon name={locationState === 'ready' ? 'check' : 'locate'} size={16} />
-          {locationState === 'locating' && t('sosGettingLocation')}
-          {locationState === 'ready' && t('sosLocationReady', { accuracy: Math.round(position.accuracy) })}
-          {needsLocationText && t('sosLocationFailed')}
+        <div class="guest-chips sos-mode" role="radiogroup" aria-label={t('sosModeLabel')}>
+          {['self', 'other'].map((kind) => <button type="button" role="radio" aria-checked={mode === kind} class={`guest-chip${mode === kind ? ' is-on' : ''}`} onClick={() => chooseMode(kind)} disabled={phase === 'sending'} key={kind}>
+            <Icon name={kind === 'self' ? 'user' : 'users'} size={15} /> {t(kind === 'self' ? 'sosModeSelf' : 'sosModeOther')}
+          </button>)}
         </div>
-        {needsLocationText && <div class="sos-location-reason">
+        <p id="sos-text">{t('sosConfirmText')}</p>
+        {isOther && <>
+          <p class="sos-other-note" role="note"><Icon name="info" size={15} /> {t('sosOtherNote')}</p>
+          <fieldset class="guest-field">
+            <legend>{t('sosOtherWhereLabel')}</legend>
+            <div class={`sos-location sos-location--${otherPin ? 'ready' : 'locating'}`}>
+              <Icon name={otherPin ? 'check' : 'pin'} size={16} /> {otherPin ? t('guestPinned') : t('sosOtherNoPin')}
+            </div>
+            <div class="guest-where-actions">
+              <button type="button" class="guest-small-button" onClick={() => { setIsPinning((value) => !value); setPinOutside(false) }} aria-expanded={isPinning}><Icon name="pin" size={14} /> {otherPin ? t('guestMovePin') : t('guestPinButton')}</button>
+            </div>
+            {pinMap(otherPin, setOtherPin, 'sosOtherPinHint')}
+            <label class="guest-label">
+              {otherPin ? t('guestLandmarkLabel') : <>{t('guestLandmarkNeeded')} <b aria-hidden="true">*</b></>}
+              <input class="sos-input" maxLength="120" value={locationText} onInput={(event) => { setLocationText(event.currentTarget.value); setError('') }} placeholder={t('sosLocationPlaceholder')} />
+            </label>
+          </fieldset>
+          <fieldset class="guest-field guest-contact">
+            <legend>{t('sosOtherPersonLabel')}</legend>
+            <div class="guest-contact-grid">
+              <label class="guest-label">{t('sosOtherNameLabel')}<input class="sos-input" maxLength="80" value={victimName} onInput={(event) => setVictimName(event.currentTarget.value)} autocomplete="off" /></label>
+              <label class="guest-label">{t('sosOtherPhoneLabel')}<input class="sos-input" type="tel" inputMode="tel" maxLength="20" value={victimPhone} onInput={(event) => { setVictimPhone(event.currentTarget.value); setError('') }} placeholder="09XX XXX XXXX" autocomplete="off" /></label>
+            </div>
+          </fieldset>
+          <fieldset class="guest-field guest-people">
+            <legend>{t('guestPeopleLabel')}</legend>
+            <div class="guest-stepper">
+              <button type="button" onClick={() => setPeople((count) => Math.max(1, count - 1))} aria-label={t('guestPeopleFewer')} disabled={people <= 1}>−</button>
+              <output aria-live="polite">{people}</output>
+              <button type="button" onClick={() => setPeople((count) => Math.min(99, count + 1))} aria-label={t('guestPeopleMore')} disabled={people >= 99}>+</button>
+            </div>
+          </fieldset>
+        </>}
+        {!isOther && outsideNote}
+        {!isOther && <div class={`sos-location sos-location--${ownPin ? 'ready' : locationState}`}>
+          <Icon name={ownPin || locationState === 'ready' ? 'check' : 'locate'} size={16} />
+          {ownPin && t('guestPinned')}
+          {!ownPin && locationState === 'locating' && t('sosGettingLocation')}
+          {!ownPin && locationState === 'ready' && t('sosLocationReady', { accuracy: Math.round(position.accuracy) })}
+          {needsLocationText && t('sosLocationFailed')}
+        </div>}
+        {!isOther && canPinOwn && <div class="guest-where-actions sos-own-pin">
+          <button type="button" class="guest-small-button" onClick={() => { setIsPinning((value) => !value); setPinOutside(false) }} aria-expanded={isPinning}><Icon name="pin" size={14} /> {ownPin ? t('guestMovePin') : t('sosPinOwn')}</button>
+          {ownPin && <button type="button" class="guest-small-button" onClick={() => { setOwnPin(null); setIsPinning(false) }}><Icon name="locate" size={14} /> {t('guestUseGps')}</button>}
+        </div>}
+        {!isOther && pinMap(ownPickerPosition, setOwnPin, 'guestPinHint')}
+        {!isOther && needsLocationText && <div class="sos-location-reason">
           <p>{requestFailure}</p>
           <div>
             <button type="button" onClick={() => setAttempt((count) => count + 1)}><Icon name="refresh" size={13} /> {t('sosLocationRetry')}</button>
             <a href={`tel:${rescueHotline.number}`}><Icon name="phone" size={13} /> {rescueHotline.display}</a>
           </div>
         </div>}
-        {needsLocationText && <input class="sos-input" maxLength="160" value={locationText} onInput={(event) => setLocationText(event.currentTarget.value)} placeholder={t('sosLocationPlaceholder')} aria-label={t('locationLabel')} />}
+        {!isOther && needsLocationText && <input class="sos-input" maxLength="160" value={locationText} onInput={(event) => setLocationText(event.currentTarget.value)} placeholder={t('sosLocationPlaceholder')} aria-label={t('locationLabel')} />}
         <label class="sos-note">
-          {t('sosNoteLabel')}
+          {isOther ? t('sosOtherDetailsLabel') : t('sosNoteLabel')}
           <textarea rows="2" maxLength="500" value={note} onInput={(event) => setNote(event.currentTarget.value)} placeholder={t('sosNotePlaceholder')} />
         </label>
         {error && <p class="form-error sos-send-error" role="alert" key={error}>{error} <a href={`tel:${rescueHotline.number}`}><Icon name="phone" size={13} /> {rescueHotline.display}</a></p>}
@@ -263,10 +398,12 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       </form>}
       {phase === 'sent' && <div class="sos-result" ref={resultRef} tabIndex="-1">
         <h2 id="sos-title">{t('sosButton')}</h2>
-        <p id="sos-text">{pendingSosId && !locationAdded ? t(gpsFailedAtSend ? 'sosSentNoLocation' : 'sosSentFindingLocation') : t('sosSent')}</p>
-        {locationAdded && <p class="sos-location-added" role="status"><Icon name="check" size={15} /> {t('sosLocationAdded')}</p>}
-        {outsideNote}
-        <p class="sos-live-note"><Icon name="locate" size={15} /> {t('sosLiveNote')}</p>
+        {sentMode === 'other' ? <p id="sos-text">{t('sosSentOther')}</p> : <>
+          <p id="sos-text">{pendingSosId && !locationAdded ? t(gpsFailedAtSend ? 'sosSentNoLocation' : 'sosSentFindingLocation') : t('sosSent')}</p>
+          {locationAdded && <p class="sos-location-added" role="status"><Icon name="check" size={15} /> {t('sosLocationAdded')}</p>}
+          {outsideNote}
+          <p class="sos-live-note"><Icon name="locate" size={15} /> {t('sosLiveNote')}</p>
+        </>}
         <div class="sos-actions">
           <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
           <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>

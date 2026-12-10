@@ -2,6 +2,8 @@ import { useEffect, useState } from 'preact/hooks'
 import { hotlines, nationalEmergency } from '../../lib/hotlines.js'
 import { Icon, timeAgo } from '../../lib/ui.jsx'
 import { HouseholdLinkCard } from './Household.jsx'
+import { contactCard, contactPath, contactSlug } from '../../lib/vcard.js'
+import { QuickAccessCard } from '../EmergencyScreen.jsx'
 
 // Prepare holds what helps before and during a disaster: hotlines, a way in
 // to My household (family and priority rescue, in the profile menu), the
@@ -16,6 +18,55 @@ function readChecklist() {
   } catch {
     return []
   }
+}
+
+// "Save contact" beside a hotline: opens the phone's own add-contact screen
+// with a contact card (lib/vcard.js), or copies the number. Calling stays the
+// main action. LIGTAS cannot know whether the person saved it, so it never
+// says it was saved.
+function SaveContact({ t, line }) {
+  const [open, setOpen] = useState(false)
+  const [copied, setCopied] = useState(null)
+  const id = `save-${contactSlug(line)}`
+  // Offline, the card is made here instead of fetched.
+  const openCard = (event) => {
+    if (navigator.onLine !== false) return
+    event.preventDefault()
+    const url = URL.createObjectURL(new Blob([contactCard(line)], { type: 'text/vcard' }))
+    const link = Object.assign(document.createElement('a'), { href: url, download: `${contactSlug(line)}.vcf` })
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(line.display)
+      setCopied('ok')
+    } catch {
+      // Some phones and in-app browsers refuse the clipboard: the older way.
+      const field = Object.assign(document.createElement('textarea'), { value: line.display, readOnly: true })
+      field.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+      document.body.append(field)
+      field.select()
+      let done = false
+      try { done = document.execCommand('copy') } catch { done = false }
+      field.remove()
+      setCopied(done ? 'ok' : 'failed')
+    }
+  }
+  return <>
+    <button type="button" class={`hotline-save${open ? ' is-open' : ''}`} aria-expanded={open} aria-controls={id} aria-label={t('saveContactLabel', { name: line.name })} onClick={() => { setOpen(!open); setCopied(null) }}>
+      <Icon name="userPlus" size={17} /><span>{t('saveContact')}</span>
+    </button>
+    {open && <div class="hotline-save-panel" id={id}>
+      <a class="hotline-save-open" href={contactPath(line)} type="text/vcard" onClick={openCard}><Icon name="userPlus" size={15} /> {t('saveContactOpen')}</a>
+      <button type="button" class="hotline-save-copy" onClick={copy}><Icon name="copy" size={15} /> {t('saveContactCopy')}</button>
+      <p class="hotline-save-note" role="status">
+        {copied === 'ok' ? t('saveContactCopied', { number: line.display }) : copied === 'failed' ? t('saveContactCopyFailed', { number: line.display }) : t('saveContactNote')}
+      </p>
+    </div>}
+  </>
 }
 
 // "I'm safe": the same check-in as before (status Safe, with the position when
@@ -64,17 +115,21 @@ export function PreparePanel({ t, lang, household, checkin, part = 'all' }) {
       <h2><Icon name="phone" size={18} /> {t('hotlinesTitle')}</h2>
       <p class="prepare-note">{t('hotlinesNote')}</p>
       <div class="hotline-list">
-        {hotlines.map((line) => <a class={`hotline rx-tone--${line.tone}`} href={`tel:${line.number}`} key={line.number}>
-          <span class="hotline-icon"><Icon name={line.icon} size={18} /></span>
-          <span class="hotline-copy"><strong>{line.name}</strong><small>{line.description}</small></span>
-          <span class="hotline-number">{line.display}<Icon name="phone" size={14} /></span>
-        </a>)}
+        {hotlines.map((line) => <div class="hotline-row" key={line.number}>
+          <a class={`hotline rx-tone--${line.tone}`} href={`tel:${line.number}`}>
+            <span class="hotline-icon"><Icon name={line.icon} size={18} /></span>
+            <span class="hotline-copy"><strong>{line.name}</strong><small>{line.description}</small></span>
+            <span class="hotline-number">{line.display}<Icon name="phone" size={14} /></span>
+          </a>
+          <SaveContact t={t} line={line} />
+        </div>)}
         {part === 'hotlines' && <a class="hotline rx-tone--red" href={`tel:${nationalEmergency.number}`}>
           <span class="hotline-icon"><Icon name="phone" size={18} /></span>
           <span class="hotline-copy"><strong>{nationalEmergency.name}</strong><small>{t('hotline911Note')}</small></span>
           <span class="hotline-number">{nationalEmergency.display}<Icon name="phone" size={14} /></span>
         </a>}
       </div>
+      <QuickAccessCard t={t} lang={lang} />
     </section>}
 
     {household && <HouseholdLinkCard t={t} {...household} />}

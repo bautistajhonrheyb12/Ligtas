@@ -11,7 +11,7 @@ import { availabilityLabel, availabilityOf, backupStageLabel, outcomeLabel, prio
 import { useAcknowledgeOnView } from '../../lib/useAcknowledgeOnView.js'
 import { ContentFlagsNote, PhotoSourceNote } from '../../components/ReportChecks.jsx'
 import { ConfirmFalseReport } from './StandingPanel.jsx'
-import { SosConversation } from '../../components/SosConversation.jsx'
+import { SafeNote, SosConversation } from '../../components/SosConversation.jsx'
 import { SosKindBadge } from '../../components/SosKind.jsx'
 import { VERIFICATION_LABELS, verificationLabel } from '../../lib/verification.js'
 import { SUGGEST_URGENT_AT, corroboration, incidentGroups } from '../../lib/clusters.js'
@@ -163,7 +163,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
     const matchesFilter = filter === 'All' || (filter === 'SOS' ? report.report_type === 'SOS' : report.status === filter)
     const matchesCategory = !category || report.report_type === category
     const query = search.trim().toLowerCase()
-    const matchesSearch = !query || `${reportTypeLabel(report)} ${reportTypeLabel(report, lang)} ${report.report_type} ${report.location} ${report.notes} ${report.contact_name ?? ''} ${report.contact_phone ?? ''}`.toLowerCase().includes(query)
+    const matchesSearch = !query || `${reportTypeLabel(report)} ${reportTypeLabel(report, lang)} ${report.report_type} ${report.location} ${report.notes} ${report.contact_name ?? ''} ${report.contact_phone ?? ''} ${report.victim_name ?? ''} ${report.victim_phone ?? ''}`.toLowerCase().includes(query)
     const matchesLabel = labelFilter === 'all' || labelOf(report) === labelFilter
     return matchesFilter && matchesCategory && matchesSearch && matchesLabel
   })
@@ -243,7 +243,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
   const exportCsv = () => {
     const rows = [[
       'Submitted', 'Type', 'Priority', 'Status', 'Location', 'Latitude', 'Longitude', 'People affected',
-      'Vulnerable people', 'Verified priority', 'Unverified priority', 'Notes', 'Reporter', 'Reporter phone', 'Assigned team', 'Response stage', 'Resolved at', 'Outcome', 'Resolution note',
+      'Vulnerable people', 'Verified priority', 'Unverified priority', 'Notes', 'Reporter', 'Reporter phone', 'SOS for', 'Person needing help', 'Their phone', 'Assigned team', 'Response stage', 'Resolved at', 'Outcome', 'Resolution note',
     ]]
     const categories = (list) => countCategories(list).map(([category, count]) => `${STAFF_LABELS[category]}${count > 1 ? ` x${count}` : ''}`).join('; ')
     const csvName = (id) => staff.find((person) => person.id === id)?.display_name || 'Unnamed rescuer'
@@ -262,6 +262,9 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
       report.notes,
       report.contact_name ?? '',
       report.contact_phone ?? '',
+      report.report_type === 'SOS' ? (report.request_mode === 'other' ? 'Someone else' : 'Self') : '',
+      report.victim_name ?? '',
+      report.victim_phone ?? '',
       report.assigned_to ? csvName(report.assigned_to) : '',
       report.response_stage ?? '',
       report.resolved_at ? new Date(report.resolved_at).toLocaleString() : '',
@@ -310,7 +313,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         })()}
         {(() => {
           const conversation = conversationFor(report)
-          return conversation && <SosConversation viewer="staff" messages={conversation.messages} canSend={conversation.canSend} myId={conversation.myId} nameOf={(id) => staffName(id)} onSend={conversation.onSend} lang={lang} />
+          return conversation && <><SafeNote messages={conversation.messages} lang={lang} /><SosConversation viewer="staff" messages={conversation.messages} canSend={conversation.canSend} myId={conversation.myId} nameOf={(id) => staffName(id)} onSend={conversation.onSend} toReporter={report.request_mode === 'other'} lang={lang} /></>
         })()}
         {(() => {
           const { people } = corroboration(report, groups)
@@ -327,8 +330,12 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           <Icon name="alert" size={14} /><span><b>{t('adRepeatSos')}</b> {t('adRepeatSosText')}</span>
         </p>}
         <p>{report.notes}</p>
+        {report.request_mode === 'other' && <p class="admin-report-contact admin-report-victim">
+          <Icon name="heart" size={13} /> <b>{t('victimLabel')}:</b> {report.victim_name || t('victimNoName')}
+          {report.victim_phone && <a href={`tel:${report.victim_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={13} /> {report.victim_phone}</a>}
+        </p>}
         {(report.contact_name || report.contact_phone) && <p class="admin-report-contact">
-          <Icon name="user" size={13} /> {report.contact_name || t('reporter')}
+          <Icon name="user" size={13} /> {report.request_mode === 'other' && <b>{t('reportedByLabel')}:</b>} {report.contact_name || t('reporter')}
           {report.contact_phone && <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={13} /> {report.contact_phone}</a>}
         </p>}
         <div class="admin-report-tags">

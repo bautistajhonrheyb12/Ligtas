@@ -144,8 +144,10 @@ export function travelHeading(previous, next, previousHeading = null) {
 // The SOS the panel follows: the newest open one. A person has one open SOS
 // (pressing SOS again opens it); an older one still open, with or without a
 // rescuer, never hides the newest.
+// The person's own SOS comes before one they sent for someone else.
+const ownFirst = (a, b) => (a.request_mode === 'other') - (b.request_mode === 'other')
 export function trackedSos(reports) {
-  return reports.filter(isOpenSos).sort(newestFirst)[0] ?? null
+  return reports.filter(isOpenSos).sort((a, b) => ownFirst(a, b) || newestFirst(a, b))[0] ?? null
 }
 
 // A just-resolved SOS whose "Resolved" card is still shown: resolved within the

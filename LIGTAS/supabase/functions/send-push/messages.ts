@@ -28,6 +28,8 @@ export type ReportRow = {
   assigned_to: string | null
   people_affected: number | null
   priority_needs: string[] | null
+  // 'other' for an SOS sent for someone else (third-party SOS migration).
+  request_mode?: string | null
 }
 export type EventRow = { id: number; report_id: string; actor_id: string | null; action: string; detail: string | null }
 export type AlertRow = {
@@ -108,8 +110,17 @@ function citizen(report: ReportRow, text: Record<Lang, { title: string; body: st
 
 // The notices for one change to a report (one row of report_events).
 // backups: the backup teams on an SOS (sos_backup_teams), besides the lead.
+// An SOS sent for someone else: rescuers go to the place the reporter
+// marked, not to the reporter's phone, so "keep LIGTAS open so they can find
+// you" would be wrong.
+const OTHER_PLACE: Record<Lang, string> = {
+  en: 'They are going to the place you marked. Keep your phone on in case they call you.',
+  tl: 'Pupunta sila sa lugar na minarkahan mo. Panatilihing bukas ang telepono kung sakaling tumawag sila.',
+}
+
 export function reportNotices(event: EventRow, report: ReportRow, backups: string[] = []): Notice[] {
   const isSos = report.report_type === 'SOS'
+  const where = (lang: Lang, own: string) => (report.request_mode === 'other' ? OTHER_PLACE[lang] : own)
   const actor = event.actor_id
   const reporter = report.reporter_id ? [report.reporter_id] : []
   // The lead team and the backup teams on an SOS.
@@ -121,7 +132,7 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
       // A guest SOS held back by the limits (status Pending) goes to admins
       // first; rescuers hear when an admin sends it on (Verified, below).
       if (report.status === 'Pending') return [{ roles: ['admin'], skip: actor, message: staff(report, 'SOS to check now: sent without an account', true) }]
-      return [{ roles: ['rescuer', 'admin'], skip: actor, message: staff(report, 'SOS: someone needs help now', true) }]
+      return [{ roles: ['rescuer', 'admin'], skip: actor, message: staff(report, report.request_mode === 'other' ? 'SOS for someone else: help needed now' : 'SOS: someone needs help now', true) }]
 
     case 'Submitted':
       return [{ roles: ['admin'], skip: actor, message: staff(report, `New report to review: ${typeName(report, 'en')}`, false) }]
@@ -163,8 +174,8 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
         skip: actor,
         message: citizen(report, isSos
           ? {
-            en: { title: 'A rescue team is responding to your SOS', body: 'Stay somewhere safe and keep your phone on. Open LIGTAS so they can see where you are.' },
-            tl: { title: 'May rescue team nang tumutugon sa SOS mo', body: 'Manatili sa ligtas na lugar at panatilihing bukas ang telepono. Buksan ang LIGTAS para makita nila kung nasaan ka.' },
+            en: { title: 'A rescue team is responding to your SOS', body: where('en', 'Stay somewhere safe and keep your phone on. Open LIGTAS so they can see where you are.') },
+            tl: { title: 'May rescue team nang tumutugon sa SOS mo', body: where('tl', 'Manatili sa ligtas na lugar at panatilihing bukas ang telepono. Buksan ang LIGTAS para makita nila kung nasaan ka.') },
           }
           : {
             en: { title: 'A rescue team was assigned to your report', body: summary('en') },
@@ -201,6 +212,21 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
       return [{ roles: ['rescuer', 'admin'], skip: actor, message }]
     }
 
+    // The person tapped "I'm safe" while their SOS is open (safe-checkin-sync
+    // migration). The SOS stays open; the team confirms before closing it.
+    case 'Marked safe': {
+      if (!isSos || (report.status !== 'Verified' && report.status !== 'Pending')) return []
+      const message = staff(report, 'The person on the SOS says they are safe', true, join(place(report), 'The SOS is still open. Confirm with them before closing it.'))
+      if (report.assigned_to) {
+        return [
+          { users: teams, skip: actor, message },
+          { roles: ['admin'], skip: actor, message },
+        ]
+      }
+      // Rescuers only see an SOS once it is verified.
+      return [{ roles: report.status === 'Verified' ? ['rescuer', 'admin'] : ['admin'], skip: actor, message }]
+    }
+
     // A responder wrote to the person on their open SOS.
     case 'Message to reporter':
       if (!isSos || report.status !== 'Verified' || !event.detail) return []
@@ -223,8 +249,8 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
         users: reporter,
         skip: actor,
         message: citizen(report, {
-          en: { title: 'Another rescue team is coming', body: 'More help is on the way. Keep LIGTAS open so they can find you.' },
-          tl: { title: 'May isa pang rescue team na papunta', body: 'May dagdag na tulong na papunta. Panatilihing bukas ang LIGTAS para mahanap ka nila.' },
+          en: { title: 'Another rescue team is coming', body: where('en', 'More help is on the way. Keep LIGTAS open so they can find you.') },
+          tl: { title: 'May isa pang rescue team na papunta', body: where('tl', 'May dagdag na tulong na papunta. Panatilihing bukas ang LIGTAS para mahanap ka nila.') },
         }, true),
       })
       return notices
@@ -238,8 +264,8 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
         users: reporter,
         skip: actor,
         message: citizen(report, {
-          en: { title: 'Rescuers are on the way', body: isSos ? 'Keep LIGTAS open so they can find you.' : summary('en') },
-          tl: { title: 'Papunta na ang mga rescuer', body: isSos ? 'Panatilihing bukas ang LIGTAS para mahanap ka nila.' : summary('tl') },
+          en: { title: 'Rescuers are on the way', body: isSos ? where('en', 'Keep LIGTAS open so they can find you.') : summary('en') },
+          tl: { title: 'Papunta na ang mga rescuer', body: isSos ? where('tl', 'Panatilihing bukas ang LIGTAS para mahanap ka nila.') : summary('tl') },
         }, isSos),
       }]
 
@@ -262,8 +288,8 @@ export function reportNotices(event: EventRow, report: ReportRow, backups: strin
         users: reporter,
         skip: actor,
         message: citizen(report, {
-          en: { title: 'A responder has seen your SOS', body: 'Help is being arranged. Keep LIGTAS open so they can find you.' },
-          tl: { title: 'Nakita na ng isang responder ang iyong SOS', body: 'Inaayos na ang tulong. Panatilihing bukas ang LIGTAS para mahanap ka nila.' },
+          en: { title: 'A responder has seen your SOS', body: report.request_mode === 'other' ? 'Help is being arranged for the place you marked. Keep your phone on in case they call you.' : 'Help is being arranged. Keep LIGTAS open so they can find you.' },
+          tl: { title: 'Nakita na ng isang responder ang iyong SOS', body: report.request_mode === 'other' ? 'Inaayos na ang tulong para sa lugar na minarkahan mo. Panatilihing bukas ang telepono kung sakaling tumawag sila.' : 'Inaayos na ang tulong. Panatilihing bukas ang LIGTAS para mahanap ka nila.' },
         }, true),
       }]
 

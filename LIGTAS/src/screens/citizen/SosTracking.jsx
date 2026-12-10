@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { SmsStatusLine } from './EmergencyContacts.jsx'
 import { Icon, clockTime, useDialogFocus } from '../../lib/ui.jsx'
 import { rescueHotline } from '../../lib/hotlines.js'
 import { GettingWorseButton, SosConversation } from '../../components/SosConversation.jsx'
@@ -146,6 +147,8 @@ export function SosTracking({ tracking, t, lang = 'en', onUpdate = null }) {
       <h2 id="sos-track-title">{title}</h2>
       {mode === 'resolved' && <button type="button" class="sos-track-close" onClick={close}>{t('close')}</button>}
     </div>
+    {mode !== 'resolved' && tracking.report?.request_mode !== 'other' && tracking.report?.reporter_kind !== 'guest' && <SmsStatusLine t={t} reportId={tracking.report?.id} />}
+    {tracking.report?.request_mode === 'other' && <p class="sos-track-other"><Icon name="users" size={14} /> {t('sosTrackOther')}{tracking.report.victim_name ? `: ${tracking.report.victim_name}` : ''}</p>}
 
     {mode === 'waiting' && (tracking.report?.status === 'Pending'
       ? <p class="sos-track-note sos-track-held" role="status"><Icon name="clock" size={15} /> {t('trackHeld')} <a href={`tel:${rescueHotline.number}`}><Icon name="phone" size={13} /> {rescueHotline.display}</a></p>
@@ -211,7 +214,7 @@ export function SosTracking({ tracking, t, lang = 'en', onUpdate = null }) {
     {/* SOS messaging: say it is getting worse, and talk with responders (nothing is required). */}
     {mode !== 'resolved' && tracking.messages && <div class="sos-track-chat">
       <GettingWorseButton onSend={tracking.sendMessage} lang={lang} />
-      <SosConversation viewer="citizen" messages={tracking.messages} myId={tracking.report?.reporter_id ?? null} nameOf={(id) => (id && id === responder?.rescuerId ? responder?.name : tracking.teamName?.(id) ?? null)} onSend={tracking.sendMessage} onShareLocation={tracking.shareLocationNow} lang={lang} />
+      <SosConversation viewer="citizen" messages={tracking.messages} myId={tracking.report?.reporter_id ?? null} nameOf={(id) => (id && id === responder?.rescuerId ? responder?.name : tracking.teamName?.(id) ?? null)} onSend={tracking.sendMessage} onShareLocation={tracking.report?.request_mode === 'other' ? null : tracking.shareLocationNow} lang={lang} />
     </div>}
     <p class="sos-track-live sr-only" aria-live="polite">{mode === 'tracking' && tracking.status ? statusText : current ? t('trackNow', { step: labels[current.key] }) : ''}</p>
     {detailsTeam && <TeamDetails team={detailsTeam} isPrimary={detailsTeam.rescuerId === responder?.rescuerId} tracking={tracking} t={t} lang={lang} onClose={() => setDetailsId(null)} />}

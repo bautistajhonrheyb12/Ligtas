@@ -415,6 +415,13 @@ p.reporter-history { display: flex; align-items: center; gap: 6px; margin: 0; co
 .sos-chat-list li { display: grid; gap: 2px; max-width: 88%; padding: 8px 10px; border-radius: 12px; background: rgb(var(--gray-96-bg)); }
 .sos-chat-list li.is-mine { justify-self: end; background: rgb(var(--green-97-bg)); border: 1px solid var(--ui-border-line); }
 .sos-chat-list li.is-escalation { background: rgb(var(--red-96-bg)); border: 1px solid rgb(var(--red-74-line)); }
+.sos-chat-list li.is-safe { background: rgb(var(--green-97-bg)); border: 1px solid rgb(var(--green-78-line)); }
+.sos-chat-list li.is-safe p { display: flex; align-items: center; gap: 6px; font-weight: 800; color: var(--ui-green-text); }
+/* "I'm safe" on an open SOS, for responders (SafeNote) */
+p.sos-safe-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid rgb(var(--green-78-line)); border-radius: 12px; background: rgb(var(--green-97-bg)); color: var(--ui-ink-text); font-size: 13.5px; line-height: 1.45; }
+p.sos-safe-note .ui-icon { flex: 0 0 auto; margin-top: 2px; color: var(--ui-green-text); }
+p.sos-safe-note b { color: var(--ui-green-text); }
+p.sos-safe-note.is-stale { border-color: rgb(var(--amber-88-line)); background: rgb(var(--amber-98-bg)); }
 .sos-chat-list li.is-location_request, .sos-chat-list li.is-photo_request { border: 1px solid rgb(var(--amber-88-line)); background: rgb(var(--amber-98-bg)); }
 .sos-chat-list small { color: var(--ui-muted); font-size: 11.5px; font-weight: 700; }
 .sos-chat-list p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ui-ink-text); overflow-wrap: anywhere; }
@@ -709,3 +716,68 @@ button.google-button .btn-spinner { margin: 0; color: rgb(var(--green-50-text));
   .admin-backup-add { min-height: 44px; }
   .admin-backup-remove { width: 44px; height: 44px; }
 }
+
+/* Emergency contacts (citizen) and the text-message status line */
+.ec-availability { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 9px 11px; border: 1px solid rgb(var(--blue-88-line)); border-radius: 12px; color: rgb(var(--blue-33-text)); background: rgb(var(--blue-95-bg)); font-size: 12.5px; font-weight: 700; line-height: 1.45; }
+.ec-availability.is-live { border-color: rgb(var(--green-91-line)); color: var(--ui-green-text); background: rgb(var(--green-97-bg)); }
+.ec-availability.is-off { border-color: rgb(var(--amber-88-line)); color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }
+.ec-availability .ui-icon { flex: none; margin-top: 2px; }
+.ec-empty { margin: 0; color: var(--ui-muted); font-size: 13px; }
+.ec-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ec-list:empty { display: none; }
+.ec-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: rgb(var(--gray-100-bg)); }
+.ec-who { display: grid; gap: 2px; min-width: 0; }
+.ec-who strong { overflow-wrap: anywhere; color: var(--ui-ink-text); font-size: 14.5px; }
+.ec-who small { color: var(--ui-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.ec-sms { justify-self: start; margin-top: 3px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-style: normal; font-weight: 800; }
+.ec-sms.is-on { color: var(--ui-green-text); background: rgb(var(--green-94-bg)); }
+.ec-sms.is-off { color: var(--ui-muted); background: rgb(var(--gray-96-bg)); }
+.ec-actions { display: flex; gap: 4px; }
+.ec-link { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; color: var(--ui-green-text); background: transparent; font: inherit; font-weight: 800; cursor: pointer; }
+.ec-link:hover { background: rgb(var(--green-97-bg)); }
+.ec-link.is-danger { color: rgb(var(--red-56-2-text)); }
+.ec-link.is-danger:hover { background: rgb(var(--red-96-bg)); }
+.form-error .ec-link { min-height: 32px; text-decoration: underline; }
+.ec-add, .ec-save { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 14px; color: rgb(var(--gray-100-text)); background: rgb(var(--green-45-bg)); font: inherit; font-size: 14.5px; font-weight: 800; cursor: pointer; }
+.ec-add { justify-self: start; }
+.ec-save:disabled { opacity: .7; cursor: default; }
+.ec-form { display: grid; gap: 10px; padding: 12px; border: 1px dashed var(--ui-border-line); border-radius: 14px; }
+.ec-form h3 { margin: 0; color: var(--ui-ink-text); font-size: 14.5px; }
+.ec-consent { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; color: var(--ui-ink-text); font-size: 13px; line-height: 1.45; cursor: pointer; }
+.ec-consent input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--ui-green-text); }
+.ec-form-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
+.ec-form-actions .sos-cancel { min-height: 48px; font: inherit; font-weight: 800; cursor: pointer; }
+.sms-status { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--ui-muted); font-size: 12.5px; font-weight: 700; line-height: 1.45; }
+.sms-status .ui-icon { flex: none; margin-top: 2px; }
+.sms-status.has-failed { color: rgb(var(--amber-48-text)); }
+
+/* Admin: text messages */
+.sms-panel h2 + .admin-field-help { margin-top: 4px; }
+.sms-mode { display: grid; gap: 8px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; }
+.sms-mode-state { display: inline-flex; align-items: center; gap: 6px; justify-self: start; margin: 0; padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 800; }
+.sms-mode-state.is-off { color: var(--ui-muted); background: rgb(var(--gray-96-bg)); }
+.sms-mode-state.is-mock { color: rgb(var(--blue-33-text)); background: rgb(var(--blue-95-bg)); }
+.sms-mode-state.is-live { color: var(--ui-green-text); background: rgb(var(--green-94-bg)); }
+.sms-mode-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.standing-settings.sms-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; }
+.sms-settings h3, .sms-settings .sms-check, .sms-settings .sms-dispatch-help, .sms-settings > p, .sms-settings > button { grid-column: 1 / -1; }
+.sms-settings > button { justify-self: start; }
+.standing-settings label.sms-check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.standing-settings .sms-check input { width: 20px; height: 20px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--ui-green-text); }
+.standing-settings.sms-settings input:not([type="checkbox"]) { width: 100%; }
+.standing-settings.sms-settings .phone-field input.phone-input { width: auto; min-height: 0; padding: 0 12px; border: 0; border-radius: 0; background: transparent; }
+.sms-dispatch-help { margin: 0; }
+.sms-outbox-title { margin: 18px 0 8px; font-size: 14px; }
+.sms-outbox-wrap { overflow-x: auto; border: 1px solid var(--ui-border-line); border-radius: 12px; }
+.sms-outbox { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sms-outbox th { padding: 8px 10px; color: var(--ui-muted); font-size: 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ui-border-line); }
+.sms-outbox td { padding: 8px 10px; vertical-align: top; border-bottom: 1px solid var(--ui-border-line); }
+.sms-outbox tr:last-child td { border-bottom: 0; }
+.sms-outbox td small { display: block; margin-top: 3px; color: var(--ui-muted); font-size: 11.5px; }
+.sms-outbox td small.sms-error { max-width: 240px; color: rgb(var(--red-56-2-text)); overflow-wrap: anywhere; }
+.sms-outbox .standing-action { min-height: 36px; white-space: nowrap; }
+.sms-state { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; color: var(--ui-muted); background: rgb(var(--gray-96-bg)); }
+.sms-state.is-submitted, .sms-state.is-delivered { color: var(--ui-green-text); background: rgb(var(--green-94-bg)); }
+.sms-state.is-failed { color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); }
+.sms-state.is-unknown { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-95-bg)); }
+.admin-inline-error { margin: 6px 0 0; color: rgb(var(--red-56-2-text)); font-size: 13px; font-weight: 700; line-height: 1.45; }

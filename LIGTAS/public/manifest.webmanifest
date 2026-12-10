@@ -11,5 +11,14 @@
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Emergency: call MDRRMO Rescue or send an SOS",
+      "short_name": "Emergency",
+      "description": "Call MDRRMO Rescue, or open the SOS form (it asks before sending).",
+      "url": "/#emergency",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

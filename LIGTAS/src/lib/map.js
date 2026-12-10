@@ -127,12 +127,17 @@ export function createLigtasMap(container, center = null, zoom = 13, { zoomPosit
   const maskPane = map.createPane('areaMask')
   maskPane.style.zIndex = '250'
   maskPane.style.pointerEvents = 'none'
+  // The cover is redrawn only when a move ends. Leaflet's usual margin (10%
+  // of the map past each edge) can fall behind during a slide back inside the
+  // town's limits or a flick, showing the neighbouring towns in a band at the
+  // edge; half a map's margin keeps it ahead. It is one shape, so this is cheap.
+  const maskRenderer = L.svg({ pane: 'areaMask', padding: 0.5 })
   // Everything outside the border is covered completely. The cover's own
   // outline, in the same plain colour, also hides the border line and the
   // neighbouring towns' edges that the map images draw along the boundary.
-  L.polygon([worldRing, santaMariaBoundary], { pane: 'areaMask', className: 'map-outside', interactive: false, color: OUTSIDE_COLOR, weight: 6, opacity: 1, fillColor: OUTSIDE_COLOR, fillOpacity: 1 }).addTo(map)
+  L.polygon([worldRing, santaMariaBoundary], { pane: 'areaMask', renderer: maskRenderer, className: 'map-outside', interactive: false, color: OUTSIDE_COLOR, weight: 6, opacity: 1, fillColor: OUTSIDE_COLOR, fillOpacity: 1 }).addTo(map)
   // Then one clean, thin line marks the town's edge.
-  L.polygon(santaMariaBoundary, { pane: 'areaMask', interactive: false, fill: false, color: EDGE_COLOR, weight: 1.5, opacity: 0.55 }).addTo(map)
+  L.polygon(santaMariaBoundary, { pane: 'areaMask', renderer: maskRenderer, interactive: false, fill: false, color: EDGE_COLOR, weight: 1.5, opacity: 0.55 }).addTo(map)
   // Sits below the vector overlay pane so pulse rings render behind hazard markers.
   map.createPane('hazardPulse').style.zIndex = '350'
   if (center) limitToArea(map)

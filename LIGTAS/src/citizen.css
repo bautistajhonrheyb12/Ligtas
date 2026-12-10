@@ -990,10 +990,58 @@ p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
   color: var(--tone-text);
   font: 800 18px Manrope, sans-serif;
 }
+/* Save contact beside each hotline: smaller and quieter than the call itself. */
+.hotline-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 6px; align-items: stretch; }
+.hotline-save {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 1px solid rgb(var(--gray-100-line));
+  border-radius: 14px;
+  color: var(--ui-green-text);
+  background: rgb(var(--gray-100-bg));
+  font: 700 11px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.hotline-save:hover, .hotline-save.is-open { border-color: rgb(var(--green-78-line)); background: rgb(var(--green-97-bg)); }
+.hotline-save:focus-visible, .hotline-save-open:focus-visible, .hotline-save-copy:focus-visible { outline: 2px solid var(--ui-green-text); outline-offset: 2px; }
+.hotline-save-panel {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgb(var(--gray-100-line));
+  border-radius: 12px;
+  background: rgb(var(--gray-100-bg));
+}
+.hotline-save-open, .hotline-save-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font: 700 13.5px 'DM Sans', sans-serif;
+  text-decoration: none;
+  cursor: pointer;
+}
+.hotline-save-open { border: 0; color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); }
+.hotline-save-copy { border: 1px solid rgb(var(--gray-100-line)); color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); }
+.hotline-save-note { flex-basis: 100%; margin: 0; color: var(--ui-muted); font-size: 12px; line-height: 1.45; }
 /* Local mobile numbers are long; keep the name readable on phones. */
 @media (max-width: 480px) {
   .hotline { gap: 8px; padding: 10px; }
   .hotline-number { gap: 4px; font-size: 15px; white-space: nowrap; }
+  .hotline-row { grid-template-columns: minmax(0, 1fr) 48px; }
+  /* With Save beside it, the number goes under the name so the name keeps
+     its width. */
+  .hotline-row .hotline { grid-template-columns: 38px minmax(0, 1fr); row-gap: 4px; }
+  .hotline-row .hotline-icon { grid-row: span 2; }
+  .hotline-row .hotline-number { grid-column: 2; }
 }
 .prepare-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .prepare-progress { color: var(--ui-green-dark-text); font-size: 12px; font-weight: 800; }
@@ -1204,3 +1252,47 @@ p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
 }
 
 .sos-location-added { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: rgb(var(--green-45-text)); font-size: 13px; font-weight: 700; }
+
+/* SOS for someone else (fixes brief, item 06): the choice, the place and
+   the person's details reuse the guest form's pieces (guest.css). */
+.sos-dialog.is-other { width: min(100%, 480px); }
+.sos-dialog .sos-mode { justify-content: center; }
+.sos-dialog .sos-mode .guest-chip { flex: 1 1 170px; justify-content: center; }
+.sos-dialog .sos-mode .guest-chip:disabled { opacity: .6; cursor: not-allowed; }
+.sos-dialog p.sos-other-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid rgb(var(--green-91-line));
+  border-radius: 10px;
+  color: var(--ui-green-dark-text);
+  background: var(--ui-green-soft);
+  font-size: 13px;
+  text-align: left;
+}
+.sos-dialog .sos-other-note svg { flex: none; margin-top: 2px; }
+.sos-dialog .sos-pin-map .section-hint { margin: 2px 0 0; font-size: 12.5px; text-align: left; }
+.sos-dialog .sos-pin-map .section-hint.is-error { color: rgb(var(--red-51-text)); font-weight: 700; }
+.sos-dialog .sos-pin-map .section-hint a { color: inherit; font-weight: 800; white-space: nowrap; }
+.sos-dialog .sos-own-pin { justify-content: center; }
+.sos-other-switch {
+  display: inline-flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed rgb(var(--green-81-line));
+  border-radius: 12px;
+  color: var(--ui-green-dark-text);
+  background: transparent;
+  font: 700 13.5px 'DM Sans', sans-serif;
+  cursor: pointer;
+}
+.sos-other-switch:hover { background: var(--ui-green-soft); }
+.sos-track-other { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--ui-green-dark-text); font-size: 13px; font-weight: 800; }
+.sos-kind--other { border-color: rgb(var(--blue-56-line)); color: rgb(var(--blue-33-text)); background: rgb(var(--blue-95-bg)); }
+.rx-call-victim b,
+.admin-report-victim b { font-weight: 800; }

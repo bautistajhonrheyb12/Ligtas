@@ -425,6 +425,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     reloadPoints()
     reloadCenters()
     reloadBackups()
+    // Messages on open SOS calls (an "I'm safe" sent while this phone was offline).
+    if (openSosIdsRef.current) loadSosMessages(openSosIdsRef.current.split(','))
   }, onRealtimeRecovered)
 
   // A change to one of your calls that the data no longer shows afterwards.
@@ -521,6 +523,14 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           const call = reportsRef.current.find((report) => report.id === change.new.report_id)
           if (call && call.status === 'Verified' && (!call.assigned_to || call.assigned_to === myIdRef.current)) {
             pushToast(tr('rxSosUpdateToast', { text: (change.new.detail ?? '').slice(0, 120) }), 'urgent')
+          }
+        }
+        // The person tapped "I'm safe" (safe-checkin-sync migration). The SOS stays open.
+        if (change.new?.action === 'Marked safe' && change.new.report_id) {
+          loadSosMessages([change.new.report_id])
+          const call = reportsRef.current.find((report) => report.id === change.new.report_id)
+          if (call && call.status === 'Verified' && (!call.assigned_to || call.assigned_to === myIdRef.current)) {
+            pushToast(tr('rxSafeToast', { place: call.location }), 'info')
           }
         }
       }),

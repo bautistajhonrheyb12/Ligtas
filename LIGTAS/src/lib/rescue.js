@@ -178,6 +178,9 @@ export function buildNotifications({ calls, alerts, events, notices = [], myId, 
     } else if (event.action === 'SOS update' && call.status === 'Verified' && (!call.assigned_to || call.assigned_to === myId)) {
       // The person added an update to their open SOS (yours, or nobody's yet).
       items.push({ id: `event:${event.id}`, kind: 'sos', urgent: true, title: t('rxNotifSosUpdate'), detail: `${event.detail ?? ''} · ${call.location}`, at: event.created_at, callId: call.id })
+    } else if (event.action === 'Marked safe' && call.status === 'Verified' && (!call.assigned_to || call.assigned_to === myId)) {
+      // The person tapped "I'm safe"; the SOS stays open until the team closes it.
+      items.push({ id: `event:${event.id}`, kind: 'sos', title: t('rxNotifSafe'), detail: call.location, at: event.created_at, callId: call.id })
     } else if (event.action === 'Priority changed' && call.assigned_to === myId) {
       items.push({ id: `event:${event.id}`, kind: 'update', title: t('rxNotifPriority', { type: typeLabel(call) }), detail: `${event.detail ?? ''} · ${call.location}`, at: event.created_at, callId: call.id })
     }

@@ -22,7 +22,9 @@ function MessagePhoto({ path, lang }) {
   </button>
 }
 
-export function SosConversation({ messages = [], viewer = 'staff', canSend = true, myId = null, nameOf = () => null, onSend, onShareLocation, lang = 'en' }) {
+// toReporter: an SOS sent for someone else, where the citizen writing is the
+// one who reported it, not the person in danger (staff see it said so).
+export function SosConversation({ messages = [], viewer = 'staff', canSend = true, myId = null, nameOf = () => null, onSend, onShareLocation, toReporter = false, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -76,23 +78,23 @@ export function SosConversation({ messages = [], viewer = 'staff', canSend = tru
 
   const label = (message) => {
     if (myId && message.sender_id === myId) return t('chatYou')
-    if (message.sender_role === 'citizen') return t('chatPerson')
+    if (message.sender_role === 'citizen') return t(toReporter ? 'chatReporter' : 'chatPerson')
     if (message.sender_role === 'admin') return t('chatOperations')
     return nameOf(message.sender_id, message.sender_role) || t('chatRescuer')
   }
 
   return <details class={`sos-chat is-${viewer}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="send" size={14} /> {messages.length ? t('chatTitleCount', { n: messages.length }) : t(isCitizen ? 'chatTitleCitizen' : 'chatTitleStaff')}{fromOthers.length > 0 && !isCitizen && fromOthers.some((m) => m.kind === 'escalation') && <b class="sos-chat-worse-tag">{t('chatWorseTag')}</b>}</summary>
+    <summary><Icon name="send" size={14} /> {messages.length ? t('chatTitleCount', { n: messages.length }) : t(isCitizen ? 'chatTitleCitizen' : toReporter ? 'chatTitleReporter' : 'chatTitleStaff')}{fromOthers.length > 0 && !isCitizen && fromOthers.some((m) => m.kind === 'escalation') && <b class="sos-chat-worse-tag">{t('chatWorseTag')}</b>}</summary>
     {open && messages.length > 0 && <ol class="sos-chat-list" aria-live="polite">
       {messages.map((message) => <li key={message.id} class={`is-${message.sender_role} is-${message.kind}${myId && message.sender_id === myId ? ' is-mine' : ''}`}>
         <small>{label(message)} · {timeAgo(message.created_at, lang).toLowerCase()}</small>
-        <p>{message.body}</p>
+        {message.kind === 'safe' ? <p><Icon name="check" size={14} /> {t('chatMarkedSafe')}</p> : <p>{message.body}</p>}
         {message.photo_path && !isCitizen && <MessagePhoto path={message.photo_path} lang={lang} />}
       </li>)}
     </ol>}
     {open && canSend && <>
       {isCitizen && (pending('location_request') || pending('photo_request')) && <div class="sos-chat-asked">
-        {pending('location_request') && <button type="button" class="sos-chat-share-location" disabled={busy} onClick={shareLocation}><Icon name="locate" size={15} /> {t('chatShareLocation')}</button>}
+        {pending('location_request') && onShareLocation && <button type="button" class="sos-chat-share-location" disabled={busy} onClick={shareLocation}><Icon name="locate" size={15} /> {t('chatShareLocation')}</button>}
         {pending('photo_request') && <label class="sos-chat-photo-input"><Icon name="camera" size={15} /> {t('chatSendPhoto')}<input type="file" accept="image/*" capture="environment" onChange={sendPhoto} /></label>}
       </div>}
       {!isCitizen && <div class="sos-chat-quick" role="group" aria-label={t('chatQuickLabel')}>
@@ -107,6 +109,20 @@ export function SosConversation({ messages = [], viewer = 'staff', canSend = tru
       <p class={`sos-chat-status${status?.isError ? ' is-error' : ''}`} role="status">{status ? (status.key ? t(status.key) : status.text) : ''}</p>
     </>}
   </details>
+}
+
+// For responders: the person tapped "I'm safe" on this open SOS (the latest
+// 'safe' line in the conversation). The SOS is not closed by it.
+export function SafeNote({ messages = [], lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const safe = [...messages].reverse().find((message) => message.kind === 'safe')
+  if (!safe) return null
+  // Anything the person sent after it (getting worse, a new update) wins.
+  const later = messages.some((message) => message.sender_role === 'citizen' && message.kind !== 'safe' && new Date(message.created_at) > new Date(safe.created_at))
+  return <p class={`sos-safe-note${later ? ' is-stale' : ''}`} role="note">
+    <Icon name="check" size={15} />
+    <span><b>{t('safeNoteTitle', { time: timeAgo(safe.created_at, lang).toLowerCase() })}</b> {t(later ? 'safeNoteLater' : 'safeNoteText')}</span>
+  </p>
 }
 
 // "My situation is getting worse": one tap, for the person, outside the fold.

@@ -1248,6 +1248,166 @@ Design: `docs/superpowers/specs/2026-12-02-live-rescuer-tracking-design.md`.
   list, looks like the new one, and is easy to take by mistake (on 2026-12-03 eight
   were closed as test data for this reason).
 
+## 23. December 2026 additions (fixes brief, 10 Dec)
+
+Run these three migrations in order (each is non-destructive: new tables, new
+nullable or defaulted columns, replaced functions; no data is deleted), then
+redeploy `send-push` and deploy `send-sms`:
+
+```bash
+npx supabase db query --remote -f supabase/migrations/20261211080000_third_party_sos.sql
+npx supabase db query --remote -f supabase/migrations/20261211090000_safe_checkin_sync.sql
+npx supabase db query --remote -f supabase/migrations/20261211100000_sms_notifications.sql
+npx supabase functions deploy send-push --no-verify-jwt --use-api
+npx supabase functions deploy send-sms --no-verify-jwt --use-api
+```
+
+### "I'm safe" reaches the team
+
+When a citizen with an open SOS taps *I'm safe*, `mark_safe()` links the check-in
+to the SOS, adds a "Marked safe" line to the SOS conversation (rescuers,
+admins and the citizen see it live) and logs *Marked safe* in the activity log.
+The SOS stays open: only a responder or admin closes it. Taps within 10 minutes
+do not repeat the line.
+
+### Save a hotline as a contact
+
+Each hotline in *Prepare* has a *Save contact* button. It opens a contact card
+(`/contacts/<name>.vcf`, written from `src/lib/hotlines.js` at build time by
+`vite.config.js`), and the phone shows its own "add contact" screen. Offline, the
+same card is built in the browser. The service worker never caches `/contacts/`.
+
+### SOS for someone else
+
+On the SOS screen a resident chooses *I need help* or *Someone else*. For someone
+else they mark the place on a map (or describe a landmark), and may add the
+person's name, phone and how many people. The SOS is saved with
+`request_mode = 'other'` and the person in danger (`victim_name`,
+`victim_phone`) apart from the reporter. Rescuers and admins see a blue *FOR
+SOMEONE ELSE* badge, the person needing help with a call button, and *Reported
+by* for the reporter. The reporter's GPS is never used for it, live location is
+never shared to it, and a pin outside Santa Maria is refused with a pointer to
+911. A resident can have at most 3 open SOS for others. Guests can only send an
+SOS for themselves.
+
+### Emergency shortcut (`/#emergency`)
+
+Installed LIGTAS has an *Emergency* shortcut (long-press the app icon on Android;
+`shortcuts` in `public/manifest.webmanifest`). It opens a simple screen with a
+large *Call MDRRMO Rescue* button, the other hotlines and 911, and *Send SOS*.
+The screen shows before the sign-in check finishes, so calling never waits.
+*Send SOS* only opens the usual SOS confirmation: nothing is sent by itself. A
+signed-in citizen gets their SOS screen (an open SOS is shown instead of a new
+one); a guest or an expired sign-in goes to the public SOS. Staff see a note
+instead. It says plainly that an SOS needs a connection and calling does not.
+*Prepare → Quick access* explains how to add it to the home screen (iPhone: Share
+→ Add to Home Screen). iPhones do not support app shortcuts; the home-screen app
+opens normally there.
+
+### Text messages (SMS) about an SOS
+
+**What it does.** When a citizen sends an SOS **for themselves**, LIGTAS can text
+their emergency contacts (*Profile menu → Emergency contacts*, up to 5, only
+those marked as having agreed). An SOS for someone else never texts the
+reporter's contacts, and never texts the person in danger. Optionally, an admin
+can also text one **authorised, monitored** dispatch mobile (for example the
+MDRRMO operations desk) for every SOS that reaches rescuers. Never 911, and never
+a hotline from the poster unless MDRRMO confirms someone watches it for texts.
+
+The texts (from the brief):
+
+- To contacts: `LIGTAS: An emergency assistance request was submitted in Santa
+  Maria, Bulacan. Ref: AB12CD34. Open LIGTAS for authorized updates. This message
+  is not confirmation of dispatch.` (175 characters, so **2 parts**: providers
+  charge it as 2 texts.) It has no location and no name.
+- Status updates (off by default): `LIGTAS: Update on emergency request Ref:
+  AB12CD34 in Santa Maria: <a team is assigned / the team is on the way / it is
+  resolved>. Open LIGTAS for authorized updates.` Only to contacts who got the
+  first text.
+- To dispatch: `LIGTAS SOS Ref AB12CD34 (for someone else): <location, 80
+  characters>. Open LIGTAS (staff) for details.`
+
+**Off, test mode, live.** The admin turns it on in *Security → SMS about an SOS*.
+
+| Mode | What happens |
+|---|---|
+| Off (the start) | Nothing is queued. Citizens are told texts are off. |
+| Test mode | Texts are queued and recorded, **none is sent**. Citizens are told it is a test; their SOS screen says "recorded", never "sent". |
+| Send real texts | Sent through the provider set in the secrets. Asks first, and records who turned it on and when. Only after MDRRMO approves and the account has credit. |
+
+**How it works.** An SOS insert runs a database trigger that writes one row per
+recipient to `sms_outbox` (the durable outbox) with an idempotency key
+(`sos:<report>:<contact>`), so a retry or a second trigger never queues the same
+text twice. The trigger never blocks or fails the SOS: any error is caught and
+logged. The database then wakes the `send-sms` Edge Function (pg_net), and
+pg_cron job `ligtas-sms-tick` wakes it every minute while there is work.
+`send-sms` claims up to 20 due rows (`for update skip locked`, so two runs never
+send the same row), sends each once and records the result:
+
+| State | Meaning |
+|---|---|
+| queued | Waiting to be sent (or waiting for a retry) |
+| submitted | The provider accepted it (Semaphore "Sent" means handed to the network, not confirmed on the phone) |
+| delivered | The provider confirmed delivery (Twilio delivery reports) |
+| failed | Refused, or out of retries, or over a limit; the reason is kept |
+| unknown | No clear answer (timeout, network error, provider error 5xx). **Never resent by itself**: it may have arrived. `send-sms` asks the provider whether it went; otherwise an admin decides. |
+
+Retries: only when the provider says "try later" (rate limit 429), at most 4
+attempts, waiting 30 s, 60 s, 120 s ... up to 15 minutes. A text still queued
+after 1 hour fails ("too late to be useful"). Rows older than 90 days are
+deleted.
+
+**Limits (admin can change):** 6 texts per SOS, 10 per person per day, 100 per
+day in all, 1,500 per 30 days. A text over a limit is recorded as failed with the
+reason, so nothing disappears silently. Remember the contact text is 2 parts.
+
+**Who sees what.** Citizens see and edit only their own contacts (RLS), and only
+the status of texts about their own SOS (no numbers, no message text). Admins see
+the last texts with numbers masked (`+63917•••222`) and can *Send again* a failed
+or unknown text from the last hour (unknown asks first, as it may arrive twice).
+Rescuers see nothing of it. Logs show masked numbers only.
+
+**Providers.** Prices read on 10 Dec 2026; check them again before choosing.
+
+| Provider | Price per text part to PH mobiles | Delivery reports | Notes |
+|---|---|---|---|
+| Semaphore (semaphore.co) | about ₱0.56 before VAT (1 credit) | No webhook; LIGTAS looks the status up | Philippine; sender name needs approval; texts starting with "TEST" are ignored by Semaphore; 120 per minute |
+| Twilio (twilio.com/sms/pricing/ph) | about US$0.24 | Signed status callbacks (checked) | International; needs a Twilio number or Messaging Service |
+| PhilSMS and others | from about ₱0.35 (per sent.dm) | Not built | Would need a small adapter in `providers.ts` |
+
+Semaphore is the cheapest built option for Philippine numbers. Sources:
+https://www.semaphore.co, https://api.semaphore.co/docs,
+https://www.twilio.com/en-us/sms/pricing/ph,
+https://sent.dm/en/resources/sms-pricing/philippines-sms-pricing
+
+**Secrets (names only; set the values in Supabase, never in git):**
+
+| Name | For |
+|---|---|
+| `SMS_PROVIDER` | `semaphore` or `twilio` |
+| `SEMAPHORE_API_KEY` | Semaphore account API key |
+| `SEMAPHORE_SENDER_NAME` | Optional: the approved sender name |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Twilio account (the token also checks callbacks) |
+| `TWILIO_FROM_NUMBER` or `TWILIO_MESSAGING_SERVICE_SID` | Twilio sender |
+
+```bash
+npx supabase secrets set SMS_PROVIDER=semaphore SEMAPHORE_API_KEY=<the key>
+```
+
+**Going live, in order.** (1) MDRRMO approves the wording, the recipients and the
+cost. (2) Buy credit and set the secrets. (3) Keep *Test mode* for a day and send
+a test SOS with a synthetic contact to check the queue. (4) Send one real text to
+a staff phone. (5) Choose *Send real texts*. If the provider secrets are missing,
+live texts fail with "Live SMS is not set up" (nothing is sent).
+
+**Checking.** *Security → Recent texts* in the admin; *Edge Functions → send-sms →
+Logs*; `select status, count(*) from public.sms_outbox group by 1;`.
+
+**Not built (yet).** Barangay alert texts (the brief marks them optional; they
+stay off), the barangay name in the text (LIGTAS has no barangay boundaries),
+replies from contacts, and a PhilSMS adapter. If the project moves, change the
+address in `public.sms_function_url()`.
+
 ## Working without signal
 
 LIGTAS keeps working when a phone has no data connection:

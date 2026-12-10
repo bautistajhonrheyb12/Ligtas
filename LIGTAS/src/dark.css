@@ -4,7 +4,11 @@
    is set by public/theme-init.js (the Profile choice, or the phone's setting). */
 
 /* The map pictures: darkened, with water and parks keeping their colour. */
-:root[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9) saturate(.6); }
+/* Each map picture on its own, not the whole moving layer of pictures: a
+   filter on that one huge, constantly moved layer is the likely cause of a
+   band of old map (without the outside cover) seen at the bottom of a large
+   screen (fixes brief, 10 Dec, item 05). */
+:root[data-theme="dark"] .leaflet-tile-pane img.leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9) saturate(.6); }
 /* Zoom buttons, the credit line, popups and labels Leaflet draws in white. */
 :root[data-theme="dark"] .leaflet-bar a,
 :root[data-theme="dark"] .leaflet-bar a:hover,

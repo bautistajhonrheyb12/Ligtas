@@ -2354,3 +2354,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .admin-ui .map-fullscreen-icon { transition: none; }
   .admin-ui .admin-map-frame.is-fullscreen { animation: none; }
 }
+
+/* Hide panel / Show panel (CitizenDashboard): the icon shows where the panel
+   is, at the side on wider screens and at the bottom on phones. */
+.citizen-panel-toggle .panel-icon-side, .citizen-panel-toggle .panel-icon-bottom { display: contents; }
+@media (min-width: 601px) { .citizen-panel-toggle .panel-icon-bottom { display: none; } }
+@media (max-width: 600px) { .citizen-panel-toggle .panel-icon-side { display: none; } }

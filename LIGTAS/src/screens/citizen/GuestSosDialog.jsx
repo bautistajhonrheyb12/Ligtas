@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { endGuestSession, findMyOpenSosSince, isNetworkError, recordGuestCheck, shareSosLocation, startGuestSession, submitGuestSos } from '../../lib/supabase.js'
 import { PinPicker } from '../../components/PinPicker.jsx'
 import { Turnstile, turnstileSiteKey } from '../../components/Turnstile.jsx'
@@ -64,6 +64,9 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
   const live = livePosition && Date.now() - livePosition.at < LIVE_POSITION_MAX_AGE_MS ? livePosition : null
   const gps = [requested, live].filter(Boolean).sort((a, b) => a.accuracy - b.accuracy)[0] ?? null
   const gpsState = gps ? 'ready' : requestFailure ? 'failed' : 'locating'
+  // One object per fix: a new one each render would move the map back to
+  // the GPS spot on every keystroke in the form.
+  const pickerPosition = useMemo(() => pin ?? (gps ? { ...gps, source: 'gps' } : null), [pin, gps])
   useEffect(() => {
     if (!enabled) return undefined
     let isMounted = true
@@ -280,7 +283,7 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
             {pin && <button type="button" class="guest-small-button" onClick={() => { setPin(null); setIsPinning(false) }}><Icon name="locate" size={14} /> {t('guestUseGps')}</button>}
           </div>
           {isPinning && <div class="guest-pin-map">
-            <PinPicker position={pin ?? (gps ? { ...gps, source: 'gps' } : null)} onChange={(position) => { setPin(position); setPinOutside(false) }} onOutside={() => setPinOutside(true)} />
+            <PinPicker position={pickerPosition}onChange={(position) => { setPin(position); setPinOutside(false) }} onOutside={() => setPinOutside(true)} />
             <p class="section-hint">{pinOutside ? t('guestPinOutside') : t('guestPinHint')}</p>
           </div>}
           <label class="guest-label">

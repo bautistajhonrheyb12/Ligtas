@@ -16,6 +16,7 @@ import {
   drawUserPosition,
   frameArea,
   refitArea,
+  showsWholeTown,
   removeLigtasMap,
   removeRescuerMarker,
   updateRescuerMarker,
@@ -142,7 +143,12 @@ export function CitizenMap({ points, centers, userPosition, focusTarget, locatio
     if (wasFullscreenRef.current === isFullscreen) return undefined
     wasFullscreenRef.current = isFullscreen
     const timer = setTimeout(() => {
-      if (mapInstanceRef.current && mapRef.current) refit(mapInstanceRef.current, mapRef.current)
+      if (!mapInstanceRef.current || !mapRef.current) return
+      // The layout has settled: Leaflet re-reads its size (the map's own box
+      // may not change, but anything that did is picked up), then reframes.
+      const wholeTown = showsWholeTown(mapInstanceRef.current)
+      mapInstanceRef.current.invalidateSize({ pan: false })
+      refit(mapInstanceRef.current, mapRef.current, wholeTown)
     }, LEGEND_MOVE_MS + 40)
     return () => clearTimeout(timer)
   }, [isFullscreen])

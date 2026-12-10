@@ -3,9 +3,8 @@
    from tokens.css, so the dark look needs nothing extra here. */
 
 /* ---------------------------------------------------------------
-   Landing page: Call for Help and the map first, then the hotlines,
-   then signing in (set apart by a line). One radius, one height, one icon
-   size for every button here.
+   Landing page: Call for Help and the map first, then the hotlines. One
+   radius, one height and one icon size for every button here.
    --------------------------------------------------------------- */
 .hero-hub {
   --hub-radius: 14px;
@@ -83,35 +82,29 @@
   transition: scale .12s ease;
 }
 .hub-hotlines:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
-.hub-account {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-  padding-top: 16px;
-  border-top: 1px solid rgb(var(--green-91-line));
+/* Log in lives in the top bar; on phones it is a compact button there, the
+   name beside the logo to make room. */
+.topbar-login { display: none; }
+@media (max-width: 720px) {
+  .site .topbar-login {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    margin-left: auto;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    color: rgb(var(--gray-100-text));
+    background: var(--ui-green-bg);
+    font: 700 13.5px 'DM Sans', sans-serif;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .site .topbar .brand > span { position: static; transform: none; margin-left: 8px; }
+  .site .topbar .topbar-lang { margin-left: 8px; }
 }
-.site .hero-hub .primary,
-.hub-register,
-.site .hero-hub .hero-install {
-  min-height: 48px;
-  padding: 0 20px;
-  border-radius: var(--hub-radius);
-  font: 700 14px 'DM Sans', sans-serif;
-}
-.hub-register,
-.site .hero-hub .hero-install {
-  border: 1px solid rgb(var(--green-91-line));
-  color: var(--ui-green-dark-text);
-  background: rgb(var(--gray-100-bg));
-  cursor: pointer;
-}
-.hub-register:hover,
-.site .hero-hub .hero-install:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
 @media (max-width: 720px) {
   .hero-copy .hero-hub { width: 100%; margin: 4px 0 18px; }
-  .hub-account { justify-content: center; }
 }
 
 /* The hero text: all slides in one grid cell, only the current one shown,
@@ -343,3 +336,81 @@
 .guest-sos-state { display: inline-flex; align-items: center; gap: 5px; margin: 0 0 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 800; }
 .guest-sos-state.is-on { color: var(--ui-green-dark-text); background: var(--ui-green-soft); }
 .guest-sos-state.is-off { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }
+
+/* ---------------------------------------------------------------
+   Emergency screen (#emergency, the home-screen shortcut) and the
+   "Quick access in an emergency" card in Prepare (fixes brief, item 07)
+   --------------------------------------------------------------- */
+.emergency-site { min-height: 100svh; overflow: visible; background: rgb(var(--gray-100-bg)); }
+.emergency-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 14px 18px 0;
+}
+.emergency-brand { display: inline-flex; align-items: center; gap: 8px; border: 0; color: var(--ui-ink-text); background: transparent; font: 800 18px Manrope, sans-serif; cursor: pointer; }
+.emergency-main { display: grid; gap: 12px; max-width: 560px; margin: 0 auto; padding: 18px 18px 32px; }
+.emergency-main h1 { margin: 0; color: rgb(var(--red-45-text)); font: 800 30px/1.15 Manrope, sans-serif; }
+.emergency-lead { margin: 0; color: var(--ui-ink-text); font-size: 15px; line-height: 1.5; }
+.emergency-call {
+  display: flex;
+  min-height: 84px;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 18px;
+  color: rgb(var(--gray-100-text));
+  background: rgb(var(--red-53-bg));
+  box-shadow: 0 10px 24px rgb(var(--red-53-bg) / .28);
+  text-decoration: none;
+}
+.emergency-call span { display: grid; gap: 2px; }
+.emergency-call strong { font: 800 21px Manrope, sans-serif; }
+.emergency-call small { font-size: 16px; font-weight: 700; opacity: .92; }
+.emergency-call:active { scale: .98; }
+.emergency-offline { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid rgb(var(--amber-88-line)); border-radius: 12px; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); font-size: 13.5px; font-weight: 700; }
+.emergency-offline svg { flex: none; margin-top: 2px; }
+.emergency-sos {
+  display: inline-flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px solid rgb(var(--red-56-line));
+  border-radius: 16px;
+  color: rgb(var(--red-45-text));
+  background: rgb(var(--gray-100-bg));
+  font: 800 17px Manrope, sans-serif;
+  cursor: pointer;
+}
+.emergency-sos:disabled { opacity: .7; cursor: progress; }
+.emergency-sos .btn-spinner { border-color: rgb(var(--red-56-line) / .3); border-top-color: rgb(var(--red-56-line)); }
+.emergency-note { margin: -4px 0 0; color: rgb(var(--green-51-text)); font-size: 13px; line-height: 1.45; text-align: center; }
+.emergency-link,
+.emergency-open { justify-self: center; min-height: 44px; padding: 0 14px; border: 0; color: var(--ui-green-dark-text); background: transparent; font: 800 14px 'DM Sans', sans-serif; text-decoration: underline; cursor: pointer; }
+.emergency-lines-title { margin: 10px 0 0; color: var(--ui-ink-text); font: 800 16px Manrope, sans-serif; }
+.emergency-lines { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.emergency-lines a {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--ui-border-line);
+  border-radius: 14px;
+  color: var(--ui-ink-text);
+  background: rgb(var(--gray-100-bg));
+  text-decoration: none;
+}
+.emergency-lines a svg { flex: none; color: var(--ui-green-dark-text); }
+.emergency-lines a span { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; min-width: 0; }
+.emergency-lines strong { font-size: 14px; }
+.emergency-lines small { color: var(--ui-green-dark-text); font-size: 14px; font-weight: 800; white-space: nowrap; }
+.quick-access { display: grid; gap: 6px; margin-top: 12px; padding: 12px; border: 1px dashed rgb(var(--green-81-line)); border-radius: 12px; background: var(--ui-green-soft); }
+.quick-access h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-green-dark-text); font: 800 14px Manrope, sans-serif; }
+.quick-access p { margin: 0; color: var(--ui-ink-text); font-size: 13px; line-height: 1.45; }
+.quick-access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.quick-access-open { color: var(--ui-green-dark-text); font-size: 13px; font-weight: 800; }

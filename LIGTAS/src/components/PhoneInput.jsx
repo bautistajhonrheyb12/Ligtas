@@ -7,11 +7,11 @@ export function PhoneInput({ value, onChange, class: className = 'phone-field', 
   return <div class={className}>
     <span class="phone-prefix" aria-hidden="true">+63</span>
     <input
+      autoComplete="tel"
       {...inputProps}
       class="phone-input"
       type="tel"
       inputMode="numeric"
-      autoComplete="tel"
       pattern="9[0-9]{2} ?[0-9]{3} ?[0-9]{4}"
       title={title}
       placeholder="917 123 4567"

@@ -32,7 +32,8 @@ export function useSosLiveShare({ reports, position, isOnline }) {
   const [, setTick] = useState(0)
   const live = useRef({ sosId: null, lastPoint: null, lastAt: 0, busy: false, unavailable: false })
 
-  const active = reports.find((report) => isOpenSos(report)
+  // Never to an SOS sent for someone else: it would move the rescue to this phone.
+  const active = reports.find((report) => isOpenSos(report) && report.request_mode !== 'other'
     && Date.now() - new Date(report.created_at).getTime() < WINDOW_MS
     && !stopped.includes(report.id)) ?? null
 
