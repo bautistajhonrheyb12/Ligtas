@@ -5,7 +5,7 @@
 - Branch `Ligtas2`. Starting revision and verified audit baseline `76f42431eb4cf7fb4ed0deacad02636b7e8656e9`. No commits between the audit baseline and the starting revision.
 - The three pre-existing unstaged edits were `LIGTAS/SETUP.md`, `LIGTAS/supabase/functions/send-sms/index.ts`, and `LIGTAS/supabase/functions/send-sms/providers.ts`. The pre-existing untracked file was `LIGTAS/supabase/migrations/20261211110000_sms_one_part.sql`. The index had no staged changes.
 - The remediation brief is available. The separate audit PDF and readiness prompt were unavailable in the supplied attachment and checked project locations. Prior statuses below reflect the brief when it identifies one.
-- Current phase: P0–P2 implemented locally, documentation written, P3 next. No production connections, deployment, Git pushes, or database changes have been requested.
+- Current phase: P0–P2 implemented locally, documentation written, P3 admin statistics done locally; accessibility and responsive checks next. No production connections, deployment, Git pushes, or database changes have been requested.
 
 ## Existing implementation at baseline
 
@@ -83,9 +83,16 @@ The current status of every audit item, with evidence and remaining dependencies
 - Browser checks with mocked data (scratchpad `perf/evac-ui.mjs`, `perf/admin-alerts-ui.mjs`; 30 + 14 checks, all ok; screenshots in scratchpad `shots-evac/`): rescuer evacuation card, citizen flood layer, admin alert correction and barangay chips, in English and Filipino, light and dark.
 - Checks: database suite green (61 migrations; remediation 78, evacuation 29, location corrections 24), `node --test` 9/9, lint 0, translation check 0 missing, `vite build` ok.
 
+## Milestone: admin statistics (§25)
+
+- New "Current situation" section at the top of Admin → Analytics (`src/screens/admin/SituationSummary.jsx`). No database change; it counts from records the dashboard already loads. Households now also load when the Analytics tab is open.
+- Shows: registered households (with people and barangays covered of 24), households with declared needs (and unverified needs), possibly exposed households, households with a verified open call, open SOS calls (and those without a team), open evacuation help, people in open centers, rescue teams available, bar lists by barangay, risk level, need and center status, and historical areas from the last 12 months.
+- Rules from the brief: one row per household, so nothing is counted twice; exposure is labelled "not confirmed impact" and leaves out unverified reports; center space keeps documented and estimated capacity apart; enrolled households are labelled as not the whole population; drills are never counted. A "How these are counted" list explains each figure on screen.
+- Checks: browser checks with mocked households (scratchpad `perf/situation-ui.mjs`, 20 checks, all ok, en light and tl dark; screenshots in scratchpad `shots-evac/`), database suite green (61 migrations), `node --test` 9/9, lint 0, translation check 0 missing, `vite build` ok. Not yet checked against real records or on a phone-sized screen.
+
 ## Verification and next task
 
 - Application directory is `LIGTAS/`. Start with `npm run build` there. Keep development, testing, notification sinks, and restores isolated from live operations.
 - Local database suite: `bash <scratchpad>/pg/run-suite.sh` (session scratchpad, not in the repo). The repository tests need `LIGTAS_PGLITE_MODULE` set to a PGlite `dist/index.js` file URL.
 - Written: `docs/TECHNICAL_IMPLEMENTATION.md` (§38), `docs/DEFENSE_DEMO_CHECKLIST.md` (§39), `docs/FINAL_REMEDIATION_REPORT.md` (§42, with the remediation table).
-- Next task: P3 admin statistics (§25) in the existing Analytics tab, then accessibility and responsive checks on real devices. Before any of it goes live: apply the `20261211…` migrations to an isolated Supabase project and run the demo checklist there.
+- Next task: P3 accessibility and responsive checks (phone sizes, keyboard, screen reader labels), then real devices. Before any of it goes live: apply the `20261211…` migrations to an isolated Supabase project and run the demo checklist there.

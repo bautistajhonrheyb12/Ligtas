@@ -119,7 +119,8 @@ function ColumnChart({ title, subtitle, items, unitLabel = 'Day', lang }) {
 }
 
 // Single-series horizontal bars with the value at each bar's tip.
-function BarList({ title, subtitle, items, empty, lang }) {
+// valueLabel: what the numbers count, for the table (reports by default).
+export function BarList({ title, subtitle, items, empty, valueLabel = null, lang }) {
   const [active, setActive] = useState(null)
   const max = Math.max(...items.map((item) => item.value), 1)
   return <figure class="chart-card">
@@ -141,7 +142,7 @@ function BarList({ title, subtitle, items, empty, lang }) {
         {active === index && item.detail && <span class="chart-tooltip chart-tooltip--bar" role="presentation"><strong>{item.value}</strong><small>{item.detail}</small></span>}
       </button>)}
     </div>
-    {items.length > 0 && <DataTable caption={title} rows={{ label: translate(lang, 'adCategory'), items }} valueLabel={translate(lang, 'adReports')} lang={lang} />}
+    {items.length > 0 && <DataTable caption={title} rows={{ label: translate(lang, 'adCategory'), items }} valueLabel={valueLabel ?? translate(lang, 'adReports')} lang={lang} />}
   </figure>
 }
 

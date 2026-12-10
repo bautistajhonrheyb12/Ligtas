@@ -87,6 +87,7 @@ import { SecurityPanel } from './admin/SecurityPanel.jsx'
 import { StandingPanel } from './admin/StandingPanel.jsx'
 import { SmsPanel } from './admin/SmsPanel.jsx'
 import { DrillPanel } from './admin/DrillPanel.jsx'
+import { SituationSummary } from './admin/SituationSummary.jsx'
 import { RescuerReviewPanel } from './admin/RescuerReviewPanel.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
@@ -261,8 +262,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       .catch((error) => setHouseholds((current) => ({ ...current, loading: false, error, stale: Boolean(current.list) })))
   }
   const reloadHouseholds = useCoalesced(loadHouseholds, 1800)
+  // The household list feeds the priority list and the situation figures.
+  const usesHouseholds = (tab) => tab === 'priority' || tab === 'analytics'
   useEffect(() => {
-    if (activeTab !== 'priority') return
+    if (!usesHouseholds(activeTab)) return
     reloadHouseholds()
     const timer = setInterval(() => {
       if (!document.hidden) reloadHouseholds()
@@ -290,7 +293,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadRescuerActions()
     reloadBackups()
     reloadPriority()
-    if (activeTabRef.current === 'priority') reloadHouseholds()
+    if (usesHouseholds(activeTabRef.current)) reloadHouseholds()
   }, onRealtimeRecovered)
 
   useEffect(() => {
@@ -323,7 +326,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         }
         if (change.eventType === 'INSERT' && change.new.report_type === 'SOS') reloadReports.now()
         else reloadReports()
-        if (activeTabRef.current === 'priority') reloadHouseholds()
+        if (usesHouseholds(activeTabRef.current)) reloadHouseholds()
       }),
       subscribeToTable('report_events', (change) => {
         reloadEvents()
@@ -346,11 +349,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('priority_members', (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
         reloadPriority()
-        if (activeTabRef.current === 'priority') reloadHouseholds()
+        if (usesHouseholds(activeTabRef.current)) reloadHouseholds()
       }),
       // A home pin or an admin's adjustment changes the priority list too.
-      subscribeToTable('households', () => { if (activeTabRef.current === 'priority') reloadHouseholds() }),
-      subscribeToTable('household_priority_adjustments', () => { if (activeTabRef.current === 'priority') reloadHouseholds() }),
+      subscribeToTable('households', () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() }),
+      subscribeToTable('household_priority_adjustments', () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() }),
     ]
     const closeOnEscape = (event) => { if (event.key === 'Escape') setIsAdminNavOpen(false) }
     window.addEventListener('keydown', closeOnEscape)
@@ -534,7 +537,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const hasEvacuations = evacuations !== null
   useEffect(() => {
     if (!hasEvacuations) return undefined
-    return subscribeToTable('household_evacuations', () => { if (activeTabRef.current === 'priority') reloadHouseholds() })
+    return subscribeToTable('household_evacuations', () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() })
   }, [hasEvacuations])
 
   const handlePriorityReview = async (member, status, note = null) => {
@@ -818,7 +821,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         </section>
       </div>}
 
-      {activeTab === 'analytics' && <AnalyticsPanel reports={reports} checkins={checkins} lang={lang} />}
+      {activeTab === 'analytics' && <>
+        <SituationSummary households={households.list} householdsError={households.error} evacuations={evacuations} reports={reports} centers={centers} staff={staff} statuses={rescuerStatuses} locations={locations} backups={backupRows ?? []} points={points} alerts={alerts} lang={lang} />
+        <AnalyticsPanel reports={reports} checkins={checkins} lang={lang} />
+      </>}
 
       {activeTab === 'priority' && <>
         {noticeBanner}

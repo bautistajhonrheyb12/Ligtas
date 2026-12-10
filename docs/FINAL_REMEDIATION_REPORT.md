@@ -23,7 +23,7 @@ Branch `Ligtas2`, starting from `76f4243`. Status as of 10 December 2026. Nothin
 | §22 | Automated SMS | Partial | Implemented locally; live delivery unverified | `send-sms` (PhilSMS, Semaphore, Twilio adapters), `20261211110000_sms_one_part.sql` | Provider tests (35); SMS database checks (69); mock mode only | Credits; approved sender ID; a real delivery test |
 | §23 | Emergency contacts | Implemented at baseline | No change needed | `20261211100000_sms_notifications.sql` (already live) | SMS database checks | None |
 | 5.5–5.7 | Alert sources, corrections, all-clear | Partial | Implemented locally | `20261211154000_alert_sources_and_revisions.sql`; admin barangay chips, source fields, Correct / All-clear | Alert checks (13); admin browser checks (14) | Authorized official sources |
-| 12.1, 12.3 | Operational statistics | Partial | Not changed in this round | Existing Analytics tab | None new | Next task |
+| 12.1, 12.3 | Operational statistics | Partial | Implemented locally | `SituationSummary.jsx` ("Current situation" at the top of Analytics); no new database function | Browser checks with mocked households (20, en/tl, light/dark) | Check the figures against real records with MDRRMO staff |
 | 14.6, 14.8–14.10 | Responsive layout, accessibility, translations | Verification requested | Partially verified | All new text in English and Filipino | Translation check: 0 missing; screenshots at 390 px and 1280 px | Real devices and a screen reader |
 | 13.9 | Backup, restore, deployment | Verification requested | Not started | None | None | An authorized isolated restore target |
 

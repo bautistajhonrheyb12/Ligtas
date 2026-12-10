@@ -522,3 +522,10 @@
 .rx-evac-task .sos-track-actions { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 .rx-evac-task .sos-track-actions > * { grid-column: auto; }
 .rx-evac-task .section-hint { margin: 0; }
+
+/* Admin → Analytics: the current situation (SituationSummary) */
+.situation-summary { margin-bottom: 8px; }
+.situation-heading { margin: 4px 0 0; color: var(--ui-muted); font: 800 12px/1.3 Manrope, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+.situation-grid > :first-child { grid-column: auto; }
+.situation-history p { margin: 8px 0 0; color: var(--ui-ink-text); font-size: 14px; }
+.situation-method { display: grid; gap: 4px; margin: 8px 0 0; padding-left: 18px; color: var(--ui-muted); font-size: 12.5px; line-height: 1.45; }

@@ -130,6 +130,24 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
 - For residents and guests, `public_flood_history()` (`20261211161000`) returns only squares of about 1 km (0.01°) with at least 3 verified flood reports in the last 3 years. It includes the count and the latest year, and nothing about any single report. The citizen map shows it as "Past flood reports", off by default, with the note that it is not a forecast and not the official flood map.
 - Hotspots describe past reports. They do not predict.
 
+## Situation summary for administrators
+
+`src/screens/admin/SituationSummary.jsx`, shown at the top of Admin → Analytics as "Current situation". It adds no database function. Everything is counted in the browser from records the dashboard already loads, with the same helpers the other admin pages use.
+
+- Households (from `staff_household_list`, one row per household account, so no one is counted twice):
+  - registered households, the people in them, and how many of the 24 barangays have at least one. The screen says these are households enrolled in LIGTAS, not the population of Santa Maria;
+  - households with a declared need, and how many declared needs staff have not verified yet;
+  - possibly exposed households: a home pin inside a hazard area (`hazardZones`, unverified reports left out) or a barangay under an active alert (`householdExposure`). Labelled "exposure only, not confirmed impact";
+  - households with a verified open call, and how many more are still waiting for review.
+- Operations:
+  - open SOS calls, how many have no team, and other open reports;
+  - open household evacuation help, how many are moving now, and how many reached a center or safety in the last 7 days (latest case per household);
+  - people in open centers, counted only where a headcount was recorded. Space left keeps documented capacity apart from estimated capacity (`centerLoad`);
+  - rescue teams available out of all teams, with the same rules as the Teams page (`teamStatus`).
+- Bar lists: households by barangay, household risk level (`householdRisk`), people by declared need, and center status.
+- Historical areas: the number of verified incidents and areas of repeated incidents in the last 12 months, from `historical_incident_hotspots`. If that function is unavailable, the card says so.
+- Drill runs are stored in a separate schema and never appear. A "How these are counted" list on the screen repeats these rules.
+
 ## Localized alert targeting
 
 - An alert names target roles and, optionally, barangays. Residents read an alert only if it is town-wide or names their barangay (`is_alert_recipient`). Push notifications use the same rule (`push_subscribers`). Guests see town-wide alerts only.
