@@ -162,3 +162,54 @@
 .center-cluster small i.is-temporary { border: 1px dashed rgb(var(--green-57-line)); color: rgb(var(--green-57-text)); background: rgb(var(--gray-100-bg)); }
 .leaflet-marker-icon.center-cluster:focus-visible { outline: none; }
 .leaflet-marker-icon.center-cluster:focus-visible span { outline: 3px solid var(--ui-green-line); outline-offset: 3px; }
+
+/* Historical hazard hotspots (lib/hazardHistory.js): past records, never live.
+   Filled = exact spot, hollow dashed ring = barangay reference point; the clock
+   mark keeps them apart from live hazards. */
+.history-marker > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px dashed var(--stroke);
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(135deg, var(--fill), var(--stroke));
+  box-shadow: 0 3px 8px rgb(0 0 0 / .28);
+}
+.history-marker.is-approximate > span { color: var(--stroke); background: rgb(255 255 255 / .92); border-width: 2.5px; }
+.history-marker > span > i {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  color: #fff;
+  background: #3b4652;
+  font-style: normal;
+}
+.history-marker:focus-visible { outline: none; }
+.history-marker:focus-visible > span { outline: 3px solid var(--ui-green-bg); outline-offset: 2px; }
+.map-key .history-marker > span { width: 22px; height: 22px; box-shadow: none; }
+.history-key-note { color: var(--ui-muted); font-size: 12px; font-weight: 500; line-height: 1.45; }
+.history-key-note a { color: inherit; font-weight: 700; text-decoration: underline; }
+.history-filters label { display: grid; gap: 3px; font-size: 12.5px; font-weight: 700; }
+.history-filters select { min-height: 40px; padding: 6px 8px; border: 1px solid var(--ui-border-line); border-radius: 10px; color: var(--ui-ink-text); background: var(--ui-surface, transparent); font: inherit; font-weight: 600; }
+.history-filter-clear { justify-self: start; min-height: 40px; padding: 6px 12px; border: 1px solid var(--ui-border-line); border-radius: 999px; color: var(--ui-ink-text); background: transparent; font-weight: 700; cursor: pointer; }
+.map-popup-tag--history { color: rgb(var(--blue-30-text)); background: rgb(var(--blue-95-bg)); }
+.map-popup-tag--info { color: rgb(var(--blue-30-text)); background: rgb(var(--blue-95-bg)); }
+.history-popup { display: grid; gap: 8px; font-size: 13px; line-height: 1.45; }
+.history-popup > .map-popup-tag { justify-self: start; margin: 0; }
+.history-popup .history-notice { margin: 0; padding: 6px 8px; border-left: 3px solid rgb(var(--blue-45-line)); border-radius: 6px; background: rgb(var(--blue-95-bg) / .6); font-size: 12px; }
+.history-popup section { display: grid; gap: 2px; }
+.history-popup section + section { padding-top: 8px; border-top: 1px solid var(--ui-border-line); }
+.history-popup small { display: block; color: var(--ui-muted); }
+.history-popup .history-incidents { display: grid; gap: 8px; margin: 6px 0 0; padding: 0; list-style: none; }
+.history-popup .history-incidents li { padding-left: 8px; border-left: 2px solid var(--ui-border-line); }
+.history-popup .history-incidents p { margin: 2px 0; }
+.history-popup a { font-weight: 700; text-decoration: underline; }
+.history-popup-shell.is-shifted .leaflet-popup-tip-container { visibility: hidden; }

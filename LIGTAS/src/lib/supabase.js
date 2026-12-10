@@ -887,6 +887,63 @@ export async function getPublicFloodHistory() {
   return data ?? []
 }
 
+// Historical hazard hotspots (documented past incidents). Placed, visible
+// places only; an empty list where the database function is not there yet.
+export async function getPublicHazardHistory() {
+  const { data, error } = await requireClient().rpc('public_hazard_history')
+  if (error) {
+    if (/public_hazard_history/.test(error.message ?? '')) return []
+    throw localError('failLoadPublicMap', error.message)
+  }
+  return data ?? []
+}
+
+// Admins: every place, including hidden ones and those without a pin yet.
+export async function getStaffHazardHistory() {
+  const { data, error } = await requireClient().rpc('staff_hazard_history')
+  if (error) {
+    await failIfSessionEnded(error)
+    throw localError('adHistoryLoadFailed', error.message)
+  }
+  return data ?? []
+}
+
+// Add (no id), change, or remove ({ id, delete: true }) a place or an incident.
+export async function saveHazardHistorySite(site) {
+  const { data, error } = await requireClient().rpc('manage_hazard_history_site', { site })
+  if (error) {
+    await failIfSessionEnded(error)
+    throw historyError(error)
+  }
+  return data
+}
+
+export async function saveHazardHistoryIncident(incident) {
+  const { data, error } = await requireClient().rpc('manage_hazard_history_incident', { incident })
+  if (error) {
+    await failIfSessionEnded(error)
+    throw historyError(error)
+  }
+  return data
+}
+
+// Known refusals read as one plain sentence; anything else keeps the detail.
+function historyError(error) {
+  const key = historySaveError(error)
+  return localError(key, key === 'adHistorySaveFailed' ? error.message : undefined)
+}
+
+function historySaveError(error) {
+  const message = error.message ?? ''
+  if (error.code === '42501') return 'adHistoryNotAllowed'
+  if (/inside Santa Maria/.test(message)) return 'adHistoryOutside'
+  if (/past date/.test(message)) return 'adHistoryPastDate'
+  if (/incidents at this place first/.test(message)) return 'adHistoryRemoveIncidentsFirst'
+  if (error.code === '23505') return 'adHistoryDuplicate'
+  if (error.code === '23514' || error.code === '22023' || error.code === '22P02' || error.code === '22007' || error.code === '23502') return 'adHistoryInvalid'
+  return 'adHistorySaveFailed'
+}
+
 // A guest sign-in is anonymous: made only to send an SOS and follow the rescue.
 export const isGuestUser = (user) => Boolean(user?.is_anonymous)
 

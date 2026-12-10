@@ -3,6 +3,7 @@ import { santaMariaBoundary } from './santaMaria.js'
 import { iconHtml } from './icons.jsx'
 import { reportTypeLabel, reportTypeStyle } from './ui.jsx'
 import { translate } from './i18n.js'
+import { HAZARD_GROUP_STYLE, groupByPoint, historyPopupHtml } from './hazardHistory.js'
 import { addressParts, centerAvailabilityKey, centerLoad, classificationOf, facilityTypeLabel, hasPin, locationStatusOf } from './centers.js'
 
 export const mapCenter = [14.842, 120.985]
@@ -399,6 +400,57 @@ export function drawFloodHistory(layer, squares, { t }) {
     }).bindPopup(hazardPopup(t('floodHistoryCount', { count: square.reports, year: square.last_year }), t('floodHistoryNote'), '', 'info', t('floodHistoryTitle')))
       .addTo(layer)
   }
+}
+
+// Historical hazard hotspots (lib/hazardHistory.js): one pin per position,
+// coloured by the kind of hazard most recorded there. A filled pin is an exact
+// spot, a hollow ring a barangay reference point; the dashed outline and clock
+// mark keep it apart from live hazards. The panel lists every incident.
+export function drawHazardHistory(layer, sites, { t, lang = 'en' }) {
+  for (const pin of groupByPoint(sites)) {
+    const style = HAZARD_GROUP_STYLE[pin.group]
+    const title = pin.sites.map((site) => site.name).join(' · ')
+    L.marker([pin.latitude, pin.longitude], {
+      icon: L.divIcon({
+        className: `history-marker is-${pin.precision}`,
+        html: `<span style="--stroke:${style.stroke};--fill:${style.fill}">${iconHtml(style.icon, 13)}<i>${iconHtml('history', 9)}</i></span>`,
+        iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, -12],
+      }),
+      title,
+      alt: title,
+      keyboard: true,
+    }).bindPopup(historyPopupHtml(pin, { t, lang }), {
+      // Narrow enough to fit beside the map's edges on a small phone.
+      maxWidth: Math.max(200, Math.min(300, window.innerWidth - 72)), maxHeight: 320,
+      autoPanPadding: [16, 16], className: 'history-popup-shell',
+    })
+      .on('popupopen', (event) => keepPopupInside(event.popup))
+      .addTo(layer)
+  }
+}
+
+// The map cannot scroll past the town (maxBounds), so a wide panel near the
+// edge of a phone screen is shifted sideways instead; its pointer is hidden
+// then, since it no longer sits above the pin.
+function keepPopupInside(popup) {
+  const element = popup.getElement()
+  const map = popup._map
+  if (!element || !map) return
+  // Start from the pin each time the panel opens (the map may have moved).
+  popup.ligtasOffset ??= popup.options.offset
+  if (element.classList.contains('is-shifted')) {
+    popup.options.offset = popup.ligtasOffset
+    element.classList.remove('is-shifted')
+    popup.update()
+  }
+  const area = map.getContainer().getBoundingClientRect()
+  const box = element.getBoundingClientRect()
+  const edge = 8
+  const shift = box.left < area.left + edge ? area.left + edge - box.left : box.right > area.right - edge ? area.right - edge - box.right : 0
+  if (!shift) return
+  popup.options.offset = L.point(Math.round(shift), L.point(popup.ligtasOffset ?? [0, 7]).y)
+  element.classList.add('is-shifted')
+  popup.update()
 }
 
 // Incident pins for staff maps; only reports with a position are drawn.

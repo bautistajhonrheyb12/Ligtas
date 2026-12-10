@@ -734,3 +734,24 @@ span.capacity-chip.capacity-chip--closed { color: rgb(var(--green-51-text)); bac
 @media (max-width: 600px) {
   .admin-list-sort { flex: 1 1 100%; }
 }
+/* Documented hazard history (HazardHistoryManager.jsx) */
+.history-manager { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ui-border-line); }
+.history-manager h3, .history-manager h4 { margin: 0; }
+.history-site-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.history-site-list button { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ui-border-line); border-radius: 10px; color: var(--ui-ink-text); background: transparent; text-align: left; cursor: pointer; }
+.history-site-list button:hover, .history-site-list button:focus-visible { border-color: var(--ui-green-line); }
+.history-site-list small { color: var(--ui-muted); }
+.history-badge { justify-self: start; padding: 1px 8px; border-radius: 999px; color: var(--ui-muted); background: rgb(var(--gray-100-bg) / .6); font-size: 12px; font-style: normal; font-weight: 700; }
+.history-badge.is-warning { color: rgb(var(--orange-54-text)); background: rgb(var(--amber-98-bg)); }
+.history-form { display: grid; gap: 10px; }
+.history-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.history-form input:not([type="checkbox"]), .history-form select, .history-form textarea { min-height: 40px; padding: 7px 9px; border: 1px solid var(--ui-border-line); border-radius: 10px; color: var(--ui-ink-text); background: transparent; font: inherit; font-weight: 500; }
+.history-form fieldset { display: grid; gap: 8px; margin: 0; padding: 10px; border: 1px solid var(--ui-border-line); border-radius: 12px; }
+.history-form legend { padding: 0 4px; font-size: 13px; font-weight: 800; }
+.history-form .history-check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-weight: 600; }
+.history-form .history-check input { width: 20px; height: 20px; margin: 0; accent-color: var(--ui-green-bg); }
+.history-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-source { display: grid; gap: 6px; padding-bottom: 8px; border-bottom: 1px dashed var(--ui-border-line); }
+.history-incident-list ul { display: grid; gap: 6px; margin: 6px 0; padding: 0; list-style: none; }
+.history-incident-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.history-incident-list li small { display: block; color: var(--ui-muted); overflow-wrap: anywhere; }

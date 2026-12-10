@@ -86,7 +86,7 @@ const SIDE_PANELS = '.citizen-ui .citizen-sheet'
 // The narrowest the list gets to pass beside a button on its right.
 const MIN_PANEL_WIDTH = 240
 
-export function MapLegend({ groups, layers = [], credit = '', note = '', text, isHidden = false }) {
+export function MapLegend({ groups, layers = [], credit = '', note = '', text, isHidden = false, extra = null }) {
   const [isOpen, setIsOpen] = useState(false)
   // The list never reaches past the top of the map, under the citizen header
   // or under a map button: it narrows to pass beside a button on its right,
@@ -155,6 +155,7 @@ export function MapLegend({ groups, layers = [], credit = '', note = '', text, i
           {group.items.map((item) => <li key={item.id}><span class="map-key-sample" aria-hidden="true">{item.sample}</span><span>{item.label}</span></li>)}
         </ul>
       </section>)}
+      {extra}
       {note && <p class="map-key-note">{note}</p>}
       {layers.length > 0 && <section class="map-key-group map-key-layers">
         <h4>{text.layers}</h4>

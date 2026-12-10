@@ -130,6 +130,37 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
 - For residents and guests, `public_flood_history()` (`20261211161000`) returns only squares of about 1 km (0.01°) with at least 3 verified flood reports in the last 3 years. It includes the count and the latest year, and nothing about any single report. The citizen map shows it as "Past flood reports", off by default, with the note that it is not a forecast and not the official flood map.
 - Hotspots describe past reports. They do not predict.
 
+### Documented hazard history
+
+`20261211170000_hazard_history.sql`, `src/lib/hazardHistory.js`, `src/components/HazardHistoryKey.jsx`, admin `src/screens/admin/HazardHistoryManager.jsx`.
+
+- **Data:** past incidents documented in news reports and agency advisories, in two closed tables.
+  - `hazard_history_sites` has one row per map pin: barangay, coordinates, and how exact the pin is (`exact`, `approximate` or `unplaced`).
+  - `hazard_history_incidents` has one row per incident: hazard types, date (or date of the report), what happened, severity, road status, verification and sources.
+  - One incident reported by several outlets is one row with several sources. The same description on the same day at the same place is refused.
+- **Seed:** the "Santa Maria, Bulacan Historical Hazard Hotspot Inventory" (10 Dec 2026), Tables 1 and 2, as written.
+  - 14 places and 29 incidents.
+  - 12 places use PhilAtlas barangay reference points (`approximate`).
+  - Macaiban Bridge / Pasong Tumana and the Bypass Road section have no checked coordinate, stay `unplaced`, and are not shown until an admin places their pin.
+  - Table 3 (no location) is not stored.
+- **Reading:**
+  - `public_hazard_history()` (guests and residents) returns placed, visible places with their incidents and no admin fields.
+  - `staff_hazard_history()` (verified admins) returns everything.
+- **Writing:** `manage_hazard_history_site` / `manage_hazard_history_incident` (verified admins only) check:
+  - barangay names against the 24-barangay list;
+  - pins inside the town outline;
+  - https source links;
+  - dates in the past.
+- **Map:** the resident map (guests too) has one "Historical hazard hotspots" switch, off by default.
+  - Pins are coloured by the kind of hazard most recorded there: water, road or bridge, landslide, fallen tree. A filled pin is an exact spot, a hollow ring a barangay reference point, and every pin has a clock mark.
+  - Places at the same point share a pin.
+  - The panel always shows the notice that the record does not mean the hazard is happening now or will happen.
+  - Filters: hazard type, barangay, year, verification.
+  - LIGTAS's own verified flood squares (`public_flood_history`) are under the same switch and hide while a filter is on.
+  - The key separates past records, official hazard maps (HazardHunterPH link) and live alerts.
+- **Admin:** in the admin map's history mode, admins see the same pins and a list of every place. They can edit places, place or move a pin by tapping the map, and add, correct or remove incidents and sources.
+- **Isolation:** history is never read by `hazardZones`, routing, household exposure or risk, or the situation figures.
+
 ## Situation summary for administrators
 
 `src/screens/admin/SituationSummary.jsx`, shown at the top of Admin → Analytics as "Current situation". It adds no database function. Everything is counted in the browser from records the dashboard already loads, with the same helpers the other admin pages use.

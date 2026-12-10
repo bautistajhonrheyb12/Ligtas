@@ -3,6 +3,7 @@ import L from 'leaflet'
 import {
   createLigtasMap,
   drawEvacuationCenters,
+  drawHazardHistory,
   drawMapPoints,
   drawReports,
   escapeHtml,
@@ -14,6 +15,7 @@ import {
 import { MapFullscreenButton, timeAgo, useFullscreenMap } from '../../lib/ui.jsx'
 import { translate } from '../../lib/i18n.js'
 import { MapLegend, staffLegend } from '../../components/MapLegend.jsx'
+import { historyLegendGroup } from '../../components/HazardHistoryKey.jsx'
 
 const HISTORICAL_STROKE = '#2f78b7'
 const HISTORICAL_FILL = '#7fb6e2'
@@ -43,6 +45,11 @@ export function AdminOperationsMap({
   onToggleFullscreen,
   newPointIds = null,
   historical = null,
+  // History mode: documented past incidents (staff_hazard_history), and while
+  // an admin places a pin, the next map click goes to onPlaceHistory.
+  documented = null,
+  placingHistory = false,
+  onPlaceHistory,
   lang = 'en',
 }) {
   const t = (key, vars) => translate(lang, key, vars)
@@ -55,15 +62,20 @@ export function AdminOperationsMap({
   const [shown, setShown] = useState({ hazards: true, centers: true })
   const onMapClickRef = useRef(onMapClick)
   const addingPointRef = useRef(addingPoint)
+  const placingHistoryRef = useRef(placingHistory)
+  const onPlaceHistoryRef = useRef(onPlaceHistory)
   onMapClickRef.current = onMapClick
   addingPointRef.current = addingPoint
+  placingHistoryRef.current = placingHistory
+  onPlaceHistoryRef.current = onPlaceHistory
 
   useEffect(() => {
     if (!mapRef.current) return undefined
     // Opens on the whole town, where every point, center and report is.
     const map = createLigtasMap(mapRef.current)
     map.on('click', (event) => {
-      if (addingPointRef.current) onMapClickRef.current?.(event.latlng.lat, event.latlng.lng)
+      if (placingHistoryRef.current) onPlaceHistoryRef.current?.(event.latlng.lat, event.latlng.lng)
+      else if (addingPointRef.current) onMapClickRef.current?.(event.latlng.lat, event.latlng.lng)
     })
     mapInstanceRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
@@ -93,6 +105,7 @@ export function AdminOperationsMap({
           color: HISTORICAL_STROKE, weight: 2, fillColor: HISTORICAL_FILL, fillOpacity: Math.min(0.75, 0.18 + Math.log(cell.incidents) / 7),
         }).bindTooltip(escapeHtml(`${cell.incidents} · ${lang === 'tl' ? 'Mga naitalang insidente' : 'Historical incidents'}`), { sticky: true }).addTo(layer)
       }
+      if (documented) drawHazardHistory(layer, documented, { t, lang })
     } else {
       if (shown.hazards) drawMapPoints(layer, points, { newIds: newPointIds, lang })
       drawReports(layer, reports, { lang })
@@ -105,14 +118,14 @@ export function AdminOperationsMap({
       if (!historical && shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
     }
     drawCentersRef.current()
-  }, [points, centers, reports, teams, historical, lang, shown.hazards, shown.centers])
+  }, [points, centers, reports, teams, historical, documented, lang, shown.hazards, shown.centers])
 
   // Leaflet adds its own classes to this element (including the one that clips the
   // tiles), so the placing-mode class is toggled here rather than set in JSX,
   // which would overwrite them.
   useEffect(() => {
-    mapRef.current?.classList.toggle('is-adding-point', Boolean(addingPoint))
-  }, [addingPoint])
+    mapRef.current?.classList.toggle('is-adding-point', Boolean(addingPoint) || placingHistory)
+  }, [addingPoint, placingHistory])
 
   const located = reports.filter((report) => report.latitude != null).length
   const historyLabel = lang === 'tl' ? 'Mga naitalang insidente' : 'Historical incident hotspots'
@@ -126,9 +139,9 @@ export function AdminOperationsMap({
     <div class="real-map" ref={mapRef} />
     <MapLegend
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
-      groups={historical ? [{ id: 'history', title: historyLabel, items: [
+      groups={historical ? [documented && historyLegendGroup(t, { sites: documented }), { id: 'history', title: historyLabel, items: [
         { id: 'grid', sample: <span class="map-key-area" style={{ borderColor: HISTORICAL_STROKE, background: HISTORICAL_FILL }} />, label: lang === 'tl' ? 'Mas matingkad kung mas maraming ulat' : 'Darker cells contain more incidents' },
-      ] }] : staffLegend(t, { reports, teams, points, centers })}
+      ] }].filter(Boolean) : staffLegend(t, { reports, teams, points, centers })}
       layers={historical ? [] : [
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },

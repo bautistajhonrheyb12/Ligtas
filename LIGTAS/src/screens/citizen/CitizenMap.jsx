@@ -5,7 +5,9 @@ import { centerMapLabels } from '../../components/CentersDirectory.jsx'
 import { canNavigateToCenter } from '../../lib/centers.js'
 import { MapLegend, SAMPLES, placeGroups } from '../../components/MapLegend.jsx'
 import { freshnessText, initialsOf } from './SosTracking.jsx'
-import { getPublicFloodHistory } from '../../lib/supabase.js'
+import { getPublicFloodHistory, getPublicHazardHistory } from '../../lib/supabase.js'
+import { filterSites } from '../../lib/hazardHistory.js'
+import { HistoryFilters, NO_HISTORY_FILTERS, hasHistoryFilter, historyLegendGroup } from '../../components/HazardHistoryKey.jsx'
 import {
   AREA_EDGE,
   createLigtasMap,
@@ -13,13 +15,12 @@ import {
   isRoughFix,
   drawEvacuationCenters,
   drawFloodHistory,
+  drawHazardHistory,
   drawMapPoints,
   drawPublicHazards,
   drawRoute,
   drawSosPoint,
   drawUserPosition,
-  FLOOD_HISTORY_FILL,
-  FLOOD_HISTORY_STROKE,
   frameArea,
   refitArea,
   reportMarkerColors,
@@ -103,15 +104,21 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
   const centersLayerRef = useRef(null)
   const drawCentersRef = useRef(() => {})
   // Map layers the person switched off in the map key (for this visit only).
-  // Past flood reports start off, and are fetched only when switched on.
-  const [shown, setShown] = useState({ hazards: true, centers: true, publicIncidents: true, floodHistory: false })
-  const [floodHistory, setFloodHistory] = useState(null)
+  // Historical hazard hotspots start off, and are fetched only when switched
+  // on: documented past incidents (pins) and LIGTAS's own verified flood
+  // reports (squares). A record of the past, never a live hazard.
+  const [shown, setShown] = useState({ hazards: true, centers: true, publicIncidents: true, history: false })
+  const [history, setHistory] = useState(null)
+  const [historyFilters, setHistoryFilters] = useState(NO_HISTORY_FILTERS)
   useEffect(() => {
-    if (!shown.floodHistory || floodHistory) return undefined
+    if (!shown.history || history) return undefined
     let alive = true
-    getPublicFloodHistory().then((squares) => { if (alive) setFloodHistory(squares) }).catch(() => {})
+    Promise.all([getPublicHazardHistory().catch(() => []), getPublicFloodHistory().catch(() => [])])
+      .then(([sites, squares]) => { if (alive) setHistory({ sites, squares }) })
     return () => { alive = false }
-  }, [shown.floodHistory])
+  }, [shown.history])
+  const historyFiltered = hasHistoryFilter(historyFilters)
+  const historySites = history ? filterSites(history.sites, historyFilters) : []
   const userLayerRef = useRef(null)
   const trackLayerRef = useRef(null)
   const framedSosRef = useRef(null)
@@ -174,7 +181,9 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
-    if (shown.floodHistory && floodHistory) drawFloodHistory(layer, floodHistory, { t })
+    // LIGTAS's report squares carry no type, place or year, so a filter hides them.
+    if (shown.history && history && !historyFiltered) drawFloodHistory(layer, history.squares, { t })
+    if (shown.history && history) drawHazardHistory(layer, historySites, { t, lang })
     if (shown.hazards) drawMapPoints(layer, points, { lang })
     if (shown.publicIncidents) drawPublicHazards(layer, publicIncidents, { t, lang })
     drawCentersRef.current = () => {
@@ -192,7 +201,7 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
       })
     }
     drawCentersRef.current()
-  }, [points, centers, publicIncidents, lang, shown.hazards, shown.centers, shown.publicIncidents, shown.floodHistory, floodHistory])
+  }, [points, centers, publicIncidents, lang, shown.hazards, shown.centers, shown.publicIncidents, shown.history, history, historyFilters])
 
   useEffect(() => {
     const map = mapInstanceRef.current
@@ -312,13 +321,14 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
       credit="© OpenStreetMap contributors"
       isHidden={isSheetOpen}
-      groups={citizenLegend({ t, points, centers, publicIncidents, floodHistory: shown.floodHistory ? floodHistory : null, userPosition, trackingMode, tracking, isShown })}
+      groups={citizenLegend({ t, points, centers, publicIncidents, history: shown.history && history ? { sites: historySites, squares: history.squares, filtered: historyFiltered } : null, userPosition, trackingMode, tracking, isShown })}
+      extra={shown.history && history?.sites.length > 0 ? <HistoryFilters sites={history.sites} filters={historyFilters} onChange={setHistoryFilters} t={t} /> : null}
       note={!trackingMode ? t('legendSosNote') : teamsOnMap(tracking, isShown).length === 0 ? t('legendWaitingTeam') : ''}
       layers={[
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
         { id: 'publicIncidents', label: t('publicHazardTitle'), on: shown.publicIncidents, onToggle: (on) => setShown((current) => ({ ...current, publicIncidents: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
-        { id: 'floodHistory', label: t('floodHistoryTitle'), on: shown.floodHistory, onToggle: (on) => setShown((current) => ({ ...current, floodHistory: on })) },
+        { id: 'history', label: t('historyTitle'), on: shown.history, onToggle: (on) => setShown((current) => ({ ...current, history: on })) },
       ]}
     />
   </div>
@@ -340,7 +350,7 @@ function teamsOnMap(tracking, isShown) {
 // state a team is shown in gets its own line: coming (with the direction
 // arrow when the map shows one), a location a few minutes old, the last
 // known place.
-function citizenLegend({ t, points, centers, publicIncidents, floodHistory, userPosition, trackingMode, tracking, isShown }) {
+function citizenLegend({ t, points, centers, publicIncidents, history, userPosition, trackingMode, tracking, isShown }) {
   const teams = trackingMode ? teamsOnMap(tracking, isShown) : []
   const has = (state) => teams.some((team) => team.state === state)
   // The map draws the arrow for a live or few-minutes-old team with a known
@@ -358,9 +368,7 @@ function citizenLegend({ t, points, centers, publicIncidents, floodHistory, user
     publicIncidents.length > 0 && { id: 'verified-hazards', title: t('publicHazardTitle'), items: [
       { id: 'approximate', sample: SAMPLES.report(...reportMarkerColors.Urgent, { label: '!' }), label: t('publicHazardApproximate') },
     ] },
-    floodHistory && { id: 'flood-history', title: t('floodHistoryTitle'), items: [
-      { id: 'squares', sample: <span class="map-key-area" style={{ borderColor: FLOOD_HISTORY_STROKE, borderStyle: 'dashed', borderRadius: '3px', background: FLOOD_HISTORY_FILL }} />, label: floodHistory.length ? t('floodHistoryLegend') : t('floodHistoryNone') },
-    ] },
+    history && historyLegendGroup(t, history),
     userPosition && { id: 'you', title: t('legendGroupYou'), items: [
       { id: 'you', sample: isRoughFix(userPosition.accuracy) ? SAMPLES.youRough() : SAMPLES.you(), label: isRoughFix(userPosition.accuracy) ? t('legendYouRough') : t('legendYou') },
     ] },

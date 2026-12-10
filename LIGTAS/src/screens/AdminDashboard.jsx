@@ -71,6 +71,7 @@ import { markTampered, useReportIntegrity } from '../lib/integrity.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import { AdminOperationsMap } from './admin/AdminMap.jsx'
 import { HistoricalHotspots } from './admin/HistoricalHotspots.jsx'
+import { HazardHistoryManager } from './admin/HazardHistoryManager.jsx'
 import { CenterForm, PointForm } from './admin/AdminForms.jsx'
 import { BARANGAYS, centerLoad, centerTitle } from '../lib/centers.js'
 import { barangayKey } from '../lib/barangays.js'
@@ -116,6 +117,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   activeTabRef.current = activeTab
   const [historyMap, setHistoryMap] = useState(false)
   const [historyCells, setHistoryCells] = useState([])
+  // Documented hazard history in the map's history mode: the places, whether
+  // an admin is placing a pin, and where they tapped.
+  const [historySites, setHistorySites] = useState(null)
+  const [historyPlacing, setHistoryPlacing] = useState(false)
+  const [historyPicked, setHistoryPicked] = useState(null)
   const [centerBarangay, setCenterBarangay] = useState('')
   const [isAdminNavOpen, setIsAdminNavOpen] = useState(() => window.matchMedia('(min-width: 901px)').matches)
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
@@ -762,6 +768,9 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           onMapClick={handleMapClick}
           newPointIds={newPointIds}
           historical={historyMap ? historyCells : null}
+          documented={historyMap ? historySites : null}
+          placingHistory={historyMap && historyPlacing}
+          onPlaceHistory={(lat, lng) => setHistoryPicked({ lat, lng, at: Date.now() })}
           isFullscreen={isMapFullscreen}
           onToggleFullscreen={() => setIsMapFullscreen((value) => !value)}
           lang={lang}
@@ -769,6 +778,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         <section class="admin-map-tools">
           <div class="queue-heading"><div><span class="ops-eyebrow">{t('adMapTools')}</span><h2>{t('adAddPoint')}</h2></div></div>
           <HistoricalHotspots active={historyMap} onToggle={() => { setAddingPoint(''); setHistoryCells([]); setHistoryMap((value) => !value) }} onCells={setHistoryCells} lang={lang} />
+          {historyMap && <HazardHistoryManager onSites={setHistorySites} onPlacing={setHistoryPlacing} picked={historyPicked} lang={lang} />}
           {!historyMap && <>
           <label class="admin-status-override">{lang === 'tl' ? 'Barangay ng evacuation center' : 'Evacuation center barangay'}
             <select value={centerBarangay} onChange={(event) => setCenterBarangay(event.currentTarget.value)}>
