@@ -3,35 +3,52 @@
    from tokens.css, so the dark look needs nothing extra here. */
 
 /* ---------------------------------------------------------------
-   Landing page: SOS and the map first, then the rest
+   Landing page: Call for Help and the map first, then the hotlines,
+   then signing in (set apart by a line). One radius, one height, one icon
+   size for every button here.
    --------------------------------------------------------------- */
-.hero-hub { display: grid; gap: 12px; width: min(100%, 540px); margin: 26px 0 0; }
-.hub-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.hub-sos,
+.hero-hub {
+  --hub-radius: 14px;
+  display: grid;
+  gap: 10px;
+  width: min(100%, 540px);
+  margin: 26px 0 0;
+}
+/* Side by side when there is room, one above the other when not; always
+   the same height as each other. */
+.hero-hub { container-type: inline-size; }
+.hub-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 10px; }
+@container (max-width: 460px) {
+  .hub-main { grid-template-columns: 1fr; }
+}
+.hub-call,
 .hub-map {
   display: flex;
-  min-height: 74px;
+  min-height: 76px;
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--hub-radius);
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: scale .12s ease, box-shadow .2s ease, filter .2s ease;
 }
-.hub-sos:active,
-.hub-map:active { scale: .97; }
-.hub-sos strong,
+.hub-call:active,
+.hub-map:active,
+.hub-hotlines:active { scale: .97; }
+.hub-call strong,
 .hub-map strong { display: block; font: 800 17px/1.15 Manrope, sans-serif; }
-.hub-sos small,
+.hub-call small,
 .hub-map small { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 600; line-height: 1.3; }
-.hub-sos {
-  border: 0;
+.hub-call {
+  border: 1px solid transparent;
   color: rgb(var(--gray-100-text));
   background: linear-gradient(135deg, rgb(var(--red-53-bg)), rgb(var(--red-59-bg)));
   box-shadow: 0 10px 22px rgb(var(--red-56) / 0.28);
 }
-.hub-sos:hover { filter: brightness(1.05); }
+.hub-call:hover { filter: brightness(1.05); }
+.hub-call:focus-visible { outline: 3px solid rgb(var(--red-56-line)); outline-offset: 3px; }
 .hub-map {
   border: 1px solid rgb(var(--green-91-line));
   color: var(--ui-ink-text);
@@ -48,56 +65,63 @@
   place-items: center;
   border-radius: 50%;
 }
-.hub-sos .hub-icon { background: rgb(var(--gray-100-bg) / 0.2); }
+.hub-call .hub-icon { background: rgb(var(--gray-100-bg) / 0.2); }
 .hub-map .hub-icon { color: rgb(var(--gray-100-text)); background: var(--ui-green-bg); }
-.hub-more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.hub-more button {
+.hub-hotlines {
   display: flex;
-  min-height: 46px;
+  min-height: 48px;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 0 10px;
+  gap: 8px;
+  padding: 0 14px;
   border: 1px solid rgb(var(--green-91-line));
-  border-radius: 12px;
+  border-radius: var(--hub-radius);
   color: var(--ui-green-dark-text);
   background: rgb(var(--gray-100-bg));
-  font: 700 14px 'DM Sans', sans-serif;
+  font: 700 15px 'DM Sans', sans-serif;
   cursor: pointer;
+  transition: scale .12s ease;
 }
-.hub-more button:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
-.hub-account { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.hub-account .primary { min-height: 46px; }
-.hub-register {
-  min-height: 46px;
-  padding: 0 20px;
-  border: 1px solid rgb(var(--green-91-line));
-  border-radius: 10px;
-  color: var(--ui-green-dark-text);
-  background: rgb(var(--gray-100-bg));
-  font: 700 14px 'DM Sans', sans-serif;
-  cursor: pointer;
+.hub-hotlines:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
+.hub-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid rgb(var(--green-91-line));
 }
-.hub-register:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
-/* The install button keeps its look from enhance.css (.hero-install). */
+.site .hero-hub .primary,
+.hub-register,
 .site .hero-hub .hero-install {
-  min-height: 46px;
+  min-height: 48px;
   padding: 0 20px;
-  border: 1px solid rgb(var(--green-91-line));
-  border-radius: 10px;
-  color: var(--ui-green-dark-text);
-  background: rgb(var(--gray-100-bg));
+  border-radius: var(--hub-radius);
   font: 700 14px 'DM Sans', sans-serif;
 }
+.hub-register,
+.site .hero-hub .hero-install {
+  border: 1px solid rgb(var(--green-91-line));
+  color: var(--ui-green-dark-text);
+  background: rgb(var(--gray-100-bg));
+  cursor: pointer;
+}
+.hub-register:hover,
+.site .hero-hub .hero-install:hover { border-color: rgb(var(--green-81-line)); background: var(--ui-green-soft); }
 @media (max-width: 720px) {
   .hero-copy .hero-hub { width: 100%; margin: 4px 0 18px; }
   .hub-account { justify-content: center; }
 }
-@media (max-width: 420px) {
-  .hub-main { grid-template-columns: 1fr; }
-  .hub-more { grid-template-columns: 1fr 1fr; }
-  .hub-more button:last-child { grid-column: 1 / -1; }
-}
+
+/* The hero text: all slides in one grid cell, only the current one shown,
+   so its height is the longest slide's and the buttons below stay put. */
+.hero-text { display: grid; }
+.hero-text > * { grid-area: 1 / 1; min-width: 0; }
+.hero-text-sizer { visibility: hidden; pointer-events: none; user-select: none; }
+.hero-text-sizer .hero-title > span,
+.hero-text-sizer .hero-lede { animation: none; }
+.hero-text-live { align-self: start; }
 
 /* While the map is loading for a guest: the hotline stays one tap away. */
 .guest-splash-call {

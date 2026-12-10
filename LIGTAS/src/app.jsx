@@ -690,26 +690,34 @@ export function App() {
       <div class="hero-copy">
         <div class="kicker"><span class="pulse" /> <span class="kicker-text" key={`kicker-${active}`}>{slideText.eyebrow}</span></div>
         <Logo />
-        <h1 class="hero-title" key={`title-${active}`}>{slideText.title.split('\n').map((line, i) => <span key={line}>{line}{i === 0 && <br />}</span>)}</h1>
-        <p class="hero-lede" key={`copy-${active}`}>{slideText.copy}</p>
-        {/* Emergency first: SOS and the map without an account, then the
-            hotlines, alerts and preparedness guides, then signing in. */}
+        {/* Every slide's title and text sit in the same spot, the others hidden:
+            the space is that of the longest, so the buttons below never move
+            when the slide changes. */}
+        <div class="hero-text">
+          {t('landingSlides').map((text, index) => index !== active && <div class="hero-text-sizer" aria-hidden="true" key={`size-${index}`}>
+            <h1 class="hero-title">{text.title.split('\n').map((line, i) => <span key={line}>{line}{i === 0 && <br />}</span>)}</h1>
+            <p class="hero-lede">{text.copy}</p>
+          </div>)}
+          <div class="hero-text-live">
+            <h1 class="hero-title" key={`title-${active}`}>{slideText.title.split('\n').map((line, i) => <span key={line}>{line}{i === 0 && <br />}</span>)}</h1>
+            <p class="hero-lede" key={`copy-${active}`}>{slideText.copy}</p>
+          </div>
+        </div>
+        {/* Emergency first: a call to MDRRMO Rescue in one tap (the phone's
+            own dialer, nothing to load), the map without an account and the
+            hotlines; then signing in. */}
         <nav class="hero-hub" aria-label={t('hubLabel')}>
           <div class="hub-main">
-            <button type="button" class="hub-sos" onClick={() => openGuest('home', true)}>
-              <span class="hub-icon" aria-hidden="true"><Icon name="sos" size={26} /></span>
-              <span><strong>{t('hubSos')}</strong><small>{t('hubSosHint')}</small></span>
-            </button>
+            <a class="hub-call" href={`tel:${rescueHotline.number}`} aria-label={t('hubCallLabel', { number: rescueHotline.display })}>
+              <span class="hub-icon" aria-hidden="true"><Icon name="phone" size={24} /></span>
+              <span><strong>{t('hubCall')}</strong><small>{t('hubCallHint')}</small></span>
+            </a>
             <button type="button" class="hub-map" onClick={() => openGuest('home')}>
               <span class="hub-icon" aria-hidden="true"><Icon name="map" size={24} /></span>
               <span><strong>{t('hubMap')}</strong><small>{t('hubMapHint')}</small></span>
             </button>
           </div>
-          <div class="hub-more">
-            <button type="button" onClick={() => openGuest('hotlines')}><Icon name="phone" size={17} /> {t('hubHotlines')}</button>
-            <button type="button" onClick={() => openGuest('alerts')}><Icon name="bell" size={17} /> {t('hubAlerts')}</button>
-            <button type="button" onClick={() => openGuest('prepare')}><Icon name="bag" size={17} /> {t('hubPrepare')}</button>
-          </div>
+          <button type="button" class="hub-hotlines" onClick={() => openGuest('hotlines')}><Icon name="phone" size={18} /> {t('hubHotlines')}</button>
           <div class="hub-account">
             <button type="button" class="primary" onClick={openAuth}>{t('navLogin')} <b>→</b></button>
             {!isStaffAccess && <button type="button" class="hub-register" onClick={() => goTo('#signup')}>{t('guestRegister')}</button>}
