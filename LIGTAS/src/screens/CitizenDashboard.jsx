@@ -23,7 +23,7 @@ import {
   withdrawIncidentReport,
 } from '../lib/supabase.js'
 import { useLanguage } from '../lib/i18n.js'
-import { EmptyState, LoadError, useConnectionState } from '../components/States.jsx'
+import { EmptyState, LoadError, SavedCopyNotice, useConnectionState, useSavedCopy } from '../components/States.jsx'
 import { ConnectionChip } from '../components/OfflineNotice.jsx'
 import { flushQueuedReports, getQueuedReports, queuedReportId, removeQueuedReport } from '../lib/offlineQueue.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
@@ -57,7 +57,7 @@ import { hazardZones } from '../lib/hazards.js'
 import { formatMeters, formatMinutes } from '../lib/navigation.js'
 import { CitizenMap } from './citizen/CitizenMap.jsx'
 import { CenterKindChip, CentersDirectory, capacityLine } from '../components/CentersDirectory.jsx'
-import { OCCUPANT_LIMIT, addressParts, canNavigateToCenter, centerAvailabilityKey, centerLoad, centerTitle, locationStatusOf } from '../lib/centers.js'
+import { OCCUPANT_LIMIT, addressParts, canNavigateToCenter, centerAvailabilityKey, centerLoad, centerTitle } from '../lib/centers.js'
 import { MyReports } from './citizen/MyReports.jsx'
 import { PreparePanel } from './citizen/PreparePanel.jsx'
 import { PriorityQuestion } from './citizen/Priority.jsx'
@@ -104,6 +104,9 @@ function alertMatchesArea(alert, barangay) {
 //   guest: { hasSession, startTab, startSos, onLogin, onRegister, onLeave }
 // How often the public map is read again in guest mode (no live updates there).
 const GUEST_REFRESH_MS = 60000
+// The saved lists (keys in lib/supabase.js) whose age the screen must say.
+const SAVED_LISTS = ['alerts:', 'evacuation-centers', 'map-points', 'public-map', 'family:', 'my-reports:', 'my-checkin:']
+const SAVED_HAZARD_LISTS = ['map-points', 'public-map']
 
 export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, guest = null, startSos = false }) {
   const isGuest = Boolean(guest)
@@ -115,6 +118,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const isOnline = useOnlineStatus()
   // Offline, can't reach the server, weak or reconnecting (header chip, SOS panel).
   const connection = useConnectionState()
+  // Lists from the copy saved on this phone (the server could not be reached):
+  // said on every tab, and route plans do not count such hazards as current.
+  const savedCopy = useSavedCopy(SAVED_LISTS)
+  const savedHazards = useSavedCopy(SAVED_HAZARD_LISTS)
   const [toasts, pushToast, dismissToast] = useToasts()
   // A message from the app shell, shown once (e.g. "Email confirmed" after
   // the confirmation link).
@@ -545,20 +552,24 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         pushToast(t('evacuateCenterNowUnavailable'), 'urgent')
         return
       }
-      const warnings = [t(centerAvailabilityKey(current)), locationStatusOf(current) !== 'confirmed' && t('locUnconfirmed')].filter(Boolean)
-      setNavTarget({ ...current, notice: warnings.join(' · ') })
+      setNavTarget({ ...current, notice: t(centerAvailabilityKey(current)) })
     } catch {
       pushToast(t('evacuateUnavailable'), 'urgent')
     }
   }
 
+  // Without a location yet, the search waits for the first fix and then
+  // carries on by itself (no second tap); a refused location ends the wait.
+  const pendingEvacuationRef = useRef(false)
   const goToNearestSafeCenter = async () => {
     if (routeRequestRef.current) return
     if (!userPosition) {
+      pendingEvacuationRef.current = true
       pushToast(t('evacuateNeedsLocation'), 'info')
       locateMe()
       return
     }
+    pendingEvacuationRef.current = false
     if (!isOnline || isOutsideArea) {
       pushToast(t('evacuateUnavailable'), 'urgent')
       return
@@ -570,18 +581,19 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       const data = await freshEvacuationData()
       const origin = [userPosition.latitude, userPosition.longitude]
       const search = { ...data, origin, needs: { householdSize, needsAccessible }, signal: controller.signal }
-      const times = await travelTimesToCenters(search)
-      if (controller.signal.aborted) return
-      setTravelTimes(times)
-      const found = await findReachableCenter({ ...search, travelTimes: times })
+      // The nearest open center with a safe road route, by the distance
+      // between the person's coordinates and each center's pin.
+      const found = await findReachableCenter(search)
       if (controller.signal.aborted) return
       if (!found) {
         pushToast(t('evacuateNone'), 'urgent')
         return
       }
       const { center, route } = found
-      const warnings = [t('evacuateChosen', { name: centerTitle(center), time: formatMinutes(route.timeS) }), t(centerAvailabilityKey(center)), locationStatusOf(center) !== 'confirmed' && t('locUnconfirmed')].filter(Boolean)
+      const warnings = [t('evacuateChosen', { name: centerTitle(center), distance: formatMeters(route.distanceM), time: formatMinutes(route.timeS) }), t(centerAvailabilityKey(center))]
       setNavTarget({ ...center, notice: warnings.join(' · ') })
+      // Road times for the directory list; not needed for the choice above.
+      travelTimesToCenters(search).then((times) => { if (!controller.signal.aborted) setTravelTimes(times) }, () => {})
     } catch {
       if (!controller.signal.aborted) pushToast(t('evacuateUnavailable'), 'urgent')
     } finally {
@@ -621,9 +633,16 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       }
     } else if (livePosition.error) {
       setWantsMyLocation(false)
+      pendingEvacuationRef.current = false
       pushToast(livePosition.error, 'urgent')
     }
   }, [wantsMyLocation, userPosition, livePosition.error])
+
+  // "Find an evacuation center" tapped before the location was known: go on
+  // once it is.
+  useEffect(() => {
+    if (pendingEvacuationRef.current && userPosition && !routeRequestRef.current) goToNearestSafeCenter()
+  }, [userPosition])
 
   // The map only covers Santa Maria, so say why the "You" dot is missing.
   const toldOutsideRef = useRef(false)
@@ -704,7 +723,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     <header class={`ops-header citizen-header${isMapFullscreen ? ' is-map-fullscreen' : ''}`}>
       {isGuest
         ? <a class="ops-brand" href="#map" aria-label={t('guestBrandLabel')}><Logo small /><span>LIGTAS <i>/ {t('guestBrand')}</i></span></a>
-        : <a class="ops-brand" href="#citizen-home" aria-label="LIGTAS citizen dashboard"><Logo small /><span>LIGTAS <i>/ CITIZEN</i></span></a>}
+        : <a class="ops-brand" href="#citizen-home" aria-label={t('citBrandLabel')}><Logo small /><span>LIGTAS <i>/ CITIZEN</i></span></a>}
       <div class="citizen-header-actions">
         <ConnectionChip state={connection} text={t} />
         <button type="button" class="lang-toggle" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
@@ -737,7 +756,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       </div>
     </div>
 
-    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${sheetState === 'partial' ? ' is-partial' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}${activeTab === 'home' ? ' is-home' : ''}`} id="citizen-panel" aria-label="Citizen information and actions">
+    <section class={`citizen-sheet${isSheetExpanded ? ' is-expanded' : ''}${sheetState === 'partial' ? ' is-partial' : ''}${isMapFullscreen ? ' is-map-fullscreen' : ''}${activeTab === 'home' ? ' is-home' : ''}`} id="citizen-panel" aria-label={t('citPanelLabel')}>
       {/* Tap: closed → half → full → closed. Drag up or down: one step that way. */}
       <button
         type="button"
@@ -795,6 +814,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       </div>
 
       <div class="citizen-sheet-scroll">
+        <SavedCopyNotice copy={savedCopy} text={t} lang={lang} />
 
         {activeTab === 'home' && <>
           <SosTracking tracking={sosTracking} t={t} lang={lang} onUpdate={() => { sosUpdateRef.current = true; setDialog('sos') }} />
@@ -845,7 +865,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           </button>}
 
           <LoadError title={t('hazardsLoadFailed')} error={pointsLoadError} onRetry={retryPoints} text={t} />
-          {!sosActive && <div class="citizen-stats-row" aria-label="Community safety overview">
+          {!sosActive && <div class="citizen-stats-row" role="group" aria-label={t('citStatsLabel')}>
             <div class="citizen-sheet-stat stat-blue"><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={stats.openCenters} />}</strong><span>{t('statOpenCenters')}</span></div>
             <div class="citizen-sheet-stat stat-green"><strong>{centersLoading || centersLoadError || stats.slots == null ? '–' : <>{stats.slotsEstimated ? '~' : ''}<CountUp value={stats.slots} /></>}</strong><span>{stats.slotsEstimated ? t('statSlotsEst') : t('statSlots')}</span></div>
             <div class="citizen-sheet-stat stat-orange"><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={stats.sheltered} />}</strong><span>{t('statSheltered')}</span></div>
@@ -927,7 +947,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
 
         {activeTab === 'alerts' && <div class="alerts-panel">
           <div class="alerts-header-row"><h2>{t('alertsTitle')}</h2><span class="severity-button">{areaAlerts.length}</span></div>
-          <div class="citizen-alert-filter" role="tablist" aria-label="Alert filter">
+          <div class="citizen-alert-filter" role="tablist" aria-label={t('alertFilterLabel')}>
             <button type="button" role="tab" aria-selected={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{areaAlerts.length}</b></button>
             <button type="button" role="tab" aria-selected={alertFilter === 'warnings'} class={alertFilter === 'warnings' ? 'is-active' : ''} onClick={() => setAlertFilter('warnings')}>{t('filterWarnings')} <b>{warningAlerts.length}</b></button>
           </div>
@@ -968,7 +988,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
             household={{ members: priorityMembers, onOpen: openHousehold }}
           />)}
       </div>
-      <nav class="footer-controls citizen-tabs" aria-label="Citizen sections" ref={citizenNavRef}>
+      <nav class="footer-controls citizen-tabs" aria-label={t('citTabsLabel')} ref={citizenNavRef}>
         <span class="tab-pill" aria-hidden="true" />
         {tabs.map((tab) => <button type="button" key={tab.id} class={activeTab === tab.id ? 'active' : ''} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => selectTab(tab.id)}>
           <span class="tab-icon"><Icon name={tab.icon} size={18} /></span>
@@ -1021,7 +1041,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       points={points}
       publicReports={routingHazards}
       requireHazardAvoidance
-      hazardDataCurrent={hazardDataCurrent && isOnline && !pointsLoadError && !centersLoadError}
+      hazardDataCurrent={hazardDataCurrent && isOnline && !pointsLoadError && !centersLoadError && !savedHazards}
       destinationUnavailable={!navCenter || !canNavigateToCenter(navCenter)}
       initialPosition={userPosition}
       lang={lang}

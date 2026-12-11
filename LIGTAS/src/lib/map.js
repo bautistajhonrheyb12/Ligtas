@@ -4,7 +4,7 @@ import { iconHtml } from './icons.jsx'
 import { reportTypeLabel, reportTypeStyle } from './ui.jsx'
 import { translate } from './i18n.js'
 import { HAZARD_GROUP_STYLE, groupByPoint, historyPopupHtml } from './hazardHistory.js'
-import { addressParts, centerAvailabilityKey, centerLoad, classificationOf, facilityTypeLabel, hasPin, locationStatusOf } from './centers.js'
+import { addressParts, centerAvailabilityKey, centerLoad, classificationOf, facilityTypeLabel, hasPin } from './centers.js'
 
 export const mapCenter = [14.842, 120.985]
 // OpenStreetMap's single address (one connection carries every tile; the old
@@ -230,7 +230,6 @@ export function staffCenterLabels(lang = 'en') {
         ? (center.occupants > 0 ? t('capEstimate', { occupants: center.occupants, low: load.spaceLow, high: load.spaceHigh }) : t('capEstimateEmpty', { low: center.capacity, high: center.capacity_max }))
         : center.occupants > 0 ? t('capUnverifiedCount', { occupants: center.occupants }) : t('capUnknown')),
     availability: (center, load) => t(centerAvailabilityKey(center, load)),
-    unconfirmedPin: t('locUnconfirmed'),
   }
 }
 export const centerPopupLabels = staffCenterLabels('en')
@@ -295,7 +294,6 @@ export function drawEvacuationCenters(layer, centers, { onSelect, labels = cente
       + (details ? `<span class="center-popup-meta">${escapeHtml(details)}</span>` : '')
       + `<span class="center-popup-address">${escapeHtml(addressParts(center).text)}</span>`
       + `<span class="center-popup-capacity">${escapeHtml([labels.availability?.(center, load), capacityText].filter(Boolean).join(' · '))}</span>`
-      + (locationStatusOf(center) === 'unconfirmed' ? `<span class="center-popup-note">${escapeHtml(labels.unconfirmedPin)}</span>` : '')
       + `${buttons}</div>`
     const marker = L.marker([center.latitude, center.longitude], {
       icon: L.divIcon({

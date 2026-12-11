@@ -425,7 +425,6 @@ span.capacity-chip.capacity-chip--closed { color: rgb(var(--green-51-text)); bac
 }
 @keyframes column-grow { from { height: 0; } }
 .chart-column:hover i,
-.chart-column:focus-visible i,
 .chart-column.is-active i { filter: brightness(1.15); }
 .chart-column:hover,
 .chart-column.is-active { background: rgb(var(--green-57-bg) / 0.06); }

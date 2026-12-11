@@ -7,7 +7,7 @@ import { addStrings } from './i18n.js'
 addStrings({
   en: {
     // ----- Rescuer screens -----
-    rxHomeLabel: 'LIGTAS rescuer dashboard',
+    rxHomeLabel: 'LIGTAS Rescue — rescuer dashboard',
     rxSections: 'Rescuer sections',
     rxTabCalls: 'Calls',
     rxTabActive: 'Active',
@@ -308,7 +308,7 @@ addStrings({
   },
   tl: {
     // ----- Rescuer screens -----
-    rxHomeLabel: 'LIGTAS dashboard ng rescuer',
+    rxHomeLabel: 'LIGTAS Rescue — dashboard ng rescuer',
     rxSections: 'Mga bahagi ng rescuer',
     rxTabCalls: 'Mga tawag',
     rxTabActive: 'Aktibo',

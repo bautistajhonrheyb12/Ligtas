@@ -3,6 +3,7 @@ import L from 'leaflet'
 import {
   createLigtasMap,
   drawEvacuationCenters,
+  drawFloodHistory,
   drawHazardHistory,
   drawMapPoints,
   drawReports,
@@ -15,7 +16,7 @@ import {
 import { MapFullscreenButton, timeAgo, useFullscreenMap } from '../../lib/ui.jsx'
 import { translate } from '../../lib/i18n.js'
 import { MapLegend, staffLegend } from '../../components/MapLegend.jsx'
-import { historyLegendGroup } from '../../components/HazardHistoryKey.jsx'
+import { historyLegendGroup, usePublicHazardHistory } from '../../components/HazardHistoryKey.jsx'
 
 const HISTORICAL_STROKE = '#2f78b7'
 const HISTORICAL_FILL = '#7fb6e2'
@@ -59,7 +60,10 @@ export function AdminOperationsMap({
   // Centers on their own layer, regrouped as the zoom changes (lib/map.js).
   const centersLayerRef = useRef(null)
   const drawCentersRef = useRef(() => {})
-  const [shown, setShown] = useState({ hazards: true, centers: true })
+  // Historical hazard hotspots (past floods) on the everyday map too, as on
+  // the residents' and rescuers' maps; off until switched on in the key.
+  const [shown, setShown] = useState({ hazards: true, centers: true, history: false })
+  const pastHazards = usePublicHazardHistory(shown.history && !historical)
   const onMapClickRef = useRef(onMapClick)
   const addingPointRef = useRef(addingPoint)
   const placingHistoryRef = useRef(placingHistory)
@@ -107,6 +111,10 @@ export function AdminOperationsMap({
       }
       if (documented) drawHazardHistory(layer, documented, { t, lang })
     } else {
+      if (shown.history && pastHazards) {
+        drawFloodHistory(layer, pastHazards.squares, { t })
+        drawHazardHistory(layer, pastHazards.sites, { t, lang })
+      }
       if (shown.hazards) drawMapPoints(layer, points, { newIds: newPointIds, lang })
       drawReports(layer, reports, { lang })
       drawTeams(layer, teams, lang)
@@ -118,7 +126,7 @@ export function AdminOperationsMap({
       if (!historical && shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
     }
     drawCentersRef.current()
-  }, [points, centers, reports, teams, historical, documented, lang, shown.hazards, shown.centers])
+  }, [points, centers, reports, teams, historical, documented, lang, shown.hazards, shown.centers, shown.history, pastHazards])
 
   // Leaflet adds its own classes to this element (including the one that clips the
   // tiles), so the placing-mode class is toggled here rather than set in JSX,
@@ -141,10 +149,11 @@ export function AdminOperationsMap({
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
       groups={historical ? [documented && historyLegendGroup(t, { sites: documented }), { id: 'history', title: historyLabel, items: [
         { id: 'grid', sample: <span class="map-key-area" style={{ borderColor: HISTORICAL_STROKE, background: HISTORICAL_FILL }} />, label: lang === 'tl' ? 'Mas matingkad kung mas maraming ulat' : 'Darker cells contain more incidents' },
-      ] }].filter(Boolean) : staffLegend(t, { reports, teams, points, centers })}
+      ] }].filter(Boolean) : [...staffLegend(t, { reports, teams, points, centers }), shown.history && pastHazards && historyLegendGroup(t, pastHazards)].filter(Boolean)}
       layers={historical ? [] : [
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
+        { id: 'history', label: t('historyTitle'), on: shown.history, onToggle: (on) => setShown((current) => ({ ...current, history: on })) },
       ]}
     />
   </section>

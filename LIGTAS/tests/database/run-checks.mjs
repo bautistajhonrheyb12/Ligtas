@@ -997,7 +997,9 @@ if (process.env.ONLY !== 'old') {
     from public.evacuation_centers where barangay is not null`)
   check('1 official center and 30 temporary sites', s.official === 1 && s.temporary === 30, JSON.stringify(s))
   check('22 covered courts estimated at 100–150, 9 unverified, none documented', s.courts === 22 && s.unverified === 9 && s.documented === 0, JSON.stringify(s))
-  check('after the pins update: 30 pins (all unconfirmed), 1 without a pin, no suggestions left, none confirmed yet', s.pinned === 30 && s.unpinned === 1 && s.suggested === 0 && s.confirmed === 0, JSON.stringify(s))
+  // The re-checked list (20261211190000) confirms the 18 pins here that are still as seeded;
+  // the live table differs because admins had confirmed some in the app (see 'Confirmed center pins').
+  check('after the pins updates: 30 pins (18 confirmed from the re-checked list, 12 unconfirmed), 1 without a pin, no suggestions left', s.pinned === 12 && s.confirmed === 18 && s.unpinned === 1 && s.suggested === 0, JSON.stringify(s))
   check('all 24 barangays are covered', s.barangays === 24, JSON.stringify(s))
   check('imported centers start with no occupants', s.fresh)
   const official = await one(`select name, barangay, facility_type, contact_numbers from public.evacuation_centers where classification = 'official'`)
@@ -2976,19 +2978,21 @@ if (process.env.ONLY !== 'old') {
     (select count(*)::int from public.hazard_history_incidents) as incidents,
     (select count(*)::int from public.hazard_history_sites where precision <> 'unplaced') as placed,
     (select count(*)::int from public.hazard_history_sites where precision = 'unplaced') as unplaced`)
-  check('the inventory is seeded: 14 places, 29 incidents, 12 placed, 2 without a pin', counts.sites === 14 && counts.incidents === 29 && counts.placed === 12 && counts.unplaced === 2, JSON.stringify(counts))
+  // All placed: the Macaiban Bridge got its pin in 20261211190000_confirmed_center_pins,
+  // the Bypass Road in 20261211200000_hazard_hotspot_coordinates.
+  check('the inventory is seeded: 14 places, 29 incidents, all 14 placed', counts.sites === 14 && counts.incidents === 29 && counts.placed === 14 && counts.unplaced === 0, JSON.stringify(counts))
   const outside = await one(`select string_agg(code, ',') as codes from public.hazard_history_sites where latitude is not null and not public.inside_santa_maria(latitude, longitude)`)
   console.log('     seed points outside the town outline:', outside.codes ?? 'none')
 
   const pub = await asAnon('select public.public_hazard_history() as h')
   const sites = failed(pub) ? [] : pub[0].h
-  check('a guest reads 12 placed places', sites.length === 12, failed(pub) ? pub : String(sites.length))
+  check('a guest reads 14 placed places', sites.length === 14, failed(pub) ? pub : String(sites.length))
   check('the public read has no admin fields', sites.every((site) => !('hidden' in site) && !('id' in site) && !('map_search' in site) && site.incidents.every((i) => !('id' in i))), JSON.stringify(sites[0]))
   const tumana = sites.find((site) => site.code === 'SM-LOC-002')
   check('Tumana lists 3 incidents, newest first, with sources', tumana?.incidents.length === 3 && tumana.incidents[0].code === 'SM-INC-028' && tumana.incidents[2].sources[0].url.startsWith('https://'), JSON.stringify(tumana?.incidents.map((i) => i.code)))
   check('an incident reported by three outlets is one record with three sources', sites.find((s) => s.code === 'SM-LOC-004')?.incidents[0].sources.length === 3)
   const resident = await attempt('ob', 'select public.public_hazard_history() as h')
-  check('a signed-in resident reads the same 12 places', !failed(resident) && resident[0].h.length === 12)
+  check('a signed-in resident reads the same 14 places', !failed(resident) && resident[0].h.length === 14)
 
   check('a guest cannot read the staff list', failed(await asAnon('select public.staff_hazard_history()')))
   check('a resident cannot read the staff list', failed(await attempt('ob', 'select public.staff_hazard_history()')))
@@ -2997,7 +3001,7 @@ if (process.env.ONLY !== 'old') {
   check('a resident cannot read the tables directly', failed(await attempt('ob', 'select * from public.hazard_history_incidents')))
   const staff = await attempt('admin', 'select public.staff_hazard_history() as h')
   const staffSites = failed(staff) ? [] : staff[0].h
-  check('an admin reads all 14 places, including the 2 without a pin', staffSites.length === 14 && staffSites.filter((s) => s.precision === 'unplaced').length === 2, failed(staff) ? staff : String(staffSites.length))
+  check('an admin reads all 14 places', staffSites.length === 14 && staffSites.filter((s) => s.precision === 'unplaced').length === 0, failed(staff) ? staff : String(staffSites.length))
 
   const site = (fields) => JSON.stringify({ name: 'Test place', barangay: 'Poblacion', latitude: 14.8195, longitude: 120.9627, precision: 'exact', ...fields })
   check('a resident cannot add a place', failed(await attempt('ob', 'select public.manage_hazard_history_site($1::jsonb)', [site({})])))
@@ -3018,10 +3022,10 @@ if (process.env.ONLY !== 'old') {
   check('an admin adds an incident', !failed(firstIncident), String(firstIncident))
   check('the same incident cannot be added twice', failed(await attempt('admin', 'select public.manage_hazard_history_incident($1::jsonb)', [incident({})])))
   let after = (await asAnon('select public.public_hazard_history() as h'))[0].h
-  check('the new place shows to guests', after.length === 13 && after.some((s) => s.name === 'Test place'))
+  check('the new place shows to guests', after.length === 15 && after.some((s) => s.name === 'Test place'))
   await attempt('admin', 'select public.manage_hazard_history_site($1::jsonb)', [JSON.stringify({ ...JSON.parse(site({})), id: newSite, hidden: true })])
   after = (await asAnon('select public.public_hazard_history() as h'))[0].h
-  check('a hidden place disappears for guests', after.length === 12)
+  check('a hidden place disappears for guests', after.length === 14)
   check('a place with incidents cannot be removed', failed(await attempt('admin', 'select public.manage_hazard_history_site($1::jsonb)', [JSON.stringify({ id: newSite, delete: true })])))
   check('an admin removes the incident, then the place', !failed(await attempt('admin', 'select public.manage_hazard_history_incident($1::jsonb)', [JSON.stringify({ id: firstIncident[0]?.id, delete: true })]))
     && !failed(await attempt('admin', 'select public.manage_hazard_history_site($1::jsonb)', [JSON.stringify({ id: newSite, delete: true })])))
@@ -3029,8 +3033,8 @@ if (process.env.ONLY !== 'old') {
   const placed = await attempt('admin', 'select public.manage_hazard_history_site($1::jsonb)', [JSON.stringify({ id: bridge?.id, name: bridge?.name, barangay: 'Tumana', latitude: 14.8150, longitude: 120.9760, precision: 'exact', coordinate_note: 'Test pin', map_search: bridge?.map_search })])
   after = (await asAnon('select public.public_hazard_history() as h'))[0].h
   check('placing the bridge pin shows it to guests with its 8 incidents', !failed(placed) && after.find((s) => s.code === 'SM-LOC-001')?.incidents.length === 8, String(placed))
-  // Put the bridge back as it was (no pin).
-  await attempt('admin', 'select public.manage_hazard_history_site($1::jsonb)', [JSON.stringify({ id: bridge?.id, name: bridge?.name, barangay: 'Tumana', latitude: null, longitude: null, precision: 'unplaced', coordinate_note: bridge?.coordinate_note, map_search: bridge?.map_search })])
+  // Put the bridge back as it was.
+  await attempt('admin', 'select public.manage_hazard_history_site($1::jsonb)', [JSON.stringify({ id: bridge?.id, name: bridge?.name, barangay: 'Tumana', latitude: bridge?.latitude, longitude: bridge?.longitude, precision: bridge?.precision, coordinate_note: bridge?.coordinate_note, map_search: bridge?.map_search })])
   check('history adds nothing to map points or reports (routing and household risk never see it)',
     (await one('select count(*)::int as n from public.map_points')).n === mapPointsBefore && (await one('select count(*)::int as n from public.incident_reports')).n === reportsBefore)
 }
@@ -3116,6 +3120,95 @@ if (process.env.ONLY !== 'old') {
   await attempt('admin', `select * from public.update_household_evacuation(case_id => $1, new_stage => 'safe')`, [caseId])
   check('once the case is closed, the team no longer sees the check-in', (await seen('r3')).length === 0)
   check('marking safe still never closes an SOS or a case by itself', (await one(`select count(*)::int as n from public.household_evacuations where owner_id = '${ids.ms}' and closed_at is null`)).n === 0)
+}
+// Confirmed center pins (11 Dec): the LIGTAS team's re-checked list moves 25
+// pins, notes 6 centers to check, and places the Macaiban Bridge. Here the
+// rows are first put back as they are on the live database, then the file runs.
+{
+  startSection('Confirmed center pins')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  const file = fs.readdirSync(dir).find((name) => name.startsWith('20261211190000'))
+  const text = fs.readFileSync(path.join(dir, file), 'utf8')
+  const moves = [...text.matchAll(/latitude = ([\d.]+),\s+longitude = ([\d.]+),\s+location_status = 'confirmed'[\s\S]*?\(row (\d+)\)'\s+and latitude::text = '([\d.]+)' and longitude::text = '([\d.]+)'/g)]
+    .map(([, lat, lng, row, oldLat, oldLng]) => ({ lat: Number(lat), lng: Number(lng), row, oldLat, oldLng }))
+  const notes = [...text.matchAll(/set verification_notes = [\s\S]*?\(row (\d+)\)' and (?:latitude::text = '([\d.]+)' and longitude::text = '([\d.]+)'|latitude is null)/g)]
+    .map(([, row, oldLat, oldLng]) => ({ row, oldLat, oldLng }))
+  check('the file has 25 moves and 6 notes', moves.length === 25 && notes.length === 6, `${moves.length} moves, ${notes.length} notes`)
+  const src = (row) => `Inventory of Evacuation Centers, Santa Maria, Bulacan (row ${row})`
+  const put = (row, lat, lng) => db.query(`update public.evacuation_centers set latitude = $2, longitude = $3, location_status = 'unconfirmed', location_source = null, verification_notes = null where source = $1`, [src(row), lat, lng])
+  for (const m of [...moves, ...notes]) if (m.oldLat) await put(m.row, m.oldLat, m.oldLng)
+  // An admin moved row 5 (Bulac) in the app after the list was checked.
+  const adminMoved = moves.find((m) => m.row === '5')
+  await put('5', 14.84, 121.0)
+  await db.exec(`update public.hazard_history_sites set latitude = null, longitude = null, precision = 'unplaced' where code = 'SM-LOC-001'`)
+  const before = await db.query(`select source, latitude::text as lat, longitude::text as lng, name, capacity, occupants, is_open from public.evacuation_centers where source like 'Inventory%' order by source`).then((r) => r.rows)
+
+  await db.exec(text)
+  const rows = await db.query(`select source, latitude, longitude, latitude::text as lat, longitude::text as lng, location_status, location_source, verification_notes, suggested_latitude, name, capacity, occupants, is_open from public.evacuation_centers where source like 'Inventory%'`).then((r) => r.rows)
+  const bySource = (row) => rows.find((r) => r.source === src(row))
+  const moved = moves.filter((m) => m !== adminMoved).map((m) => ({ m, r: bySource(m.row) }))
+  check('24 pins move to the list\'s coordinates', moved.every(({ m, r }) => Math.abs(r.latitude - m.lat) < 1e-9 && Math.abs(r.longitude - m.lng) < 1e-9), JSON.stringify(moved.filter(({ m, r }) => Math.abs(r.latitude - m.lat) >= 1e-9).map(({ m }) => m.row)))
+  check('they are marked checked, with the list as their source and a note', moved.every(({ r }) => r.location_status === 'confirmed' && r.location_source.includes('re-checked list') && r.verification_notes?.includes('re-checked list') && r.suggested_latitude === null))
+  const bulac = bySource('5')
+  check('a pin an admin changed since is not overwritten', Number(bulac.latitude) === 14.84 && Number(bulac.longitude) === 121.0 && bulac.location_status === 'unconfirmed' && bulac.verification_notes === null, JSON.stringify({ lat: bulac.lat, status: bulac.location_status }))
+  const noted = notes.map((n) => ({ n, r: bySource(n.row) }))
+  check('6 centers keep their pins and get a note to check', noted.every(({ n, r }) => (n.oldLat ? r.lat === n.oldLat && r.lng === n.oldLng : r.latitude === null) && r.verification_notes?.includes('re-checked list')), JSON.stringify(noted.map(({ r }) => [r.lat, r.verification_notes?.slice(0, 30)])))
+  check('names, capacities, headcounts and open state are unchanged', before.every((b) => { const r = rows.find((x) => x.source === b.source); return r.name === b.name && r.capacity === b.capacity && r.occupants === b.occupants && r.is_open === b.is_open }))
+  const macaiban = await one(`select latitude, longitude, precision from public.hazard_history_sites where code = 'SM-LOC-001'`)
+  check('the Macaiban Bridge is placed at the team\'s pin', macaiban.precision === 'exact' && Math.abs(macaiban.latitude - 14.817760993429795) < 1e-12 && Math.abs(macaiban.longitude - 120.97521709448786) < 1e-12, JSON.stringify(macaiban))
+  await db.exec('set role anon;')
+  const shown = await db.query(`select public.public_hazard_history() as h`).then((r) => r.rows[0].h, (e) => `error: ${e.message}`)
+  await db.exec('reset role;')
+  check('guests see the Macaiban Bridge on the past-hazards map', Array.isArray(shown) && shown.some((s) => s.code === 'SM-LOC-001'), typeof shown === 'string' ? shown : String(shown?.length))
+
+  const snapshot = async () => JSON.stringify(await db.query(`select source, latitude::text, longitude::text, location_status, verification_notes from public.evacuation_centers order by id`).then((r) => r.rows))
+  const first = await snapshot()
+  await db.exec(text)
+  const second = await snapshot()
+  check('running it again changes nothing', second === first, JSON.parse(second).filter((r, i) => JSON.stringify(r) !== JSON.stringify(JSON.parse(first)[i])).map((r) => JSON.stringify(r).slice(0, 200)).join(' | '))
+}
+// Hazard hotspot coordinates (11 Dec): the coordinate verification list moves
+// or places 5 past-incident pins and updates 8 notes. Rows are put back as
+// they are on the live database first, then the file runs.
+{
+  startSection('Hazard hotspot coordinates')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  const file = fs.readdirSync(dir).find((name) => name.startsWith('20261211200000'))
+  const text = fs.readFileSync(path.join(dir, file), 'utf8')
+  const seeded = {
+    'SM-LOC-002': [14.8119, 120.9722], 'SM-LOC-003': [14.8262, 120.9809], 'SM-LOC-004': [14.8262, 120.9809], 'SM-LOC-005': [14.8194, 120.9626],
+    'SM-LOC-006': [14.8373, 120.9558], 'SM-LOC-007': [14.8366, 120.9769], 'SM-LOC-008': [14.8227, 120.9506], 'SM-LOC-009': [14.8483, 120.9698],
+    'SM-LOC-010': [14.8175, 120.956], 'SM-LOC-012': [14.8705, 121.0022], 'SM-LOC-013': [14.8147, 120.9464], 'SM-LOC-014': [14.8107, 120.9856],
+  }
+  for (const [code, [lat, lng]] of Object.entries(seeded)) {
+    await db.query(`update public.hazard_history_sites set latitude = $2, longitude = $3, precision = 'approximate', coordinate_note = 'seed' where code = $1`, [code, lat, lng])
+  }
+  await db.exec(`update public.hazard_history_sites set latitude = null, longitude = null, precision = 'unplaced', coordinate_note = 'seed' where code = 'SM-LOC-011'`)
+  // An admin moved Guyong in the app after the list was made.
+  await db.exec(`update public.hazard_history_sites set latitude = 14.8370, longitude = 120.9770 where code = 'SM-LOC-007'`)
+  const incidentsBefore = JSON.stringify(await db.query(`select code, site_id, hazard_types, incident_date, description, sources from public.hazard_history_incidents order by code`).then((r) => r.rows))
+  await db.exec(text)
+  const rows = Object.fromEntries((await db.query(`select code, latitude, longitude, precision, coordinate_note from public.hazard_history_sites`).then((r) => r.rows)).map((r) => [r.code, r]))
+  const at = (code, lat, lng, precision) => rows[code].latitude === lat && rows[code].longitude === lng && rows[code].precision === precision
+  check('Macaiban Road moves to the Macaiban Road / R. Mercado Street junction', at('SM-LOC-003', 14.81949, 120.97366, 'approximate') && /R\. Mercado/.test(rows['SM-LOC-003'].coordinate_note), JSON.stringify(rows['SM-LOC-003']))
+  check('Sitio Gulod II gets its own point (Lupang Pangarap landmark)', at('SM-LOC-004', 14.82993, 120.98137, 'approximate'), JSON.stringify(rows['SM-LOC-004']))
+  check('Bagbaguin road section: DPWH post K0031, exact', at('SM-LOC-010', 14.817438, 120.957657, 'exact'), JSON.stringify(rows['SM-LOC-010']))
+  check('Bypass Road is placed at post K0032, approximate, with both estimated ends in the note', at('SM-LOC-011', 14.828897, 120.959911, 'approximate') && /14\.82668, 120\.95684/.test(rows['SM-LOC-011'].coordinate_note) && /14\.82966, 120\.96159/.test(rows['SM-LOC-011'].coordinate_note), JSON.stringify(rows['SM-LOC-011']))
+  check('Sitio Partida: DPWH post K0042, exact', at('SM-LOC-012', 14.889747, 121.019557, 'exact'), JSON.stringify(rows['SM-LOC-012']))
+  const same = ['SM-LOC-002', 'SM-LOC-005', 'SM-LOC-006', 'SM-LOC-008', 'SM-LOC-009', 'SM-LOC-013', 'SM-LOC-014']
+  check('7 barangay reference points stay put and get the list\'s note', same.every((code) => at(code, seeded[code][0], seeded[code][1], 'approximate') && /verification list/.test(rows[code].coordinate_note)))
+  check('a pin an admin moved since is kept, with its note', at('SM-LOC-007', 14.837, 120.977, 'approximate') && rows['SM-LOC-007'].coordinate_note === 'seed', JSON.stringify(rows['SM-LOC-007']))
+  const outside = await one(`select count(*)::int as n from public.hazard_history_sites where latitude is not null and not public.inside_santa_maria(latitude, longitude)`)
+  check('every pin is inside Santa Maria', outside.n === 0, String(outside.n))
+  check('incidents, dates and sources are unchanged', JSON.stringify(await db.query(`select code, site_id, hazard_types, incident_date, description, sources from public.hazard_history_incidents order by code`).then((r) => r.rows)) === incidentsBefore)
+  await db.exec('set role anon;')
+  const shown = await db.query(`select public.public_hazard_history() as h`).then((r) => r.rows[0].h)
+  await db.exec('reset role;')
+  check('guests see the Bypass Road and the moved pins on the past-hazards map', ['SM-LOC-003', 'SM-LOC-004', 'SM-LOC-010', 'SM-LOC-011', 'SM-LOC-012'].every((code) => shown.some((s) => s.code === code && s.latitude === rows[code].latitude)))
+  const snapshot = async () => JSON.stringify(await db.query(`select code, latitude, longitude, precision, coordinate_note, updated_at from public.hazard_history_sites order by code`).then((r) => r.rows))
+  const first = await snapshot()
+  await db.exec(text)
+  check('running it again changes nothing', (await snapshot()) === first)
 }
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)

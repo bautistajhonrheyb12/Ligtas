@@ -46,6 +46,16 @@ const TEXT = {
     tooMany: 'There are more reported hazards than the route planner can check at once; the nearest ones were avoided first.',
     openGoogle: 'Open in Google Maps',
     close: 'Close',
+    dialogLabel: 'Navigation to {name}',
+    callRescue: 'Call {name} · {number}',
+    routeErrors: {
+      'no-road': 'There is no road near this place, so it cannot be reached by road.',
+      'no-route': 'No road route connects your location to this place.',
+      busy: 'The route planner is busy. Try again in a moment.',
+      offline: 'Cannot reach the route planner. Check your connection and try again.',
+      service: 'The route planner could not plan this route. Try again in a moment.',
+    },
+    travelMode: 'Travel mode',
     end: 'End',
     retry: 'Try again',
     arrive: 'Arrive',
@@ -108,6 +118,16 @@ const TEXT = {
     tooMany: 'Mas marami ang naiulat na panganib kaysa kayang suriin nang sabay; inuna ang pinakamalapit.',
     openGoogle: 'Buksan sa Google Maps',
     close: 'Isara',
+    dialogLabel: 'Direksiyon papunta sa {name}',
+    callRescue: 'Tumawag sa {name} · {number}',
+    routeErrors: {
+      'no-road': 'Walang kalsada malapit sa lugar na ito, kaya hindi ito maaabot sa kalsada.',
+      'no-route': 'Walang daan sa kalsada mula sa lokasyon mo papunta sa lugar na ito.',
+      busy: 'Abala ang route planner. Subukan ulit maya-maya.',
+      offline: 'Hindi maabot ang route planner. Tingnan ang koneksiyon mo at subukan ulit.',
+      service: 'Hindi maplano ng route planner ang rutang ito. Subukan ulit maya-maya.',
+    },
+    travelMode: 'Paraan ng biyahe',
     end: 'Tapusin',
     retry: 'Subukan muli',
     arrive: 'Darating',
@@ -728,7 +748,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
 
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
-  return <div ref={dialogRef} class="nav-view" role="dialog" aria-modal="true" aria-label={`Navigation to ${destination.name}`}>
+  return <div ref={dialogRef} class="nav-view" role="dialog" aria-modal="true" aria-label={fill(t.dialogLabel, { name: destination.name })}>
     <div class="nav-stage" ref={stageRef}>
       <div class="nav-rotator" ref={rotatorRef} style={{ transform: `rotate(${-appliedRotation}deg)` }}>
         <div class="nav-map" ref={mapElRef} />
@@ -782,16 +802,18 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       {phase === 'planning' && <p class="nav-wait"><span class="btn-spinner" aria-hidden="true" /> {t.planning}</p>}
 
       {phase === 'error' && <div class="nav-error">
-        <p role="alert">{error?.message}</p>
+        <p role="alert">{error?.kind === 'gps' ? error.message : t.routeErrors[error?.kind] ?? t.routeErrors.service}</p>
         {!destinationUnavailable && <p class="nav-warning">{t.googleWarning}</p>}
         <div class="nav-actions">
           {error?.kind !== 'gps' && <button type="button" class="nav-primary" onClick={retry}>{t.retry}</button>}
           {googleLink}
+          {/* No route here: the rescue line still works without one. */}
+          <a class="nav-link-button nav-call-button" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={15} /> {fill(t.callRescue, { name: rescueHotline.name, number: rescueHotline.display })}</a>
         </div>
       </div>}
 
       {phase === 'preview' && chosen && <div class="nav-preview">
-        <div class="nav-mode" role="group" aria-label="Travel mode">
+        <div class="nav-mode" role="group" aria-label={t.travelMode}>
           <button type="button" class={mode === 'auto' ? 'is-active' : ''} onClick={() => changeMode('auto')}>{t.drive}</button>
           <button type="button" class={mode === 'pedestrian' ? 'is-active' : ''} onClick={() => changeMode('pedestrian')}>{t.walk}</button>
         </div>

@@ -178,6 +178,7 @@
 }
 .nav-primary.is-danger { background: rgb(var(--red-59-bg)); }
 .nav-link-button { display: inline-flex; align-items: center; gap: 6px; padding: 10px 4px; color: rgb(var(--blue-56-text)); font-size: 13px; font-weight: 700; text-decoration: none; }
+.nav-call-button { min-height: 44px; color: rgb(var(--red-49-text)); font-weight: 800; }
 
 .nav-mode { display: inline-flex; margin-bottom: 12px; padding: 3px; border-radius: 10px; background: rgb(var(--green-97-bg)); }
 .nav-mode button { min-width: 84px; min-height: 34px; border: 0; border-radius: 8px; color: rgb(var(--green-47-text)); background: transparent; font: 700 13px 'DM Sans', sans-serif; cursor: pointer; }

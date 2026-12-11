@@ -146,6 +146,17 @@ inventory's address is kept in the remarks), and 8 centers still have no pin. It
 leaves alone any pin an admin has placed or confirmed, and running it again
 changes nothing.
 
+`20261211190000_confirmed_center_pins.sql` applies the LIGTAS team's re-checked
+list (EVACUATION-CENTERS_RE-CHECKED.pdf, Dec 2026): 25 pins move to the list's
+coordinates and are marked checked, with the list as their source. 6 centers
+keep their pins with a note for an admin: Caysio (the list's spot names another
+facility's address), San Jose Patag (two spots, not said which is which) and
+Manggahan (not in the list). It also places the Macaiban Bridge on the
+historical hazard map. Only rows still as they were when the list was checked
+are changed, so a pin an admin moved since is kept; running it again changes
+nothing. Residents no longer see a pin-status note on centers; admins still see
+it in *Centers*.
+
 `20261201090000_admins_read_all_alerts.sql` lets a verified admin (two-step code
 entered) see every alert, including the ones a rescuer sent to citizens and
 rescuers only. Before it, those alerts never showed on the admin screen, and
@@ -749,10 +760,19 @@ screen keeps an *Open in Google Maps* fallback.
 
 **Also built on navigation:**
 
-- *Go to the nearest safe evacuation center* (citizen home screen) times every open
-  center by road in one request, skips centers that can only be reached through a
-  hazard, prefers centers with free space, and starts navigation. The nearest-centers
-  list shows these road times ("6 min by road") instead of straight-line distance.
+- *Find an evacuation center* (citizen home screen) takes the person's location
+  (asking for it first if needed, then carrying on by itself), sorts the open
+  centers by straight-line distance from it, and opens the route screen for the
+  nearest one that has a road route avoiding verified closures and high-risk
+  zones, with the road distance and time ("Nearest open center: …, 950 m and
+  about 5 min by road"). Closed and full centers, ones whose recorded headcount
+  leaves no room for the household and, when wheelchair access is needed, ones
+  marked as limited access are left out; a center whose capacity nobody has
+  recorded is not, and the route screen says so. If the nearest one cannot be
+  reached safely, the next is tried (up to 8). With no location, or if the route
+  planner cannot be reached, no route or distance is shown; a message says why.
+  During navigation the route is worked out again when the person leaves it.
+  The nearest-centers list shows road times ("6 min by road").
 - *Hazard ahead*: medium-risk zones and unverified reports the route passes are
   announced on screen and by voice shortly before reaching them.
 - *Report while navigating* (citizens): one tap reports a blocked road, flooding,
@@ -1488,9 +1508,17 @@ What changes for the people running LIGTAS (details in
   of the same incident so it counts once in the hotspot history.
 - **Documented hazard history:** in Admin → Map, *Show historical hotspots* opens
   the **Documented hazard history** list. Each place and incident needs a
-  source with an https link and a past date. Macaiban Bridge (Pasong Tumana) and
-  the Bypass Road section have no pin yet. Residents do not see them until an
-  admin checks the spot and uses *Place pin on map*.
+  source with an https link and a past date. Macaiban Bridge (Pasong Tumana) gets
+  the LIGTAS team's pin from `20261211190000_confirmed_center_pins.sql`.
+  `20261211200000_hazard_hotspot_coordinates.sql` applies the team's coordinate
+  verification list: Macaiban Road (R. Mercado Street junction), Sitio Gulod II,
+  the Bypass Road (placed at DPWH post K0032, inside the flooded stretch), and
+  the DPWH kilometre posts named in the 2020 reports for Bagbaguin (K0031) and
+  Sitio Partida (K0042); the other places keep their barangay reference points,
+  with notes on what still needs a local check. These are past incidents only:
+  they never change routes or alerts. The same documented places can be
+  shown on the live Admin and Rescuer maps with the *Historical hazard hotspots*
+  switch in the map key.
 - **Marked safe:** on the admin Dashboard, tapping *Marked safe (3 days)* opens
   who marked safe in the last 3 days: name, barangay and time, with a search and
   a count per barangay. It also lists people in an SOS sent for them whose "the

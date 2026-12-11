@@ -92,15 +92,20 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
 
 `src/lib/evacuation.js`.
 
-- A center qualifies only if it is:
-  - open;
-  - pinned on the map;
-  - has a recorded headcount;
-  - has space for the household at the low end of its capacity;
-  - wheelchair accessible, when the household needs it.
-- Centers with documented capacity are preferred over estimated ones.
-- Up to 12 of the nearest qualifying centers (straight line) are then timed by road. A center inside a verified hazard or closure gets no travel time. The fastest reachable one is offered.
-- Closed, full, unknown-capacity and unreachable centers stay in the directory, with the reason, but are never recommended.
+- `centerSuitability` leaves out a center that is:
+  - closed or has no pin;
+  - full;
+  - left with too little room for the household by its recorded headcount;
+  - marked as limited access, when the household needs wheelchair access (accessible centers then come first).
+- A capacity or headcount nobody has recorded does not rule a center out. The route screen says the capacity is not confirmed.
+- `nearestCenters` sorts the rest by straight-line (haversine) distance from the person's coordinates and drops any inside a verified closure or high-risk zone.
+- `findReachableCenter` asks the route planner for a road route to each, nearest first (up to 8), with the hazard areas to avoid. The first route that passes `assessRoute` is used.
+  - "No route" and "no road nearby" move on to the next center.
+  - Any other error (offline, planner down) stops the search and the citizen gets a message, never a guessed route.
+- The dashboard opens the route screen for that center with "Nearest open center: {name}, {distance} and about {time} by road" (the route's own figures). Without a location it asks for one and carries on once the first fix arrives. A refused location ends the wait.
+- In navigation the route is worked out again when the person leaves it (3 fixes over 10 s, at most every 20 s) or a new hazard blocks it.
+- Up to 12 of the nearest centers are timed by road in the background for the directory list only ("6 min by road").
+- Closed, full and unreachable centers stay in the directory, with the reason, but are never recommended.
 
 ## Hazard-aware routing
 
@@ -140,8 +145,16 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
   - One incident reported by several outlets is one row with several sources. The same description on the same day at the same place is refused.
 - **Seed:** the "Santa Maria, Bulacan Historical Hazard Hotspot Inventory" (10 Dec 2026), Tables 1 and 2, as written.
   - 14 places and 29 incidents.
-  - 12 places use PhilAtlas barangay reference points (`approximate`).
-  - Macaiban Bridge / Pasong Tumana and the Bypass Road section have no checked coordinate, stay `unplaced`, and are not shown until an admin places their pin.
+  - Macaiban Bridge / Pasong Tumana gets the LIGTAS team's pin (14.817760993, 120.975217094, `exact`) from `20261211190000_confirmed_center_pins.sql`, about 10 m from the bridge deck point in the team's coordinate verification list.
+  - `20261211200000_hazard_hotspot_coordinates.sql` applies that list:
+    - Macaiban Road: the R. Mercado Street junction (`approximate`);
+    - Sitio Gulod II: the Lupang Pangarap landmark (`approximate`);
+    - Bagbaguin road section and Sitio Partida: the DPWH kilometre posts the 2020 reports name, K0031 and K0042 (`exact`);
+    - Bypass Road: placed at DPWH post K0032 inside the flooded stretch (`approximate`), with the stretch's estimated ends in its note;
+    - the other 8 keep their PhilAtlas barangay reference points (`approximate`), with notes on what still needs a local check.
+  - Every pin is inside the town outline; the update skips any pin an admin has moved.
+  - These are past incidents: nothing in routing, alerts or household risk reads them.
+  - The live Admin and Rescuer maps have a *Historical hazard hotspots* switch (off by default) that draws the same public places and flood squares (`usePublicHazardHistory` in `HazardHistoryKey.jsx`).
   - Table 3 (no location) is not stored.
 - **Reading:**
   - `public_hazard_history()` (guests and residents) returns placed, visible places with their incidents and no admin fields.

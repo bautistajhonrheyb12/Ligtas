@@ -36,6 +36,8 @@ import {
 import {
   createLigtasMap,
   drawEvacuationCenters,
+  drawFloodHistory,
+  drawHazardHistory,
   staffCenterLabels,
   drawMapPoints,
   drawReports,
@@ -44,6 +46,7 @@ import {
   removeLigtasMap,
   watchMapSize,
 } from '../lib/map.js'
+import { historyLegendGroup, usePublicHazardHistory } from '../components/HazardHistoryKey.jsx'
 import {
   CountUp,
   Icon,
@@ -136,7 +139,10 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
   // Centers on their own layer, regrouped as the zoom changes (lib/map.js).
   const centersLayerRef = useRef(null)
   const drawCentersRef = useRef(() => {})
-  const [shown, setShown] = useState({ hazards: true, centers: true })
+  // Historical hazard hotspots (past floods), as on the residents' map; off
+  // until switched on in the map key.
+  const [shown, setShown] = useState({ hazards: true, centers: true, history: false })
+  const pastHazards = usePublicHazardHistory(shown.history)
   const userLayerRef = useRef(null)
   const fittedCountRef = useRef(0)
   const userMovedRef = useRef(false)
@@ -169,6 +175,10 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
+    if (shown.history && pastHazards) {
+      drawFloodHistory(layer, pastHazards.squares, { t })
+      drawHazardHistory(layer, pastHazards.sites, { t, lang })
+    }
     if (shown.hazards) drawMapPoints(layer, points, { lang })
     drawReports(layer, reports, { selectedId, onSelect: (report) => onSelectRef.current?.(report), lang })
     drawCentersRef.current = () => {
@@ -184,7 +194,7 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
       fitToContent(map, frame)
       fittedCountRef.current = frame.length
     }
-  }, [reports, points, centers, selectedId, lang, shown.hazards, shown.centers])
+  }, [reports, points, centers, selectedId, lang, shown.hazards, shown.centers, shown.history, pastHazards])
 
   // The selected call is brought into view where the call details do not
   // cover it: above them on phones, beside them on wider screens.
@@ -219,10 +229,11 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     {children}
     <MapLegend
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
-      groups={staffLegend(t, { reports, myPosition, points, centers, rescuer: true })}
+      groups={[...staffLegend(t, { reports, myPosition, points, centers, rescuer: true }), shown.history && pastHazards && historyLegendGroup(t, pastHazards)].filter(Boolean)}
       layers={[
         { id: 'hazards', label: t('legendShowHazards'), on: shown.hazards, onToggle: (on) => setShown((current) => ({ ...current, hazards: on })) },
         { id: 'centers', label: t('legendShowCenters'), on: shown.centers, onToggle: (on) => setShown((current) => ({ ...current, centers: on })) },
+        { id: 'history', label: t('historyTitle'), on: shown.history, onToggle: (on) => setShown((current) => ({ ...current, history: on })) },
       ]}
     />
   </section>

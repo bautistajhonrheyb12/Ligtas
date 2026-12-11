@@ -3,6 +3,7 @@ import { compressPhoto } from './photo.js'
 import { currentLanguage, translate } from './i18n.js'
 import { deviceCode } from './device.js'
 import { isNetworkError, setHealthProbe, trackedFetch } from './connection.js'
+import { clearSavedCopies, noteSavedCopy } from './savedCopy.js'
 
 export { isNetworkError } from './connection.js'
 
@@ -144,22 +145,32 @@ export function clearCachedData() {
   } catch {
     // Storage unavailable: nothing was cached.
   }
+  clearSavedCopies()
 }
 
+// A saved copy is noted (lib/savedCopy.js) so the screen can say it is one,
+// and from when; a fresh answer clears the note.
 async function withOfflineCache(key, load) {
   // No connection: show what was saved at once. Each request would otherwise
   // be retried for several seconds before failing.
   if (isOffline()) {
     const saved = readCache(key)
-    if (saved) return saved.data
+    if (saved) {
+      noteSavedCopy(key, saved.savedAt)
+      return saved.data
+    }
   }
   try {
     const data = await load()
     writeCache(key, data)
+    noteSavedCopy(key, null)
     return data
   } catch (error) {
     const cached = readCache(key)
-    if (cached && isNetworkError(error)) return cached.data
+    if (cached && isNetworkError(error)) {
+      noteSavedCopy(key, cached.savedAt)
+      return cached.data
+    }
     throw error
   }
 }

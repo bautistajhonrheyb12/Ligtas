@@ -146,6 +146,32 @@ The current status of every audit item, with evidence and remaining dependencies
   - the earlier evacuation, situation and history browser checks still pass;
   - lint 0, translation check 0 missing, build ok.
 
+## Fix: nearest evacuation center routing, 11 Dec 2026 (built and checked locally, not yet live)
+
+- The owner's brief "Fix Nearest Evacuation Center Routing and Remove Unnecessary Location Messages", with the team's EVACUATION-CENTERS_RE-CHECKED.pdf and a pin for the Macaiban Bridge. Done before the rest of §30/§31.
+- Cause: "Find an evacuation center" only considered centers with a recorded headcount. When the brief came in, no center had one, so every search ended with "No suitable center…". After headcounts were recorded, the choice was still the fastest by road among those few centers, not the nearest open one.
+- App:
+  - `evacuation.js`: nearest open center by the person's coordinates (haversine), then the first with a road route avoiding verified closures and high-risk zones (up to 8). A capacity nobody has recorded no longer rules a center out; full, closed, too-small and limited-access (when needed) centers still do.
+  - Citizen dashboard: one tap opens the route screen with "Nearest open center: {name}, {distance} and about {time} by road". Without a location it asks for one and carries on by itself. A refused location or a route planner that cannot be reached shows a message and no route.
+  - The pin-status lines ("Pin not yet checked on site", "Location not yet verified…") are removed from the citizen directory, center panels and route notice. Admins still see the status in *Centers*.
+  - Admin and Rescuer maps: *Historical hazard hotspots* switch in the map key (same public places and flood squares as the citizen map).
+- `20261211190000_confirmed_center_pins.sql` (not applied yet):
+  - 25 pins moved to the PDF's coordinates and marked checked;
+  - 6 centers get a note for an admin (Caysio, San Jose Patag ×2, Manggahan ×2);
+  - the Macaiban Bridge is placed at 14.817760993, 120.975217094;
+  - guarded on the live coordinates (read-only check: each of the 32 updates matches exactly one live row).
+- Hazard hotspot coordinates (the team's "Hazard Hotspot Coordinate Verification" list, past incidents only), `20261211200000_hazard_hotspot_coordinates.sql` (not applied yet):
+  - Bypass Road placed at DPWH post K0032 (approximate, estimated stretch ends in the note);
+  - Macaiban Road and Sitio Gulod II moved to named landmarks (approximate);
+  - Bagbaguin road section and Sitio Partida moved to the DPWH posts the 2020 reports name (exact);
+  - 8 barangay reference points kept, with the list's notes;
+  - guarded on the live values (read-only check: each update matches one row; all points inside Santa Maria). Incidents and sources unchanged.
+- Checks:
+  - database 1,125/1,125, including 9 center-pin and 11 hotspot-coordinate checks;
+  - unit 24/24;
+  - browser checks with test data, 390 px and 1280 px: nearest chosen, route from the person to the pin, rerouting after leaving the route, no removed messages, refused location, planner down, Macaiban on the admin and rescuer maps;
+  - lint 0, translation check 0 missing, build ok.
+
 ## Verification and next task
 
 - Application directory is `LIGTAS/`. Start with `npm run build` there. Keep development, testing, notification sinks, and restores isolated from live operations.

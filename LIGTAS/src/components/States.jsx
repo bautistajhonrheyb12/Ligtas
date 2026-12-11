@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { Icon, useOnlineStatus } from '../lib/ui.jsx'
 import { isNetworkError, onRealtimeHealth, realtimeHealth } from '../lib/supabase.js'
 import { onRequestHealth, requestHealth } from '../lib/connection.js'
+import { onSavedCopies, savedCopyOf, savedTimeLabel } from '../lib/savedCopy.js'
+import { rescueHotline } from '../lib/hotlines.js'
 
 // The shared connection, empty and error states, so every screen shows them
 // the same way (loading uses LoadingCards in lib/ui.jsx; going offline shows
@@ -75,6 +77,34 @@ export function ConnectionStatus({ text, lastUpdated, as: Tag = 'span', classNam
     <Tag class={`ops-updated conn-status is-${state}${className ? ` ${className}` : ''}`}><i aria-hidden="true" /> {label}</Tag>
     <span class="sr-only" role="status">{announcement}</span>
   </>
+}
+
+// When lists on screen are the copy saved on this phone because the server
+// could not be reached: { at } (when saved; null if unknown), else null.
+// prefixes: the start of each list's saved key (lib/supabase.js), e.g. 'alerts:'.
+export function useSavedCopy(prefixes) {
+  const read = () => savedCopyOf(prefixes)
+  const [copy, setCopy] = useState(read)
+  const key = prefixes.join('|')
+  useEffect(() => {
+    setCopy(read())
+    return onSavedCopies(() => setCopy(read()))
+  }, [key])
+  return copy
+}
+
+// Says the information on screen is a saved copy, from when, and that it may
+// have changed; with the rescue number (call: false hides it, for staff).
+export function SavedCopyNotice({ copy, text, lang, call = true }) {
+  if (!copy) return null
+  return <div class="saved-copy-notice" role="status">
+    <Icon name="clock" size={17} />
+    <div>
+      <strong>{text('savedCopyTitle')}</strong>
+      <p>{copy.at ? text('savedCopyText', { time: savedTimeLabel(copy.at, lang) }) : text('savedCopyTextNoTime')}</p>
+      {call && <a href={`tel:${rescueHotline.number}`}><Icon name="phone" size={14} /> {text('savedCopyCall', { name: rescueHotline.name, number: rescueHotline.display })}</a>}
+    </div>
+  </div>
 }
 
 // A list or panel that could not be loaded, with a way to try again. Network

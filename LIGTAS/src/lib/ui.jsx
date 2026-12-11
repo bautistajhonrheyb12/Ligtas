@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Icon, iconHtml } from './icons.jsx'
-import { translate } from './i18n.js'
+import { currentLanguage, translate } from './i18n.js'
 
 export function toAlertView(alert) {
   const accent = alert.severity === 'High' ? 'red' : alert.severity === 'Moderate' ? 'yellow' : 'blue'
@@ -328,10 +328,9 @@ export async function getCurrentPosition() {
   }
 }
 
+// In the language the person chose (it was English only before).
 function locationErrorMessage(error) {
-  return error.code === error.PERMISSION_DENIED
-    ? 'Location permission was denied. Allow location access in your browser settings.'
-    : 'Could not get your location. Move to an open area and try again.'
+  return translate(currentLanguage(), error.code === error.PERMISSION_DENIED ? 'locDenied' : 'locUnavailable')
 }
 
 // Follows the device's location so people always see themselves on the map.

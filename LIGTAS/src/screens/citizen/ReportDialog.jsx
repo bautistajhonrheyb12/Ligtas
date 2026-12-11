@@ -236,7 +236,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
       {!limit && <>
       <p class="incident-report-prompt">{t('reportPrompt')}</p>
       {!hasPhone &&<p class="report-phone-hint"><Icon name="phone" size={15} /><span>{t('phoneHint')}</span><button type="button" onClick={onAddPhone}>{t('addPhone')}</button></p>}
-      <div class="report-type-grid" role="group" aria-label="Incident type">
+      <div class="report-type-grid" role="group" aria-label={t('reportTypeGroup')}>
         {REPORT_CATEGORIES.map((type) => {
           const style = reportTypeStyle(type)
           const name = bilingualReportType(type)

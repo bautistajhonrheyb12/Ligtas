@@ -1,8 +1,25 @@
+import { useEffect, useState } from 'preact/hooks'
 import { HAZARD_GROUPS, HAZARD_GROUP_STYLE, filterOptions, hazardGroup } from '../lib/hazardHistory.js'
+import { getPublicFloodHistory, getPublicHazardHistory } from '../lib/supabase.js'
 import { FLOOD_HISTORY_FILL, FLOOD_HISTORY_STROKE } from '../lib/map.js'
 import { iconHtml } from '../lib/icons.jsx'
 
 export const NO_HISTORY_FILTERS = { type: '', barangay: '', year: '', verification: '' }
+
+// The historical hazard hotspots every map can show: documented past
+// incidents (pins) and LIGTAS's verified flood reports (squares), read once
+// the layer is first switched on. { sites, squares } or null until then.
+export function usePublicHazardHistory(on) {
+  const [history, setHistory] = useState(null)
+  useEffect(() => {
+    if (!on || history) return undefined
+    let alive = true
+    Promise.all([getPublicHazardHistory().catch(() => []), getPublicFloodHistory().catch(() => [])])
+      .then(([sites, squares]) => { if (alive) setHistory({ sites, squares }) })
+    return () => { alive = false }
+  }, [on])
+  return history
+}
 export const hasHistoryFilter = (filters) => Object.values(filters ?? {}).some(Boolean)
 
 const marker = (group, precision) => {

@@ -16,7 +16,6 @@ import {
   facilityTypeLabel,
   googleMapsUrl,
   hasPin,
-  locationStatusOf,
 } from '../lib/centers.js'
 
 // Evacuation centers for residents: an honest one-line capacity, the official
@@ -46,7 +45,6 @@ export function centerMapLabels(t, lang) {
     type: (type) => facilityTypeLabel(type, lang),
     availability: (center, load) => t(centerAvailabilityKey(center, load)),
     capacity: (center) => capacityLine(center, t),
-    unconfirmedPin: t('locUnconfirmed'),
   }
 }
 
@@ -69,7 +67,6 @@ function CapacityDetail({ center, t }) {
 export function CenterDetails({ center, t, lang }) {
   const kind = classificationOf(center)
   const numbers = contactNumbers(center)
-  const location = locationStatusOf(center)
   const address = addressParts(center)
   const mapsUrl = googleMapsUrl(center)
   return <dl class="center-details">
@@ -77,10 +74,8 @@ export function CenterDetails({ center, t, lang }) {
     {center.facility_type && <div><dt>{t('detailType')}</dt><dd>{facilityTypeLabel(center.facility_type, lang)}</dd></div>}
     {center.barangay && <div><dt>{t('detailBarangay')}</dt><dd>{center.barangay}</dd></div>}
     <div><dt>{t('detailAddress')}</dt><dd><span>{address.text}</span>{address.plusCode && <small>{t('plusCode')}: <b class="center-plus-code">{address.plusCode}</b></small>}</dd></div>
-    <div><dt>{t('detailCoordinates')}</dt><dd>{hasPin(center)
-      ? <><span>{center.latitude.toFixed(5)}, {center.longitude.toFixed(5)}</span><small>{location === 'confirmed' ? t('locConfirmed') : t('locUnconfirmed')}</small></>
-      : <small>{t('locUnknown')}</small>}
-      {mapsUrl && <a class="center-maps-link" href={mapsUrl} target="_blank" rel="noreferrer"><Icon name="external" size={13} /> {t('openInGoogleMaps')}</a>}</dd></div>
+    {(hasPin(center) || mapsUrl) && <div><dt>{t('detailCoordinates')}</dt><dd>{hasPin(center) && <span>{center.latitude.toFixed(5)}, {center.longitude.toFixed(5)}</span>}
+      {mapsUrl && <a class="center-maps-link" href={mapsUrl} target="_blank" rel="noreferrer"><Icon name="external" size={13} /> {t('openInGoogleMaps')}</a>}</dd></div>}
     <div><dt>{t('detailCapacity')}</dt><dd><CapacityDetail center={center} t={t} /></dd></div>
     <div><dt>{t('detailHeadcount')}</dt><dd><span>{capacityLine(center, t)}</span><small>{center.occupancy_updated_at
       ? t('headcountUpdated', { time: new Date(center.occupancy_updated_at).toLocaleString(lang === 'tl' ? 'fil-PH' : 'en-PH') }) : t('headcountTimeUnknown')}</small></dd></div>

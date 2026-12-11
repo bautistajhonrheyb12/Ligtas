@@ -5,9 +5,8 @@ import { centerMapLabels } from '../../components/CentersDirectory.jsx'
 import { canNavigateToCenter } from '../../lib/centers.js'
 import { MapLegend, SAMPLES, placeGroups } from '../../components/MapLegend.jsx'
 import { freshnessText, initialsOf } from './SosTracking.jsx'
-import { getPublicFloodHistory, getPublicHazardHistory } from '../../lib/supabase.js'
 import { filterSites } from '../../lib/hazardHistory.js'
-import { HistoryFilters, NO_HISTORY_FILTERS, hasHistoryFilter, historyLegendGroup } from '../../components/HazardHistoryKey.jsx'
+import { HistoryFilters, NO_HISTORY_FILTERS, hasHistoryFilter, historyLegendGroup, usePublicHazardHistory } from '../../components/HazardHistoryKey.jsx'
 import {
   AREA_EDGE,
   createLigtasMap,
@@ -108,15 +107,8 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
   // on: documented past incidents (pins) and LIGTAS's own verified flood
   // reports (squares). A record of the past, never a live hazard.
   const [shown, setShown] = useState({ hazards: true, centers: true, publicIncidents: true, history: false })
-  const [history, setHistory] = useState(null)
+  const history = usePublicHazardHistory(shown.history)
   const [historyFilters, setHistoryFilters] = useState(NO_HISTORY_FILTERS)
-  useEffect(() => {
-    if (!shown.history || history) return undefined
-    let alive = true
-    Promise.all([getPublicHazardHistory().catch(() => []), getPublicFloodHistory().catch(() => [])])
-      .then(([sites, squares]) => { if (alive) setHistory({ sites, squares }) })
-    return () => { alive = false }
-  }, [shown.history])
   const historyFiltered = hasHistoryFilter(historyFilters)
   const historySites = history ? filterSites(history.sites, historyFilters) : []
   const userLayerRef = useRef(null)

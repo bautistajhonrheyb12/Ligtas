@@ -8,7 +8,9 @@
    Left as they are, on purpose:
    - .citizen-sheet-handle: full width and 26 px tall (above the
      24 px minimum). A bigger tap area would reach over SOS.
-   - .chart-column: chart bars, sized by the data.
+   - .chart-column: chart bars, sized by the data. They only show a
+     tooltip; the same numbers are in each chart's "Show as table".
+   - Map pins: their size and place show the data (WCAG 2.5.8 "essential").
    - Links inside sentences, and Google's own sign-in button.
    ========================================================== */
 
@@ -80,7 +82,10 @@
   .auth-legal a,
   .admin-report-location a,
   .center-facts a,
-  .signup-link {
+  .signup-link,
+  .quick-access-open,
+  .admin-center-capacity > .inline-link,
+  .center-compose-grid > .inline-link {
     display: inline-flex;
     align-items: center;
     min-height: 44px !important;

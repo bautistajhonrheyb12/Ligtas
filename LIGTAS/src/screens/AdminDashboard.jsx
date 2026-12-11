@@ -141,6 +141,9 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [reportsLoading, setReportsLoading] = useState(true)
   // A list that could not be loaded: shown with Try again instead of as empty.
   const [reportsLoadError, setReportsLoadError] = useState(null)
+  // When the reports last arrived from the server: the header says it while
+  // offline or while the server is not answering.
+  const [lastUpdated, setLastUpdated] = useState(null)
   const [reportFilter, setReportFilter] = useState('All')
   const [updatingReportId, setUpdatingReportId] = useState(null)
   const [allAlerts, setAlerts] = useState([])
@@ -199,7 +202,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   }
 
   const loadReports = () => getIncidentReports()
-    .then((data) => { setReports(data); setReportsLoadError(null) })
+    .then((data) => { setReports(data); setReportsLoadError(null); setLastUpdated(new Date()) })
     .catch((error) => setReportsLoadError(error))
     .finally(() => setReportsLoading(false))
   const loadAlerts = () => getAlerts()
@@ -679,7 +682,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     <section class="ops-heading admin-page-heading" id="admin-home">
       <div><span class="ops-eyebrow">{t('adCommunityOps')}</span><h1>{t('adPageTitles')[activeTab]}</h1><p>{t('adPageDescriptions')[activeTab]}</p></div>
       <div class="admin-heading-actions">
-        <ConnectionStatus text={t} />
+        <ConnectionStatus text={t} lastUpdated={lastUpdated} />
         {activeTab === 'dashboard' && <button type="button" class="admin-send-alert" onClick={() => { selectAdminTab('alerts'); setIsAlertFormOpen(true) }}><Icon name="plus" size={16} /> {t('adSendAlert')}</button>}
       </div>
     </section>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { supabase } from './supabase.js'
 import { isIos, isStandalone } from './install.js'
+import { currentLanguage, translate } from './i18n.js'
 
 // Push notifications: alerts and report updates that reach this phone even
 // when LIGTAS is closed. The phone's browser makes a push subscription; it is
@@ -125,7 +126,7 @@ export async function refreshPush() {
 export async function enablePush(language) {
   setState({ error: '' })
   const reg = await registration()
-  if (!reg) throw new Error('This browser cannot show notifications.')
+  if (!reg) throw new Error(translate(currentLanguage(), 'pushUnsupported'))
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') {
     await refreshPush()
@@ -182,7 +183,7 @@ export async function syncPush(language) {
 // Asks the server to send a test notification to this person's phones.
 export async function sendTestPush() {
   const { data, error } = await supabase.functions.invoke('send-push', { body: { type: 'test' } })
-  if (error) throw new Error('Could not send a test. Check your connection and try again.')
+  if (error) throw new Error(translate(currentLanguage(), 'pushTestFailed'))
   return data?.sent ?? 0
 }
 

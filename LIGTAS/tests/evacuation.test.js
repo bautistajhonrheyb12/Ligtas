@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canNavigateToCenter, centerAvailabilityKey, centerLoad } from '../src/lib/centers.js'
-import { centerSuitability, findReachableCenter, rankReachableCenters, travelTimesToCenters } from '../src/lib/evacuation.js'
+import { centerSuitability, findReachableCenter, nearestCenters, travelTimesToCenters } from '../src/lib/evacuation.js'
 import { assessRoute, avoidAreas, hazardZones } from '../src/lib/hazards.js'
 
 const now = Date.parse('2026-12-10T08:00:00.000Z')
@@ -24,19 +24,58 @@ test('center availability distinguishes documented, estimated, unknown, full and
   assert.equal(centerAvailabilityKey(makeCenter('estimated', { capacity_status: 'estimated', capacity_max: 125 })), 'capAvailableEstimated')
 })
 
-test('recommendation prioritizes documented headcounts and checks group size and accessibility', () => {
-  const estimated = makeCenter('estimate', { capacity_status: 'estimated', capacity_max: 150, occupants: 97, accessibility_status: 'wheelchair_accessible' })
-  const documented = makeCenter('documented', { accessibility_status: 'wheelchair_accessible' })
-  const full = makeCenter('full', { occupants: 101 })
-  const closed = makeCenter('closed', { is_open: false })
-  const unknown = makeCenter('unknown', { capacity: null, capacity_status: 'unverified' })
-  const unrecorded = makeCenter('undated', { occupancy_updated_at: null })
-  const centers = [estimated, documented, full, closed, unknown, unrecorded]
-  const times = new Map(centers.map((center, i) => [center.id, { timeS: i * 60, distanceM: i * 500 }]))
-  assert.deepEqual(rankReachableCenters(centers, times, { householdSize: 2, needsAccessible: true }), [documented, estimated])
-  assert.deepEqual(rankReachableCenters(centers, times, { householdSize: 4, needsAccessible: true }), [documented])
-  assert.deepEqual(rankReachableCenters(centers.slice(2), times), [])
-  assert.equal(centerSuitability(makeCenter('inaccessible'), { needsAccessible: true }), null)
+test('the nearest open center comes first; an unknown capacity or headcount does not rule it out', () => {
+  const origin = [14.85, 120.99]
+  const far = makeCenter('far', { latitude: 14.86 })
+  const near = makeCenter('near', { latitude: 14.852, capacity: null, capacity_status: 'unverified', occupancy_updated_at: null })
+  const middle = makeCenter('middle', { latitude: 14.855, occupancy_updated_at: null })
+  const full = makeCenter('full', { latitude: 14.8505, occupants: 101 })
+  const closed = makeCenter('closed', { latitude: 14.8501, is_open: false })
+  const unpinned = makeCenter('unpinned', { latitude: null, longitude: null })
+  // The database order is not the order of distance.
+  const ranked = nearestCenters(origin, [far, full, closed, unpinned, middle, near])
+  assert.deepEqual(ranked.map((center) => center.id), ['near', 'middle', 'far'])
+  assert.ok(ranked[0].distanceM > 200 && ranked[0].distanceM < 245, String(ranked[0].distanceM))
+  assert.equal(centerSuitability(unpinned), null)
+  assert.equal(centerSuitability(closed), null)
+  assert.equal(centerSuitability(full), null)
+})
+
+test('a recorded headcount with too little room, limited access and hazard zones leave a center out', () => {
+  const origin = [14.85, 120.99]
+  const far = makeCenter('far', { latitude: 14.86 })
+  const tight = makeCenter('tight', { latitude: 14.8502, occupants: 98 })
+  assert.deepEqual(nearestCenters(origin, [tight, far], [], { householdSize: 3 }).map((center) => center.id), ['far'])
+  assert.deepEqual(nearestCenters(origin, [tight, far], [], { householdSize: 2 }).map((center) => center.id), ['tight', 'far'])
+  // Wheelchair access needed: recorded accessible first, unknown next, limited never.
+  const unknown = makeCenter('unknown', { latitude: 14.852 })
+  const accessible = makeCenter('accessible', { latitude: 14.86, accessibility_status: 'wheelchair_accessible' })
+  const limited = makeCenter('limited', { latitude: 14.851, accessibility_status: 'limited' })
+  assert.deepEqual(nearestCenters(origin, [unknown, limited, accessible], [], { needsAccessible: true }).map((center) => center.id), ['accessible', 'unknown'])
+  assert.deepEqual(nearestCenters(origin, [unknown, limited, accessible]).map((center) => center.id), ['limited', 'unknown', 'accessible'])
+  // A center inside a closure is not offered; a caution area does not matter.
+  const zone = { id: 'z', kind: 'closure', lat: 14.852, lng: 120.99, radiusM: 50 }
+  assert.deepEqual(nearestCenters(origin, [unknown, far], [zone]).map((center) => center.id), ['far'])
+  assert.deepEqual(nearestCenters(origin, [unknown, far], [{ ...zone, kind: 'caution' }]).map((center) => center.id), ['unknown', 'far'])
+})
+
+test('the route goes from the person to the nearest center; one with no road route is skipped for the next', async (t) => {
+  const origin = [14.848, 120.99]
+  const nearest = makeCenter('nearest', { latitude: 14.851 })
+  const next = makeCenter('next', { latitude: 14.856, occupancy_updated_at: null })
+  const asked = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const request = JSON.parse(options.body)
+    asked.push(request.locations.map((point) => [point.lat, point.lon]))
+    const [, end] = request.locations
+    if (end.lat === nearest.latitude) return Response.json({ error_code: 442, error: 'No path could be found' }, { status: 400 })
+    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 300, length: 1.2 } } })
+  })
+  const found = await findReachableCenter({ origin, centers: [next, nearest], zones: [], needs: {} })
+  assert.equal(found.center.id, 'next')
+  assert.deepEqual(asked, [[origin, [nearest.latitude, nearest.longitude]], [origin, [next.latitude, next.longitude]]])
+  assert.equal(found.route.distanceM, 1200)
+  assert.equal(found.route.timeS, 300)
 })
 
 test('only current public road hazards add blocking zones and public cells receive a buffer', () => {
@@ -99,5 +138,5 @@ test('a route service response crossing a known hazard cannot become a recommend
   const input = { origin, centers: [center, full], zones }
   const travelTimes = await travelTimesToCenters(input)
   assert.deepEqual([...travelTimes.keys()], [center.id])
-  assert.equal(await findReachableCenter({ ...input, travelTimes }), null)
+  assert.equal(await findReachableCenter(input), null)
 })

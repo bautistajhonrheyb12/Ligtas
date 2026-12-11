@@ -1,16 +1,21 @@
 // Phone photos are often 3–8 MB. Resizing to 1600 px before upload keeps them
 // sharp enough for responders while sending far less over mobile data, and
 // turns formats the storage bucket does not accept (such as HEIC) into JPEG.
+import { currentLanguage, translate } from './i18n.js'
+
 const MAX_SIDE = 1600
 const QUALITY = 0.82
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+
+// Messages in the language the person chose.
+const say = (key) => translate(currentLanguage(), key)
 
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
     const image = new Image()
     image.onload = () => { URL.revokeObjectURL(url); resolve(image) }
-    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('This photo format is not supported. Choose a JPEG or PNG photo.')) }
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error(say('photoUnsupported'))) }
     image.src = url
   })
 }
@@ -43,10 +48,10 @@ export const MAX_AVATAR_SOURCE_BYTES = 20 * 1024 * 1024
 
 // Opens a chosen file for cropping. Checks it is a picture of a sensible size.
 export async function openAvatarSource(file) {
-  if (!file.type.startsWith('image/')) throw new Error('This file is not a picture. Choose a JPEG or PNG photo.')
-  if (file.size > MAX_AVATAR_SOURCE_BYTES) throw new Error('This photo is too large (over 20 MB). Choose a smaller one.')
+  if (!file.type.startsWith('image/')) throw new Error(say('photoNotImage'))
+  if (file.size > MAX_AVATAR_SOURCE_BYTES) throw new Error(say('avatarTooLarge'))
   const image = await loadImage(file)
-  if (!image.naturalWidth || !image.naturalHeight) throw new Error('This photo could not be read. Choose another one.')
+  if (!image.naturalWidth || !image.naturalHeight) throw new Error(say('photoUnreadable'))
   return image
 }
 
@@ -63,6 +68,6 @@ export async function cropAvatar(image, { cx, cy, zoom }) {
   context.imageSmoothingQuality = 'high'
   context.drawImage(image, cx - side / 2, cy - side / 2, side, side, 0, 0, AVATAR_SIDE, AVATAR_SIDE)
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
-  if (!blob) throw new Error('This photo could not be prepared. Choose another one.')
+  if (!blob) throw new Error(say('photoNotPrepared'))
   return new File([blob], 'photo.jpg', { type: 'image/jpeg' })
 }

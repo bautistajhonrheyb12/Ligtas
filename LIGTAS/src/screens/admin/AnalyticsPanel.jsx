@@ -97,21 +97,20 @@ function ColumnChart({ title, subtitle, items, unitLabel = 'Day', lang }) {
       <div class="chart-grid" aria-hidden="true">
         {[max, max / 2, 0].map((tick) => <div key={tick}><span>{Math.round(tick).toLocaleString()}</span></div>)}
       </div>
-      <div class="chart-columns" style={{ '--count': items.length }}>
-        {items.map((item, index) => <button
-          type="button"
+      {/* The columns are a picture for pointing at; keyboard and screen-reader
+          users get every day's number from "Show as table" below, instead of
+          tabbing through up to 30 thin columns. */}
+      <div class="chart-columns" style={{ '--count': items.length }} aria-hidden="true">
+        {items.map((item, index) => <div
           class={`chart-column${active === index ? ' is-active' : ''}`}
           key={item.label}
-          aria-label={`${item.fullLabel}: ${translate(lang, item.value === 1 ? 'adReportCountOne' : 'adReportCountMany', { n: item.value })}`}
           onPointerEnter={() => setActive(index)}
-          onFocus={() => setActive(index)}
-          onBlur={() => setActive(null)}
         >
           <i style={{ height: `${item.value / max * 100}%` }} />
           {index === peak && item.value > 0 && <b class="chart-peak" style={{ bottom: `${item.value / max * 100}%` }}>{item.value}</b>}
           <span class="chart-axis-label" aria-hidden="true">{index % showEvery === 0 ? item.label : ''}</span>
-          {active === index && <span class="chart-tooltip" role="presentation"><strong>{item.value}</strong><small>{item.fullLabel}</small></span>}
-        </button>)}
+          {active === index && <span class="chart-tooltip"><strong>{item.value}</strong><small>{item.fullLabel}</small></span>}
+        </div>)}
       </div>
     </div>
     <DataTable caption={title} rows={{ label: unitLabel, items: items.map((item) => ({ label: item.fullLabel, value: item.value })) }} valueLabel={translate(lang, 'adReports')} lang={lang} />
@@ -131,7 +130,6 @@ export function BarList({ title, subtitle, items, empty, valueLabel = null, lang
         type="button"
         class={`bar-row${active === index ? ' is-active' : ''}`}
         key={item.label}
-        aria-label={`${item.label}: ${item.value}`}
         onPointerEnter={() => setActive(index)}
         onPointerLeave={() => setActive(null)}
         onFocus={() => setActive(index)}
