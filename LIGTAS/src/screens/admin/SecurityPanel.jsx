@@ -16,9 +16,6 @@ export function SecurityPanel({ flags, people, loading, error, onRetry, country,
     items: open.filter((flag) => flag.user_id === userId),
   }))
   const clearedCount = flags.length - open.length
-  // The database pauses ordinary reports after 3 open flags within a day.
-  const isPaused = (items) => items.filter((flag) => Date.now() - new Date(flag.created_at).getTime() < 86400000).length >= 3
-
   return <section class="admin-centers-panel admin-security-panel">
     <div class="queue-heading">
       <div><span class="ops-eyebrow">{t('adReportSafety')}</span><h2>{t('adFlaggedAccounts')}</h2></div>
@@ -51,10 +48,9 @@ export function SecurityPanel({ flags, people, loading, error, onRetry, country,
               <small>{flag.report_id ? t('adReportKept') : t('adReportBlocked')} · {timeAgo(flag.created_at, lang)}</small>
             </li>)}
           </ul>
-          {isPaused(items) && <p class="admin-security-paused"><Icon name="alert" size={14} /> {t('adPaused')}</p>}
           <ConfirmButton class="admin-security-clear" label={t('adClearFlagsLabel', { name })} onConfirm={() => onClear(userId)} ask={{
             title: t(items.length === 1 ? 'adClearFlagsTitleOne' : 'adClearFlagsTitleMany', { n: items.length, name }),
-            message: `${t('adClearFlagsText')} ${isPaused(items) ? t('adClearFlagsPaused') : t('adClearFlagsReviewed')}`,
+            message: t('adClearFlagsText'),
             confirmLabel: t('adClearFlags'),
             cancelLabel: t('cancel'),
             tone: 'warning',

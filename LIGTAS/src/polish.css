@@ -477,6 +477,24 @@ p.corroboration-note .ui-icon { color: var(--ui-green-text); }
 
 /* Account standing for admins (Security page) and on report cards */
 .standing-panel { margin-top: 18px; }
+.standing-review-queue { display: grid; gap: 10px; }
+.standing-review-queue h3, .standing-records-heading h3 { margin: 0; font-size: 1rem; }
+.standing-records-heading { margin-top: 20px; }
+.standing-review-card { min-width: 0; scroll-margin-top: 76px; }
+.standing-review-card:focus-visible, #standing-review-title:focus-visible { outline: 2px solid var(--ui-green-text); outline-offset: 3px; }
+.standing-review-flags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.standing-review-flags li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid rgb(var(--amber-88-line)); border-radius: 999px; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); font-size: 12px; font-weight: 800; }
+.standing-review-text { display: grid; gap: 4px; margin: 0; }
+.standing-review-text dt, .standing-review-card .standing-reason label { font-size: 13px; font-weight: 700; }
+.standing-review-text dd { margin: 0; padding: 8px 10px; border: 1px solid var(--ui-border-line); border-radius: 8px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.standing-review-text dd + dt { margin-top: 4px; }
+.standing-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.standing-review-card .standing-reason label { display: grid; gap: 4px; }
+.standing-review-card .standing-reason textarea { min-width: 0; }
+.standing-review-history ol { gap: 8px; }
+.standing-review-history li { padding-bottom: 8px; border-bottom: 1px solid var(--ui-border-line); }
+.standing-review-history li span { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.standing-review-history .standing-action { margin-top: 8px; }
 .standing-accounts { display: grid; gap: 12px; }
 .standing-account { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: rgb(var(--gray-100-bg)); }
 .standing-account-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

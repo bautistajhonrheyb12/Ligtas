@@ -660,7 +660,6 @@ span.capacity-chip.capacity-chip--closed { color: rgb(var(--green-51-text)); bac
 .admin-security-card li small { color: var(--ui-muted); font-size: var(--text-xs); }
 .admin-flag { justify-self: start; padding: 2px 8px; border-radius: 999px; color: rgb(var(--red-51-text)); background: rgb(var(--red-96-bg)); font-size: var(--text-xs); font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
 .admin-flag--foreign_network { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }
-.admin-security-paused { display: flex; align-items: center; gap: 6px; margin: 0; color: rgb(var(--red-51-text)); font-size: 12px; font-weight: 800; }
 .admin-security-clear {
   display: inline-flex;
   justify-self: end;

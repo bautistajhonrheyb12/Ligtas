@@ -112,7 +112,7 @@ function BackupTeams({ report, rows, rescuers, teamLabel, staffName, confirm, on
 // Where the top of the page content starts: below the header while it shows.
 const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getBoundingClientRect().bottom ?? 0)
 
-export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportIds, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
+export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportIds, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, standingReviewsById, onOpenStandingReview, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
   // Reports of the same incident by different people (lib/clusters.js).
   const groups = incidentGroups(reports.filter((report) => report.status !== 'Paused'))
   // One verification label per report (lib/verification.js).
@@ -389,7 +389,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         </label>}
         {/* Backup teams: only on an open SOS that has a lead team (null before the migration). */}
         {backups && report.report_type === 'SOS' && report.status === 'Verified' && report.assigned_to && <BackupTeams report={report} rows={backups.filter((row) => row.report_id === report.id)} rescuers={rescuers} teamLabel={teamLabel} staffName={staffName} confirm={confirm} onAdd={onAddBackup} onRemove={onRemoveBackup} lang={lang} />}
-        <ConfirmFalseReport report={report} isConfirmed={falseReportIds.has(report.id)} onConfirm={onConfirmFalse} lang={lang} />
+        <ConfirmFalseReport report={report} isConfirmed={falseReportIds.has(report.id)} onConfirm={onConfirmFalse} review={standingReviewsById?.get(report.id)} onOpenReview={onOpenStandingReview} lang={lang} />
         <PublishHazard key={report.id} report={report} integrity={integrity[report.id]} lang={lang} />
         <LinkDuplicate key={`duplicate:${report.id}`} report={report} reports={reports} lang={lang} />
         {report.report_type === 'SOS' && <SosOutcomeControls key={`outcome:${report.id}`} report={report} lang={lang} viewer="admin" onChanged={onRetry} />}

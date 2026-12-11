@@ -19,7 +19,7 @@ export function activeRestriction(standing) {
 }
 
 function statusText(restriction, t, lang) {
-  if (!restriction) return { tone: 'good', title: t('standingGoodTitle'), text: t('standingGoodText') }
+  if (!restriction) return { tone: 'good', title: t('standingGoodTitle') }
   if (restriction.level === 'warning') return { tone: 'warning', title: t('standingWarningTitle'), text: t('standingWarningText') }
   if (restriction.level === 'reports_paused') return { tone: 'paused', title: t('standingPausedTitle', { date: day(restriction.until, lang) }), text: t('standingPausedText') }
   if (restriction.level === 'review') return { tone: 'paused', title: t('standingReviewTitle'), text: t('standingReviewText') }
@@ -74,7 +74,7 @@ export function AccountStanding({ lang = 'en' }) {
       <Icon name={status.tone === 'good' ? 'check' : 'alert'} size={18} />
       <div>
         <strong>{status.title}</strong>
-        <p>{status.text}</p>
+        {status.text && <p>{status.text}</p>}
         <p class="standing-sos"><Icon name="sos" size={14} /> {t('standingSosAlways')} <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a></p>
       </div>
     </section>
@@ -88,7 +88,6 @@ export function AccountStanding({ lang = 'en' }) {
           {violation.revoked_at && <small>{t('standingRevoked', { reason: violation.revoke_reason ?? '' })}</small>}
         </li>)}
       </ol>
-      <p class="standing-note">{t('standingLevels', { pause: standing.settings?.pause_at ?? 2, days: standing.settings?.pause_days ?? 7, review: standing.settings?.review_at ?? 3 })}</p>
     </section>}
 
     {(openAppeal || canAppeal || standing.appeals.length > 0) && <section class="standing-group">

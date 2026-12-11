@@ -6,6 +6,8 @@ import {
   confirmFalseReport,
   decideAppeal,
   getAccountStanding,
+  getAccountStandingReviews,
+  reviewAccountStandingCase,
   getRescuerActions,
   getBackupTeams,
   addBackupTeam,
@@ -16,7 +18,6 @@ import {
   currentUserId,
   revokeViolation,
   setAccountRestriction,
-  updateTrustSettings,
   setGuestSos,
   deactivateRescuer,
   endUserSessions,
@@ -106,6 +107,11 @@ const TEAM_LIVE_MS = 30 * 60000
 // Check-ins older than this no longer describe the current situation.
 const CHECKIN_WINDOW_MS = 3 * 86400000
 
+const mergeStandingHistory = (first, next) => {
+  const seen = new Set(first.map((review) => review.report_id))
+  return [...first, ...next.filter((review) => !seen.has(review.report_id))]
+}
+
 export function AdminDashboard({ onSignOut, canStartTour = true }) {
   // English or Filipino, switched in the profile and saved on this device.
   const { lang, setLang, t } = useLanguage()
@@ -179,6 +185,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   // Account standing (trust migration): undefined while loading, null before the migration.
   const [standing, setStanding] = useState(undefined)
   const [standingError, setStandingError] = useState('')
+  const [standingReviews, setStandingReviews] = useState(null)
+  const [standingReviewError, setStandingReviewError] = useState(null)
+  const [standingReviewFocus, setStandingReviewFocus] = useState(null)
+  const standingReviewRevision = useRef(0)
   // Rescuer actions to review: undefined while loading, null before the migration.
   const [rescuerActions, setRescuerActions] = useState(undefined)
   const [rescuerActionsError, setRescuerActionsError] = useState('')
@@ -257,6 +267,42 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     .then((data) => { setStanding(data); setStandingError('') })
     .catch((error) => setStandingError(error))
   const reloadStanding = useCoalesced(loadStanding)
+  const loadStandingReviews = async () => {
+    const revision = standingReviewRevision.current
+    try {
+      const data = await getAccountStandingReviews()
+      if (revision !== standingReviewRevision.current) return
+      setStandingReviews((current) => current?.loadedOlder ? {
+        ...data,
+        history: mergeStandingHistory(data.history, current.history),
+        history_has_more: current.history_has_more,
+        loadedOlder: true,
+      } : data)
+      setStandingReviewError(null)
+    } catch (error) {
+      if (revision === standingReviewRevision.current) setStandingReviewError(error)
+    }
+  }
+  const reloadStandingReviews = useCoalesced(loadStandingReviews)
+  const loadOlderStandingReviews = async () => {
+    const before = standingReviews?.history.at(-1)
+    if (!before) return
+    const data = await getAccountStandingReviews(before)
+    setStandingReviews((current) => ({
+      ...current,
+      history: mergeStandingHistory(current.history, data.history),
+      history_has_more: data.history_has_more,
+      loadedOlder: true,
+    }))
+  }
+  useEffect(() => {
+    if (activeTab !== 'security' && activeTab !== 'reports') return undefined
+    reloadStandingReviews()
+    const timer = setInterval(() => {
+      if (!document.hidden) reloadStandingReviews()
+    }, 60000)
+    return () => clearInterval(timer)
+  }, [activeTab])
   const loadRescuerActions = () => getRescuerActions()
     .then((data) => { setRescuerActions(data); setRescuerActionsError('') })
     .catch((error) => setRescuerActionsError(error))
@@ -312,6 +358,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadCheckins()
     reloadSecurity()
     reloadStanding()
+    reloadStandingReviews()
     reloadRescuerActions()
     reloadBackups()
     reloadPriority()
@@ -334,6 +381,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     reloadCheckins()
     reloadSecurity()
     reloadStanding()
+    reloadStandingReviews()
     reloadRescuerActions()
     reloadPriority()
     currentUserId().then(setAdminId).catch(() => {})
@@ -352,6 +400,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         }
         if (change.eventType === 'INSERT' && change.new.report_type === 'SOS') reloadReports.now()
         else reloadReports()
+        if (change.new?.resolution_outcome === 'False alarm' || (change.eventType === 'INSERT' && change.new?.content_flags?.includes('prank'))) reloadStandingReviews()
         if (usesHouseholds(activeTabRef.current)) reloadHouseholds()
       }),
       subscribeToTable('report_events', (change) => {
@@ -407,6 +456,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       const updated = await updateIncidentReport(id, changes, expectedStatus)
       setReports((current) => current.map((report) => report.id === id ? { ...report, ...updated } : report))
       reloadReports.now()
+      if (updated.resolution_outcome === 'False alarm') reloadStandingReviews()
       showNotice(changes.assigned_to !== undefined ? t('adNoticeTeam') : changes.priority ? t('adNoticePriority', { priority: priorityLabel(changes.priority, lang) }) : t('adNoticeStatus'))
     } catch (error) {
       showNotice(error.message, true)
@@ -485,11 +535,35 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     showNotice(t(doneKey))
     loadStanding()
   }
-  const handleConfirmFalse = (reportId, reason) => standingAction(() => confirmFalseReport(reportId, reason), 'adFalseConfirmedNotice')
+  const handleConfirmFalse = async (reportId, reason) => {
+    try {
+      await standingAction(() => confirmFalseReport(reportId, reason), 'adFalseConfirmedNotice')
+    } finally {
+      reloadStandingReviews()
+    }
+  }
+  const handleStandingReview = async (reportId, decision, reason) => {
+    try {
+      await reviewAccountStandingCase(reportId, decision, reason)
+      standingReviewRevision.current += 1
+      setStandingReviews((current) => {
+        const reviewed = current?.pending.find((review) => review.report_id === reportId)
+        if (!reviewed) return current
+        return {
+          ...current,
+          pending: current.pending.filter((review) => review.report_id !== reportId),
+          history: [{ ...reviewed, decision, reason, reviewed_at: new Date().toISOString(), reviewer_name: myName }, ...current.history],
+        }
+      })
+      showNotice(t('adStandingReviewSaved'))
+      reloadStanding()
+    } finally {
+      reloadStandingReviews.now()
+    }
+  }
   const handleRevoke = (violationId, reason) => standingAction(() => revokeViolation(violationId, reason), 'adRevokedNotice')
   const handleRestrict = (userId, level, until, reason) => standingAction(() => setAccountRestriction(userId, level, until, reason), 'adRestrictionNotice')
   const handleDecide = (appealId, accept, reply) => standingAction(() => decideAppeal(appealId, accept, reply), accept ? 'adAppealAcceptedNotice' : 'adAppealDeclinedNotice')
-  const handleSaveSettings = (values) => standingAction(() => updateTrustSettings(values), 'adSettingsSaved')
   const handleGuestSos = (enabled) => standingAction(() => setGuestSos(enabled), enabled ? 'adGuestSosOnNotice' : 'adGuestSosOffNotice')
   const handleReviewAction = async (eventId, decision, note) => {
     await reviewRescuerAction(eventId, decision, note)
@@ -521,6 +595,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     onSend: (kind, body) => sendSosMessage(report.id, kind, body).then(() => loadSosMessages([report.id])),
   } : null)
   const falseReportIds = new Set((standing?.violations ?? []).filter((violation) => !violation.revoked_at).map((violation) => violation.report_id))
+  const standingReviewsById = new Map([...(standingReviews?.history ?? []), ...(standingReviews?.pending ?? [])].map((review) => [review.report_id, review]))
   const openAppeals = (standing?.appeals ?? []).filter((appeal) => appeal.status === 'open').length
 
   const handleClearFlags = async (userId) => {
@@ -599,6 +674,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
   const selectAdminTab = (tab, focusHeading = true) => {
     setActiveTab(tab)
+    if (tab !== 'security') setStandingReviewFocus(null)
     setNotice('')
     setAddingPoint('')
     if (window.matchMedia('(max-width: 900px)').matches) setIsAdminNavOpen(false)
@@ -606,6 +682,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       pageHeadingRef.current?.focus({ preventScroll: true })
       window.scrollTo(0, 0)
     })
+  }
+
+  const openStandingReview = (reportId) => {
+    setStandingReviewFocus(reportId)
+    selectAdminTab('security', false)
   }
 
   useEffect(() => {
@@ -656,7 +737,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     { id: 'teams', icon: 'users' },
     { id: 'priority', icon: 'accessible', count: reviewQueue.filter((member) => member.status === 'pending').length },
     { id: 'analytics', icon: 'chart' },
-    { id: 'security', icon: 'shield', count: flaggedAccounts + openAppeals },
+    { id: 'security', icon: 'shield', count: flaggedAccounts + openAppeals + (standingReviews?.pending.length ?? 0) },
   ]
 
   const noticeBanner = notice && <p class={`admin-notice${noticeIsError ? ' is-error' : ''}`} role={noticeIsError ? 'alert' : 'status'}>{notice}</p>
@@ -868,7 +949,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'reports' && <>
         {noticeBanner}
-        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportIds={updatingReportIds} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} conversationFor={conversationFor} backups={backupRows} onAddBackup={handleAddBackup} onRemoveBackup={handleRemoveBackup} lang={lang} />
+        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportIds={updatingReportIds} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} standingReviewsById={standingReviewsById} onOpenStandingReview={openStandingReview} conversationFor={conversationFor} backups={backupRows} onAddBackup={handleAddBackup} onRemoveBackup={handleRemoveBackup} lang={lang} />
       </>}
 
       {activeTab === 'centers' && <>
@@ -921,7 +1002,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'security' && <>
         {noticeBanner}
         <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
-        <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onSaveSettings={handleSaveSettings} onGuestSos={handleGuestSos} lang={lang} />
+        <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onGuestSos={handleGuestSos} reviews={standingReviews} reviewError={standingReviewError} onReviewRetry={() => { setStandingReviewError(null); reloadStandingReviews.now() }} onReview={handleStandingReview} onLoadOlderReviews={loadOlderStandingReviews} focusReportId={standingReviewFocus} lang={lang} />
         <SmsPanel lang={lang} />
         <DrillPanel lang={lang} />
         <RescuerReviewPanel actions={rescuerActions} loading={rescuerActions === undefined} error={rescuerActionsError} onRetry={() => { setRescuerActionsError(''); loadRescuerActions() }} onReview={handleReviewAction} lang={lang} />

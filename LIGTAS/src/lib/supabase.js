@@ -1248,15 +1248,14 @@ export async function getMyStanding() {
     client.from('account_restrictions').select('level, until, reason, manual, set_at').eq('user_id', me).maybeSingle(),
     client.from('account_violations').select('id, report_id, reason, created_at, revoked_at, revoke_reason').eq('user_id', me).order('created_at', { ascending: false }),
     client.from('account_appeals').select('id, violation_id, message, status, reply, created_at, decided_at').eq('user_id', me).order('created_at', { ascending: false }),
-    client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at').maybeSingle(),
   ])
   const failed = answers.find((answer) => answer.error)
   if (failed) {
     if (isMissingTable(failed.error)) return null
     throw localError('failLoadYourStanding', failed.error.message)
   }
-  const [restriction, violations, appeals, settings] = answers.map((answer) => answer.data)
-  return { restriction, violations, appeals, settings }
+  const [restriction, violations, appeals] = answers.map((answer) => answer.data)
+  return { restriction, violations, appeals }
 }
 
 export const submitAppeal = (message, violationId = null) => callTrustRpc('submit_appeal', { message, violation: violationId })
@@ -1271,8 +1270,8 @@ export async function getAccountStanding() {
     client.from('account_appeals').select('id, user_id, violation_id, message, status, reply, decided_by, decided_at, created_at').order('created_at', { ascending: false }).limit(300),
     client.from('account_audit').select('id, user_id, actor_id, action, detail, created_at').order('created_at', { ascending: false }).limit(300),
     // With the switch for SOS without an account (guest mode migration), else without it.
-    client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at, updated_at, guest_sos_enabled').maybeSingle()
-      .then((answer) => (isMissingColumn(answer.error) ? client.from('trust_settings').select('warning_at, pause_at, pause_days, review_at, updated_at').maybeSingle() : answer)),
+    client.from('trust_settings').select('guest_sos_enabled').maybeSingle()
+      .then((answer) => (isMissingColumn(answer.error) ? { data: null, error: null } : answer)),
   ])
   const failed = answers.find((answer) => answer.error)
   if (failed) {
@@ -1290,13 +1289,17 @@ export async function getAccountStanding() {
   return { restrictions, violations, appeals, audit, settings, people }
 }
 
+export const getAccountStandingReviews = (before) => callTrustRpc('admin_account_standing_reviews', before && {
+  before_reviewed_at: before.reviewed_at,
+  before_report: before.report_id,
+})
+export const reviewAccountStandingCase = (reportId, decision, reason) => callTrustRpc('review_account_standing_case', { report: reportId, decision, reason })
 export const confirmFalseReport = (reportId, reason) => callTrustRpc('confirm_false_report', { report: reportId, reason })
 export const revokeViolation = (violationId, reason) => callTrustRpc('revoke_violation', { violation: violationId, reason })
 export const setAccountRestriction = (userId, level, until, reason) => callTrustRpc('set_account_restriction', { target: userId, new_level: level, new_until: until, reason })
 export const decideAppeal = (appealId, accept, reply) => callTrustRpc('decide_appeal', { appeal: appealId, accept, reply })
 // Turns SOS without an account on or off (admins; logged by the database).
 export const setGuestSos = (enabled) => callTrustRpc('set_guest_sos', { enabled })
-export const updateTrustSettings = ({ warningAt, pauseAt, pauseDays, reviewAt }) => callTrustRpc('update_trust_settings', { warning_at: warningAt, pause_at: pauseAt, pause_days: pauseDays, review_at: reviewAt })
 
 // Admins: SOS hand-backs and SOS closed as false alarm / not found / nothing
 // needed, by rescuers, with the reason and the latest review. null before the
