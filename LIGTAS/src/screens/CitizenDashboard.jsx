@@ -215,6 +215,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // worked out from where the person is, avoiding reported hazards.
   const [travelTimes, setTravelTimes] = useState(null)
   const [isFindingSafeCenter, setIsFindingSafeCenter] = useState(false)
+  const [isAutoRouting, setIsAutoRouting] = useState(false)
   const [autoRoute, setAutoRoute] = useState(null)
   const [routingHazards, setRoutingHazards] = useState([])
   const [hazardDataCurrent, setHazardDataCurrent] = useState(false)
@@ -223,6 +224,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const [evacuationMode, setEvacuationMode] = useState('auto')
   const routeRequestRef = useRef(null)
   const autoRouteAbortRef = useRef(null)
+  const autoRoutePromiseRef = useRef(null)
   const autoRouteReqIdRef = useRef(0)
   const autoRouteMetaRef = useRef(null)
 
@@ -331,7 +333,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       setHazardDataCurrent(false)
       setTravelTimes(null)
       setAutoRoute(null)
+      setIsAutoRouting(false)
       autoRouteMetaRef.current = null
+      autoRoutePromiseRef.current = null
       routeRequestRef.current?.abort()
       autoRouteAbortRef.current?.abort()
       return undefined
@@ -599,8 +603,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     autoRouteAbortRef.current = controller
     const reqId = ++autoRouteReqIdRef.current
     autoRouteMetaRef.current = { origin, accuracy: userPosition.accuracy ?? null, key: autoRouteKey }
+    setIsAutoRouting(true)
 
-    findEvacuationRoute({
+    const run = findEvacuationRoute({
       origin,
       centers,
       zones: activeZones,
@@ -608,16 +613,26 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       needs: { householdSize, needsAccessible },
       signal: controller.signal,
     }).then((result) => {
-      if (controller.signal.aborted || autoRouteReqIdRef.current !== reqId) return
-      setAutoRoute({ ...result, origin })
+      if (controller.signal.aborted || autoRouteReqIdRef.current !== reqId) return null
+      const stamped = { ...result, origin }
+      setAutoRoute(stamped)
       if (result.roadMetrics?.size) {
         setTravelTimes(new Map(result.roadMetrics))
       }
+      return stamped
     }).catch((error) => {
-      if (controller.signal.aborted || error?.kind === 'cancelled' || autoRouteReqIdRef.current !== reqId) return
+      if (controller.signal.aborted || error?.kind === 'cancelled' || autoRouteReqIdRef.current !== reqId) return null
       const fallbackCenter = rankNearestCenters(origin, centers, activeZones, { householdSize, needsAccessible })[0] ?? null
-      setAutoRoute({ status: 'routing-error', center: null, route: null, fallbackCenter, searchRadiusM: null, alreadyNearby: false, mode: null, error, origin })
+      const stamped = { status: 'routing-error', center: null, route: null, fallbackCenter, searchRadiusM: null, alreadyNearby: false, mode: null, error, origin }
+      setAutoRoute(stamped)
+      return stamped
+    }).finally(() => {
+      if (autoRouteReqIdRef.current === reqId) {
+        setIsAutoRouting(false)
+        autoRoutePromiseRef.current = null
+      }
     })
+    autoRoutePromiseRef.current = run
 
     return () => {
       // Do not abort on unrelated re-renders; only abort when superseded above
@@ -694,41 +709,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     }
 
     const origin = [userPosition.latitude, userPosition.longitude]
-    // If automatic routing already found a valid route for this location and
-    // current centers/hazards, open turn-by-turn navigation immediately and
-    // reuse that route instead of firing a duplicate Valhalla call.
-    if (autoRoute && (autoRoute.status === 'found' || autoRoute.status === 'nearby')
-      && autoRoute.center && autoRoute.route
-      && autoRouteMetaRef.current?.key === autoRouteKey
-      && distanceM(autoRoute.origin, origin) < 30
-      && canNavigateToCenter(autoRoute.center)) {
-      const { center, route, alreadyNearby, mode } = autoRoute
-      const summary = alreadyNearby
-        ? t('evacuateNearby', { name: centerTitle(center), distance: formatMeters(center.distanceM) })
-        : t('evacuateChosen', { name: centerTitle(center), distance: formatMeters(route.distanceM), time: formatMinutes(route.timeS) })
-      setNavTarget({ ...center, notice: [summary, t(centerAvailabilityKey(center))].join(' · '), initialRoute: route, defaultMode: mode || 'auto' })
-      freshEvacuationData().catch(() => {})
-      return
-    }
-
-    const controller = new AbortController()
-    routeRequestRef.current = controller
-    setIsFindingSafeCenter(true)
-    try {
-      let data
-      try {
-        data = await freshEvacuationData()
-      } catch {
-        if (!centers.length) throw new Error('no-data')
-        data = { centers, zones: activeZones }
-      }
-      const search = { ...data, origin, mode: evacuationMode, needs: { householdSize, needsAccessible }, signal: controller.signal }
-      const result = await findEvacuationRoute(search)
-      if (controller.signal.aborted) return
-      setAutoRoute({ ...result, origin })
-      autoRouteMetaRef.current = { origin, accuracy: userPosition.accuracy ?? null, key: autoRouteKey }
-      if (result.roadMetrics?.size) setTravelTimes(new Map(result.roadMetrics))
-
+    const openFromResult = (result) => {
       if (result.status === 'out-of-range') {
         const nearest = result.fallbackCenter
         pushToast(nearest
@@ -752,6 +733,68 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         ? t('evacuateNearby', { name: centerTitle(center), distance: formatMeters(center.distanceM) })
         : t('evacuateChosen', { name: centerTitle(center), distance: formatMeters(route.distanceM), time: formatMinutes(route.timeS) })
       setNavTarget({ ...center, notice: [summary, t(centerAvailabilityKey(center))].join(' · '), initialRoute: route, defaultMode: mode || evacuationMode })
+    }
+
+    // If automatic routing already finished for this location and current
+    // centers/hazards, open turn-by-turn navigation immediately without
+    // issuing duplicate Valhalla requests.
+    if (autoRoute && (autoRoute.status === 'found' || autoRoute.status === 'nearby')
+      && autoRoute.center && autoRoute.route
+      && autoRouteMetaRef.current?.key === autoRouteKey
+      && distanceM(autoRoute.origin, origin) < 30
+      && canNavigateToCenter(autoRoute.center)) {
+      openFromResult(autoRoute)
+      freshEvacuationData().catch(() => {})
+      return
+    }
+
+    // If automatic routing is already in flight for this exact location and
+    // inputs, await it instead of launching a competing Valhalla request.
+    if (autoRoutePromiseRef.current
+      && autoRouteMetaRef.current?.key === autoRouteKey
+      && distanceM(autoRouteMetaRef.current.origin, origin) < 30) {
+      const pendingRun = autoRoutePromiseRef.current
+      routeRequestRef.current = autoRouteAbortRef.current
+      setIsFindingSafeCenter(true)
+      try {
+        const settled = await pendingRun
+        if (settled && (settled.status === 'found' || settled.status === 'nearby')) {
+          openFromResult(settled)
+          freshEvacuationData().catch(() => {})
+          return
+        }
+        if (settled && settled.status !== 'routing-error') {
+          openFromResult(settled)
+          return
+        }
+      } finally {
+        routeRequestRef.current = null
+        setIsFindingSafeCenter(false)
+      }
+    }
+
+    // Otherwise abort any stale background auto-route so only one Valhalla
+    // search runs at a time.
+    autoRouteAbortRef.current?.abort()
+    autoRoutePromiseRef.current = null
+    const controller = new AbortController()
+    routeRequestRef.current = controller
+    setIsFindingSafeCenter(true)
+    try {
+      let data
+      try {
+        data = await freshEvacuationData()
+      } catch {
+        if (!centers.length) throw new Error('no-data')
+        data = { centers, zones: activeZones }
+      }
+      const search = { ...data, origin, mode: evacuationMode, needs: { householdSize, needsAccessible }, signal: controller.signal }
+      const result = await findEvacuationRoute(search)
+      if (controller.signal.aborted) return
+      setAutoRoute({ ...result, origin })
+      autoRouteMetaRef.current = { origin, accuracy: userPosition.accuracy ?? null, key: autoRouteKey }
+      if (result.roadMetrics?.size) setTravelTimes(new Map(result.roadMetrics))
+      openFromResult(result)
     } catch {
       if (!controller.signal.aborted) pushToast(t('evacuateUnavailable', { rescueNumber: rescueHotline.display }), 'urgent')
     } finally {
@@ -1036,18 +1079,20 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           </div>}
 
           <button type="button" class="evacuate-now" onClick={goToNearestSafeCenter} disabled={isFindingSafeCenter}>
-            {isFindingSafeCenter ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="navigate" size={20} />}
+            {isFindingSafeCenter || isAutoRouting ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="navigate" size={20} />}
             <span>
               <strong>{isFindingSafeCenter ? t('evacuateFinding') : t('evacuateNow')}</strong>
-              <small>{autoRoute?.status === 'nearby' && autoRoute.center
-                ? t('evacuateAutoNearby', { name: centerTitle(autoRoute.center), distance: formatMeters(autoRoute.center.distanceM) })
-                : autoRoute?.status === 'found' && autoRoute.center && autoRoute.route
-                  ? t('evacuateAutoReady', { name: centerTitle(autoRoute.center), distance: formatMeters(autoRoute.route.distanceM), time: formatMinutes(autoRoute.route.timeS) })
-                  : autoRoute?.status === 'out-of-range' && autoRoute.fallbackCenter
-                    ? t('evacuateOutOfRange', { name: centerTitle(autoRoute.fallbackCenter), distance: formatDistance(autoRoute.fallbackCenter.distanceM / 1000) })
-                    : autoRoute?.status === 'routing-error' && autoRoute.fallbackCenter
-                      ? t('evacuateRouteFailedFallback', { name: centerTitle(autoRoute.fallbackCenter), distance: formatDistance(autoRoute.fallbackCenter.distanceM / 1000) })
-                      : t('evacuateHint')}</small>
+              <small>{isAutoRouting && !autoRoute
+                ? t('evacuateFinding')
+                : autoRoute?.status === 'nearby' && autoRoute.center
+                  ? t('evacuateAutoNearby', { name: centerTitle(autoRoute.center), distance: formatMeters(autoRoute.center.distanceM) })
+                  : autoRoute?.status === 'found' && autoRoute.center && autoRoute.route
+                    ? t('evacuateAutoReady', { name: centerTitle(autoRoute.center), distance: formatMeters(autoRoute.route.distanceM), time: formatMinutes(autoRoute.route.timeS) })
+                    : autoRoute?.status === 'out-of-range' && autoRoute.fallbackCenter
+                      ? t('evacuateOutOfRange', { name: centerTitle(autoRoute.fallbackCenter), distance: formatDistance(autoRoute.fallbackCenter.distanceM / 1000) })
+                      : autoRoute?.status === 'routing-error' && autoRoute.fallbackCenter
+                        ? t('evacuateRouteFailedFallback', { name: centerTitle(autoRoute.fallbackCenter), distance: formatDistance(autoRoute.fallbackCenter.distanceM / 1000) })
+                        : t('evacuateHint')}</small>
             </span>
           </button>
           <details class="center-entry-details evac-criteria">
@@ -1079,6 +1124,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
               </button>
             </div>
             {!userPosition && openCenters.length > 0 && <p class="section-hint">{t('sortedBySpace')}</p>}
+            {userPosition && isAutoRouting && !travelTimes && <p class="section-hint">{t('evacuateFinding')}</p>}
             {centersLoading && <LoadingCards label={t('loadingCenters')} count={2} />}
             <LoadError title={t('centersLoadFailed')} error={centersLoadError} onRetry={retryCenters} text={t} />
             {!centersLoading && !centersLoadError && centers.length === 0 && <EmptyState icon="home">{t('noCenters')}</EmptyState>}

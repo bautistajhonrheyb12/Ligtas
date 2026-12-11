@@ -93,7 +93,7 @@ test('the route goes from the person to the nearest center; one with no road rou
   })
   const found = await findReachableCenter({ origin, centers: [next, nearest], zones: [], needs: {} })
   assert.equal(found.center.id, 'next')
-  assert.deepEqual(matrixAsked, [[[nearest.latitude, nearest.longitude]], [[next.latitude, next.longitude]]])
+  assert.deepEqual(matrixAsked, [[[nearest.latitude, nearest.longitude], [next.latitude, next.longitude]]])
   assert.deepEqual(routeAsked, [[origin, [next.latitude, next.longitude]]])
   assert.equal(found.route.distanceM, 1200)
   assert.equal(found.route.timeS, 300)
@@ -280,11 +280,10 @@ test('road-based selection beats straight-line detour (e.g. Catmon shorter road 
   assert.equal(chosen.center.id, 'catmon')
   assert.equal(chosen.route.distanceM, 2800)
   assert.equal(chosen.route.timeS, 480)
-  // Wave 1 scanned Caybanban (2 km ring); because 7.7 km detour > Catmon's straight-line distance,
-  // Wave 2 expanded and batched Catmon & Bulac in one matrix call.
-  assert.equal(matrixWaves.length, 2)
-  assert.deepEqual(matrixWaves[0], [caybanban.latitude])
-  assert.deepEqual(matrixWaves[1], [catmon.latitude, bulac.latitude])
+  // Because the first non-empty ring is beyond 250 m (1.5 km), Wave 1 batches progressive
+  // rings into one single Valhalla matrix request so Catmon beats Caybanban immediately.
+  assert.equal(matrixWaves.length, 1)
+  assert.deepEqual(matrixWaves[0], [caybanban.latitude, catmon.latitude, bulac.latitude])
   assert.equal(chosen.roadMetrics.get('catmon').distanceM, 2800)
   assert.equal(chosen.roadMetrics.get('caybanban').distanceM, 7700)
 
@@ -296,6 +295,35 @@ test('road-based selection beats straight-line detour (e.g. Catmon shorter road 
   assert.equal(reverse.status, 'found')
   assert.equal(reverse.center.id, 'caybanban')
   assert.equal(reverse.route.distanceM, 1900)
+})
+
+test('close center (<= 250 m) with a long road detour expands to Wave 2 and picks shorter road center', async (t) => {
+  clearEvacuationCache()
+  const origin = [14.82, 120.96]
+  // ~200 m straight-line, but separated by a river/barrier requiring a 4.5 km road detour
+  const closeDetour = makeCenter('close-detour', { latitude: 14.8218, longitude: 120.96 })
+  // ~900 m straight-line, direct road 1.1 km
+  const direct = makeCenter('direct', { latitude: 14.8281, longitude: 120.96 })
+  const matrixWaves = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const request = JSON.parse(options.body)
+    if (url.endsWith('/sources_to_targets')) {
+      matrixWaves.push(request.targets.map((pt) => pt.lat))
+      return Response.json({
+        sources_to_targets: [request.targets.map((pt) => (
+          pt.lat === closeDetour.latitude ? { distance: 4.5, time: 900 } : { distance: 1.1, time: 180 }
+        ))],
+      })
+    }
+    const [, end] = request.locations
+    const summary = end.lat === closeDetour.latitude ? { length: 4.5, time: 900 } : { length: 1.1, time: 180 }
+    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary } })
+  })
+  const res = await findEvacuationRoute({ origin, centers: [direct, closeDetour], zones: [] })
+  assert.equal(res.status, 'found')
+  assert.equal(res.center.id, 'direct')
+  assert.equal(res.route.distanceM, 1100)
+  assert.deepEqual(matrixWaves, [[closeDetour.latitude], [direct.latitude]])
 })
 
 test('driving vs walking modes select different accessible evacuation centers', async (t) => {

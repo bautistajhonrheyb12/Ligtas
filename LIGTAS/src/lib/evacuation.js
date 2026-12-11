@@ -281,9 +281,12 @@ export async function findEvacuationRoute({
           batch.push({ center, ringRadiusM: ring.radiusM })
           if (batch.length >= MAX_MATRIX_TARGETS) return batch
         }
-        // On Wave 1 (no road bound yet), scan the first non-empty ring alone so
-        // nearby centers stop expansion early without querying farther rings.
-        if (!Number.isFinite(upperBoundM) && batch.length > 0) break
+        // On Wave 1, if a candidate was already found very close (<= 250 m),
+        // stop after that ring so close local centers avoid querying distant
+        // rings. Beyond 250 m, batch progressive rings up to MAX_MATRIX_TARGETS
+        // into one Valhalla matrix call so road detours are compared immediately
+        // without waiting on extra rate-limited round trips.
+        if (!Number.isFinite(upperBoundM) && batch.length > 0 && ring.radiusM <= 250) break
         idx += 1
       }
       return batch
