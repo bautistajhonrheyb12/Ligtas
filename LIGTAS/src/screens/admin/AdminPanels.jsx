@@ -511,6 +511,7 @@ function AlertRevision({ alert, kind, onCancel, onRevise, lang }) {
   return <form class="admin-create-alert alert-compose alert-revision" onSubmit={submit}><section class="alert-compose-section">
     <h3>{t(kind === 'all_clear' ? 'adAllClearTitle' : 'adCorrectTitle')}</h3>
     <p class="admin-field-help">{t(kind === 'all_clear' ? 'adAllClearHelp' : 'adCorrectHelp')}</p>
+    <p class="alert-scope-status" role="note">{t('adRevisionSameScope')} {alert.barangays?.length > 0 ? t('adNotifies', { list: alert.barangays.join(', ') }) : t('adNotifiesAll')}</p>
     <label>{t('adAlertTitle')}<input name="title" required minLength="2" maxLength="68" defaultValue={kind === 'correction' ? alert.title.replace(/^(Correction|All-clear): /, '').slice(0, 68) : ''} /></label>
     <label>{t('adAlertMessage')}<textarea name="message" required maxLength="1000" rows="3" defaultValue={kind === 'correction' ? alert.description : ''} /></label>
     <SourceFields alert={alert} required lang={lang} />
@@ -531,8 +532,12 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [typeOther, setTypeOther] = useState('')
   const [severity, setSeverity] = useState('High')
   const [audience, setAudience] = useState(['Citizens', 'Rescuers'])
-  // Chosen from the 24-barangay inventory; none means the whole town.
+  // Where: '' (not chosen yet), 'all' (the whole town: sent with no barangay
+  // list, which also reaches residents who have not set a barangay) or 'some'
+  // (only the barangays chosen from the 24-barangay inventory).
+  const [scope, setScope] = useState('')
   const [barangays, setBarangays] = useState([])
+  const [confirm, confirmDialog] = useConfirm()
   const [expiryChoice, setExpiryChoice] = useState('')
   const [customEnd, setCustomEnd] = useState('')
   // An optional photo, ready to send (components/AlertFields.jsx).
@@ -541,7 +546,17 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [error, setError] = useState('')
 
   const toggleAudience = (value) => setAudience((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value])
-  const toggleBarangay = (name) => setBarangays((current) => current.includes(name) ? current.filter((item) => item !== name) : [...current, name])
+  const toggleBarangay = (name) => {
+    const next = barangays.includes(name) ? barangays.filter((item) => item !== name) : [...barangays, name]
+    setBarangays(next)
+    setScope(next.length ? 'some' : '')
+    setError('')
+  }
+  const chooseWholeTown = () => {
+    setScope((current) => (current === 'all' ? '' : 'all'))
+    setBarangays([])
+    setError('')
+  }
 
   const submit = async (event) => {
     event.preventDefault()
@@ -554,10 +569,21 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
     // is checked against the current time.
     const expiry = expiryFor(expiryChoice, customEnd, Date.now(), lang)
     const source = sourceFields(form)
-    const problem = typeProblem || expiry.error || (!targetRoles.length ? t('adChooseAudience') : '') || sourceProblem(source, false, t)
+    const problem = typeProblem || expiry.error || (!scope ? t('adChooseWhere') : '') || (!targetRoles.length ? t('adChooseAudience') : '') || sourceProblem(source, false, t)
     if (problem) {
       setError(problem)
       return
+    }
+    if (scope === 'all') {
+      const sure = await confirm({
+        title: t('adWholeTownConfirmTitle'),
+        message: t('adWholeTownConfirmText', { total: BARANGAYS.length, audience: audienceText(targetRoles, lang) }),
+        confirmLabel: t('adWholeTownConfirm'),
+        cancelLabel: t('cancel'),
+        tone: 'warning',
+        icon: 'bell',
+      })
+      if (!sure) return
     }
     setIsSaving(true)
     setError('')
@@ -570,7 +596,7 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         message: form.get('message').trim(),
         location: form.get('location').trim(),
         targetRoles,
-        barangays,
+        barangays: scope === 'all' ? null : barangays,
         expiresAt: expiry.expiresAt,
         photo,
         authority: source.authority,
@@ -615,6 +641,16 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         <fieldset class="admin-audience">
           <legend>{t('adNotifyBarangays')}</legend>
           <small class="admin-field-help">{t('adNotifyBarangaysPick')}</small>
+          <div class="alert-audience-chips alert-scope-all">
+            <label class={`alert-audience-chip${scope === 'all' ? ' is-checked' : ''}`}>
+              <input type="checkbox" name="whole_town" checked={scope === 'all'} onChange={chooseWholeTown} />
+              {scope === 'all' && <Icon name="check" size={14} />}
+              {t('adAllBarangays')}
+            </label>
+          </div>
+          <p class={`alert-scope-status${scope ? '' : ' is-empty'}`} role="status">{scope === 'all'
+            ? t('adScopeAll', { total: BARANGAYS.length })
+            : scope === 'some' ? t('adScopeSome', { count: barangays.length, total: BARANGAYS.length }) : t('adScopeNone')}</p>
           <div class="alert-audience-chips">
             {BARANGAYS.map((name) => <label class={`alert-audience-chip${barangays.includes(name) ? ' is-checked' : ''}`} key={name}>
               <input type="checkbox" name="barangays" value={name} checked={barangays.includes(name)} onChange={() => toggleBarangay(name)} />
@@ -649,6 +685,7 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         <button class="admin-publish-button" type="submit" disabled={isSaving}>{isSaving && <span class="btn-spinner" aria-hidden="true" />}{isSaving ? t('adSending') : t('adSendAlert')}</button>
       </div>
     </form>
+    {confirmDialog}
   </>
 }
 
@@ -675,7 +712,7 @@ export function AlertList({ alerts, loading, error, onEnd, onDelete, onRevise, l
           {alert.photoPath && <AlertPhoto path={alert.photoPath} title={alert.title} lang={lang} />}
           <ul class="alert-card-facts">
             <li><Icon name="pin" size={13} /> {alert.location}</li>
-            {alert.barangays?.length > 0 && <li><Icon name="home" size={13} /> {t('adNotifies', { list: alert.barangays.join(', ') })}</li>}
+            <li><Icon name="home" size={13} /> {alert.barangays?.length > 0 ? t('adNotifies', { list: alert.barangays.join(', ') }) : t('adNotifiesAll')}</li>
             <li><Icon name="users" size={13} /> {audienceText(alert.targetRoles, lang)}</li>
             <li><Icon name="send" size={13} /> {t('adSentAgo', { time: timeAgo(alert.createdAt, lang).toLowerCase() })}</li>
           </ul>

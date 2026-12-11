@@ -67,6 +67,10 @@ const draftFrom = (member) => ({
   details: member?.details ?? '',
   proofFile: null,
   oldProofPath: member?.proof_path ?? null,
+  // A supporting document is preferred; a photo of the person is the
+  // alternative (a child's photo needs a parent's or guardian's consent).
+  proofKind: member?.proof_kind ?? 'document',
+  guardianConsent: Boolean(member?.guardian_consent),
 })
 
 function MemberForm({ t, member, onSaved, onCancel }) {
@@ -88,10 +92,19 @@ function MemberForm({ t, member, onSaved, onCancel }) {
     updated_at: new Date().toISOString(),
   })
   const relationships = t('hhRelationships')
+  const hasProof = Boolean(draft.proofFile || draft.oldProofPath)
+  const isChild = preview.includes('child') || preview.includes('infant')
+  const evidenceProblem = () => {
+    if (!hasProof || draft.proofKind !== 'photo') return ''
+    const isPdf = draft.proofFile ? draft.proofFile.type === 'application/pdf' : /\.pdf$/i.test(draft.oldProofPath ?? '')
+    if (isPdf) return t('hhPhotoNotPdf')
+    if (isChild && !draft.guardianConsent) return t('hhGuardianNeeded')
+    return ''
+  }
 
   const save = async (event) => {
     event.preventDefault()
-    const problem = householdFormProblem(draft, t)
+    const problem = householdFormProblem(draft, t) || evidenceProblem()
     if (problem) {
       setError(problem)
       return
@@ -157,9 +170,25 @@ function MemberForm({ t, member, onSaved, onCancel }) {
 
     <details class="hh-proof" open={Boolean(draft.oldProofPath || draft.proofFile)}>
       <summary>{t('hhProofOptional')}</summary>
-      <small>{t('hhProofHelp')} {t('priorityProofTypes')}</small>
+      <small>{t('hhProofHelp')}</small>
+      <fieldset class="hh-proof-kind">
+        <legend>{t('hhProofKindLabel')}</legend>
+        <label class={draft.proofKind === 'document' ? 'is-selected' : ''}>
+          <input type="radio" name="proof-kind" value="document" checked={draft.proofKind === 'document'} onChange={() => edit('proofKind', 'document')} />
+          <span><b>{t('hhProofDocument')}</b><small>{t('hhProofDocumentHelp')}</small></span>
+        </label>
+        <label class={draft.proofKind === 'photo' ? 'is-selected' : ''}>
+          <input type="radio" name="proof-kind" value="photo" checked={draft.proofKind === 'photo'} onChange={() => edit('proofKind', 'photo')} />
+          <span><b>{t('hhProofPhoto')}</b><small>{t('hhProofPhotoHelp')}</small></span>
+        </label>
+      </fieldset>
+      {draft.proofKind === 'photo' && isChild && <label class="hh-guardian">
+        <input type="checkbox" checked={draft.guardianConsent} onChange={(event) => edit('guardianConsent', event.currentTarget.checked)} />
+        <span>{t('hhGuardianConsent')}</span>
+      </label>}
+      <small>{draft.proofKind === 'photo' ? t('hhPhotoTypes') : t('priorityProofTypes')}</small>
       <label class={`priority-proof-pick${draft.proofFile ? ' has-file' : ''}`}>
-        <input type="file" accept={PROOF_ACCEPT} onChange={(event) => edit('proofFile', event.currentTarget.files?.[0] ?? null)} />
+        <input type="file" accept={draft.proofKind === 'photo' ? 'image/*' : PROOF_ACCEPT} onChange={(event) => edit('proofFile', event.currentTarget.files?.[0] ?? null)} />
         <Icon name={draft.proofFile ? 'check' : 'camera'} size={18} />
         <span>{draft.proofFile ? draft.proofFile.name : draft.oldProofPath ? t('priorityProofReplace') : t('priorityProofChoose')}</span>
       </label>

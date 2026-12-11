@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useRef, useState } from 'preact/hooks'
 import { Icon, LoadingCards, timeAgo } from '../../lib/ui.jsx'
 import { PRIORITY_CATEGORIES, PRIORITY_ICONS, STAFF_LABELS, countCategories } from '../../lib/priority.js'
 import { householdRisk, rankHouseholds } from '../../lib/householdRanking.js'
@@ -6,6 +6,7 @@ import { BARANGAYS } from '../../lib/centers.js'
 import { barangayKey } from '../../lib/barangays.js'
 import { priorityLabel, responseStepLabel } from '../../lib/rescue.js'
 import { EmptyState, LoadError } from '../../components/States.jsx'
+import { ReviewActions } from './PriorityPanel.jsx'
 import { translate } from '../../lib/i18n.js'
 
 // The automatic priority rescue list (lib/householdRanking.js explains the
@@ -203,9 +204,19 @@ function EvacuationSection({ household, rescuers, centers, staffName, lang, onSt
   </div>
 }
 
-function HouseholdCard({ household, rank, lang, onAdjust, evacuationProps }) {
+function HouseholdCard({ household, rank, lang, onAdjust, evacuationProps, review }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [isAdjusting, setIsAdjusting] = useState(false)
+  const detailsRef = useRef(null)
+  const statuses = t('adPriorityStatus')
+  // The "unverified" badge opens the member list, where each person can be
+  // approved or rejected.
+  const openReview = () => {
+    const details = detailsRef.current
+    if (!details) return
+    details.open = true
+    details.querySelector('.hh-admin-members .approve-button, .hh-admin-members .reject-button')?.focus()
+  }
   const relationships = t('hhRelationships')
   const call = household.open_call
   const { exposure } = household
@@ -228,19 +239,23 @@ function HouseholdCard({ household, rank, lang, onAdjust, evacuationProps }) {
       </span>}
       {exposure.areas.length > 0 && <span class={`hh-flag is-${exposure.level === 2 ? 'hazard' : 'caution'}`}><Icon name="alert" size={13} /> {t('adHhInArea', { area: exposure.areas[0].label })}</span>}
       {exposure.alerts.length > 0 && <span class="hh-flag is-alert"><Icon name="bell" size={13} /> {t('adHhUnderAlert', { title: exposure.alerts[0].title })}</span>}
-      {household.unverified > 0 && <span class="hh-flag is-unverified" title={t('priorityPendingTitle')}><Icon name="info" size={13} /> {t('adHhUnverified', { n: household.unverified })}</span>}
+      {household.unverified > 0 && (review
+        ? <button type="button" class="hh-flag is-unverified" title={t('priorityPendingTitle')} onClick={openReview}><Icon name="info" size={13} /> {t('adHhUnverified', { n: household.unverified })} · {t('adHhReview')}</button>
+        : <span class="hh-flag is-unverified" title={t('priorityPendingTitle')}><Icon name="info" size={13} /> {t('adHhUnverified', { n: household.unverified })}</span>)}
       {household.adjustment_level && household.adjustment_level !== 'normal' && <span class={`hh-flag is-${household.adjustment_level}`}><Icon name={household.adjustment_level === 'raised' ? 'raise' : 'lower'} size={13} /> {levels[household.adjustment_level]}</span>}
     </div>
     <p class="admin-field-help"><strong>{riskText[lang].label} · {riskText[lang].levels[household.risk.level]}</strong> {riskText[lang].reasons[household.risk.reason]}</p>
     {evacuationProps && <EvacuationSection household={household} lang={lang} {...evacuationProps} />}
-    <details class="hh-admin-more">
+    <details class="hh-admin-more" ref={detailsRef}>
       <summary>{t('adHhDetails')}</summary>
       <ul class="hh-admin-members">
         {(household.members ?? []).map((member) => <li key={member.id}>
           <strong>{member.full_name}</strong>
-          <small>{[member.relationship ? relationships[member.relationship] : '', member.age !== null && member.age !== undefined ? t('priorityAge', { age: member.age }) : '', member.status === 'verified' ? t('priorityStatusVerified') : member.categories?.length ? t('priorityUnverified') : ''].filter(Boolean).join(' · ')}</small>
+          <small>{[member.relationship ? relationships[member.relationship] : '', member.age !== null && member.age !== undefined ? t('priorityAge', { age: member.age }) : '', member.categories?.length ? statuses[member.status] ?? t('priorityUnverified') : ''].filter(Boolean).join(' · ')}</small>
           {member.categories?.length > 0 && <CategoryCounts categories={member.categories} lang={lang} />}
           {member.details && <p>{t('hhAssistanceShort')} {member.details}</p>}
+          {member.status === 'rejected' && member.review_note && <p>{t('adReasonGiven')}: {member.review_note}</p>}
+          {review && member.categories?.length > 0 && <ReviewActions member={{ ...member, ...(review.members?.get(member.id) ?? {}) }} busy={review.busyId === member.id} onReview={review.onReview} lang={lang} compact />}
         </li>)}
       </ul>
       <p class="hh-admin-home"><Icon name="home" size={14} /> {household.home_latitude != null
@@ -255,7 +270,9 @@ function HouseholdCard({ household, rank, lang, onAdjust, evacuationProps }) {
   </article>
 }
 
-export function HouseholdsPanel({ households, loading, error, stale, onRefresh, onAdjust, zones, alerts, evacuations = null, rescuers = [], centers = [], staffName = () => '', onStartEvacuation, onUpdateEvacuation, lang = 'en' }) {
+export function HouseholdsPanel({ households, loading, error, stale, onRefresh, onAdjust, zones, alerts, evacuations = null, rescuers = [], centers = [], staffName = () => '', onStartEvacuation, onUpdateEvacuation, reviewMembers = null, reviewingId = null, onReview = null, lang = 'en' }) {
+  // Approve / Reject on each listed person (the same review as the panel below).
+  const review = onReview ? { members: reviewMembers, busyId: reviewingId, onReview } : null
   const t = (key, vars) => translate(lang, key, vars)
   const [status, setStatus] = useState('priority')
   const [barangay, setBarangay] = useState('')
@@ -351,7 +368,7 @@ export function HouseholdsPanel({ households, loading, error, stale, onRefresh, 
     {loading && !households
       ? <LoadingCards label={t('adHhLoading')} count={2} />
       : <div class="hh-admin-list">
-        {shown.map((household) => <HouseholdCard key={household.owner_id} household={household} rank={ranked.indexOf(household) + 1} lang={lang} onAdjust={onAdjust} evacuationProps={evacuationProps} />)}
+        {shown.map((household) => <HouseholdCard key={household.owner_id} household={household} rank={ranked.indexOf(household) + 1} lang={lang} onAdjust={onAdjust} evacuationProps={evacuationProps} review={review} />)}
         {shown.length === 0 && <EmptyState icon="users">{t('adHhNone')}</EmptyState>}
       </div>}
     <p class="admin-field-help">{t('adHhOrderHelp')}</p>

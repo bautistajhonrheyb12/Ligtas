@@ -42,17 +42,25 @@ function ProofViewer({ path, lang }) {
   </button>
 }
 
-function ReviewCard({ member, busy, onReview, lang, isFresh = false }) {
+// The evidence a household sent, if any, and the Approve / Reject (or
+// Revoke) buttons. Used on the review cards and on each member in the
+// household list. Rejecting always asks for a reason; the database checks the
+// reviewer is a verified admin and records the decision.
+export function ReviewActions({ member, busy, onReview, lang, compact = false }) {
   const t = (key, vars) => translate(lang, key, vars)
   const [confirm, confirmDialog] = useConfirm()
+  const proofPath = member.proof_path ?? null
+  const hasProof = Boolean(proofPath || member.has_proof)
+  const kinds = t('adEvidenceKind')
+  const kind = !hasProof ? kinds.none : kinds[member.proof_kind] ?? kinds.legacy
   const reject = async () => {
     const revoking = member.status === 'verified'
     const reason = await confirm({
-      title: revoking ? t('adRevokeTitle', { name: member.full_name }) : t('adRejectProofTitle', { name: member.full_name }),
-      message: revoking ? t('adRevokeText') : t('adRejectProofText'),
+      title: revoking ? t('adRevokeTitle', { name: member.full_name }) : t(hasProof ? 'adRejectProofTitle' : 'adRejectMemberTitle', { name: member.full_name }),
+      message: revoking ? t('adRevokeText') : t(hasProof ? 'adRejectProofText' : 'adRejectMemberText'),
       confirmLabel: revoking ? t('adRevoke') : t('adRejectProof'),
       cancelLabel: t('cancel'),
-      reasons: t('adProofRejectReasons'),
+      reasons: t(hasProof ? 'adProofRejectReasons' : 'adMemberRejectReasons'),
       reasonLabel: t('adReasonHousehold'),
       otherLabel: t('adOtherReason'),
       otherPlaceholder: t('adProofOtherHint'),
@@ -60,6 +68,22 @@ function ReviewCard({ member, busy, onReview, lang, isFresh = false }) {
     })
     if (reason) onReview(member, 'rejected', reason)
   }
+  return <div class={`priority-review-evidence${compact ? ' is-compact' : ''}`}>
+    <p class="priority-evidence-kind"><Icon name={hasProof ? (member.proof_kind === 'photo' ? 'camera' : 'file') : 'info'} size={14} /> <b>{kind}</b>
+      {member.proof_kind === 'photo' && member.guardian_consent && <span> · {t('adGuardianGiven')}</span>}</p>
+    {!hasProof && !compact && <p class="admin-field-help">{t('adNoProofNote')}</p>}
+    {member.proof_kind === 'photo' && <p class="admin-field-help">{t('adPhotoCaution')}</p>}
+    {proofPath && <ProofViewer key={proofPath} path={proofPath} lang={lang} />}
+    <div class="priority-review-actions">
+      {member.status !== 'verified' && <button type="button" class="approve-button" disabled={busy} onClick={() => onReview(member, 'verified')} aria-label={compact ? t('adApproveName', { name: member.full_name }) : undefined}><Icon name="check" size={14} /> {t('adApprove')}</button>}
+      {member.status !== 'rejected' && <button type="button" class="reject-button" disabled={busy} onClick={reject} aria-label={compact ? t(member.status === 'verified' ? 'adRevokeName' : 'adRejectName', { name: member.full_name }) : undefined}><Icon name="x" size={14} /> {member.status === 'verified' ? t('adRevoke') : t('adReject')}</button>}
+    </div>
+    {confirmDialog}
+  </div>
+}
+
+function ReviewCard({ member, busy, onReview, lang, staffName, isFresh = false }) {
+  const t = (key, vars) => translate(lang, key, vars)
   const age = ageOf(member)
   // Worked out now, as the database does: a child turns 18, a pregnancy ends.
   const categories = memberCategories(member)
@@ -87,22 +111,18 @@ function ReviewCard({ member, busy, onReview, lang, isFresh = false }) {
       </dd></div>
       {categories.some((category) => proofNeeded[category]) && <div><dt>{t('adProofToLookFor')}</dt><dd>{categories.map((category) => proofNeeded[category]).filter(Boolean).join('; ')}</dd></div>}
       {member.details && <div><dt>{t('adDetails')}</dt><dd>{member.details}</dd></div>}
-      <div><dt>{member.status === 'pending' ? t('adSent') : t('adReviewed')}</dt><dd>{timeAgo(member.status === 'pending' ? member.updated_at : member.reviewed_at ?? member.updated_at, lang)}</dd></div>
+      <div><dt>{member.status === 'pending' ? t('adSent') : t('adReviewed')}</dt><dd>{timeAgo(member.status === 'pending' ? member.updated_at : member.reviewed_at ?? member.updated_at, lang)}{member.status !== 'pending' && member.reviewed_by ? ` · ${t('adReviewedBy', { name: staffName(member.reviewed_by) })}` : ''}</dd></div>
       {member.review_note && <div><dt>{member.status === 'rejected' ? t('adReasonGiven') : t('adNote')}</dt><dd>{member.review_note}</dd></div>}
     </dl>
-    <ProofViewer key={member.proof_path} path={member.proof_path} lang={lang} />
-    <div class="priority-review-actions">
-      {member.status !== 'verified' && <button type="button" class="approve-button" disabled={busy} onClick={() => onReview(member, 'verified')}><Icon name="check" size={14} /> {t('adVerify')}</button>}
-      {member.status !== 'rejected' && <button type="button" class="reject-button" disabled={busy} onClick={reject}><Icon name="x" size={14} /> {member.status === 'verified' ? t('adRevoke') : t('adReject')}</button>}
-    </div>
-    {confirmDialog}
+    <ReviewActions member={member} busy={busy} onReview={onReview} lang={lang} />
   </article>
 }
 
-// Optional proofs sent by households (persons with disability, pregnant women,
-// senior citizens, children...). Verifying adds a mark; help never waits for it
-// and an unverified person still counts on the household's calls.
-export function PriorityPanel({ members, loading, error, onRetry, busyId, onReview, lang = 'en' }) {
+// Every household member waiting for review, with or without a proof
+// (persons with disability, pregnant women, senior citizens, children...).
+// Verifying adds a mark; help never waits for it and an unverified or
+// rejected person still counts on the household's calls and in the ranking.
+export function PriorityPanel({ members, loading, error, onRetry, busyId, onReview, staffName = () => '', lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const filterLabels = t('adPriorityFilters')
   const [filter, setFilter] = useState('pending')
@@ -119,7 +139,7 @@ export function PriorityPanel({ members, loading, error, onRetry, busyId, onRevi
       : new Date(b.reviewed_at ?? b.updated_at) - new Date(a.reviewed_at ?? a.updated_at))
   const households = new Set(members.filter((member) => member.status === 'verified').map((member) => member.user_id)).size
 
-  return <section class="admin-centers-panel priority-review-panel">
+  return <section class="admin-centers-panel priority-review-panel" id="priority-review">
     <div class="queue-heading">
       <div><span class="ops-eyebrow">{t('adPriorityEyebrow')}</span><h2>{t('adPriorityProofs')}</h2></div>
     </div>
@@ -143,7 +163,7 @@ export function PriorityPanel({ members, loading, error, onRetry, busyId, onRevi
     {loading
       ? <LoadingCards label={t('adLoadingPriority')} count={2} />
       : <div class="priority-review-list">
-        {shown.map((member) => <ReviewCard key={member.id} member={member} busy={busyId === member.id} onReview={onReview} lang={lang} isFresh={fresh.has(member.id)} />)}
+        {shown.map((member) => <ReviewCard key={member.id} member={member} busy={busyId === member.id} onReview={onReview} staffName={staffName} lang={lang} isFresh={fresh.has(member.id)} />)}
         {shown.length === 0 && <EmptyState icon="check">{filter === 'pending' ? t('adNoProofsWaiting') : t('adNothingHere')}</EmptyState>}
       </div>}
     <p class="admin-field-help">{t('adPriorityRules', { senior: SENIOR_AGE, child: CHILD_MAX_AGE + 1 })}</p>

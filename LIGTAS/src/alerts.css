@@ -75,6 +75,10 @@
 
 /* Audience: chips to turn on and off. */
 .alert-audience-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+/* Where: "All barangays" sits above the barangay chips, with the chosen scope. */
+.alert-scope-all .alert-audience-chip { font-weight: 800; }
+.alert-scope-status { margin: 6px 0 4px; color: rgb(var(--green-42-text)); font-size: var(--text-xs); font-weight: 700; line-height: 1.4; }
+.alert-scope-status.is-empty { color: var(--ui-muted); font-weight: 600; }
 .alert-compose .admin-audience label.alert-audience-chip {
   /* Keeps the hidden checkbox inside the chip, so ticking it never scrolls the form. */
   position: relative;

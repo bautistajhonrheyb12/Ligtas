@@ -3361,6 +3361,102 @@ if (process.env.ONLY !== 'old') {
   check('another review cannot overwrite a decision made on the held status', (await as('admin',
     "update public.incident_reports set status = 'Rejected', resolution_note = 'Stale review' where id = $1 and status = 'Paused' returning id", [guest.id])).rows.length === 0)
 }
+// Targeted fixes (11 Dec): an alert for the whole town against one for chosen
+// barangays (who sees it, who gets the notification), and the priority
+// verification flow with the kind of evidence, a guardian's consent for a
+// child's photo and the decision history.
+{
+  startSection('Alert scope and priority verification')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  globalThis.requestHeaders = {}
+  const attempt = (who, sql, params) => as(who, sql, params).then((r) => r.rows ?? [], (e) => `error: ${e.message}`)
+  const failed = (value) => typeof value === 'string' && value.startsWith('error')
+  const year = new Date().getFullYear()
+  ids.za = 'acacacac-0000-4000-8000-0000000000a1'
+  ids.zb = 'acacacac-0000-4000-8000-0000000000b2'
+  ids.zn = 'acacacac-0000-4000-8000-0000000000c3'
+  await db.exec(`reset role;
+    insert into auth.users (id, raw_user_meta_data) values
+      ('${ids.za}', '{"display_name":"Test Resident Poblacion","barangay":"Poblacion"}'),
+      ('${ids.zb}', '{"display_name":"Test Resident Catmon","barangay":"Catmon"}'),
+      ('${ids.zn}', '{"display_name":"Test Resident No Barangay"}');
+    insert into auth.sessions (id, user_id) values ('${sessionOf('za')}', '${ids.za}'), ('${sessionOf('zb')}', '${ids.zb}'), ('${sessionOf('zn')}', '${ids.zn}');`)
+
+  // Alerts: whole town (no list) against chosen barangays.
+  const send = (who, roles, barangays) => attempt(who, `insert into public.alerts (created_by, alert_type, severity, title, message, location, target_roles, barangays)
+    values (auth.uid(), 'Flood', 'High', 'Test scope alert', 'Test: scope check', 'Santa Maria', $1, $2) returning id`, [roles, barangays])
+  const sees = async (who, id) => (await attempt(who, 'select id from public.alerts where id = $1', [id])).length === 1
+  const town = (await send('admin', ['citizen', 'rescuer'], null))[0]?.id
+  check('a whole-town alert reaches residents of every barangay and those with no barangay set', (await sees('za', town)) && (await sees('zb', town)) && (await sees('zn', town)))
+  const two = (await send('admin', ['citizen', 'rescuer'], ['Poblacion', 'Santa Clara']))[0]?.id
+  check('an alert for chosen barangays reaches only residents there', (await sees('za', two)) && !(await sees('zb', two)) && !(await sees('zn', two)))
+  check('rescuers get both, whatever the barangays', (await sees('r1', town)) && (await sees('r1', two)))
+  const rescuersOnly = (await send('admin', ['rescuer'], null))[0]?.id
+  check('a rescuers-only alert never reaches residents', !(await sees('za', rescuersOnly)) && !(await sees('zn', rescuersOnly)) && (await sees('r1', rescuersOnly)))
+  // Notifications follow the same rule (push_subscribers, used by send-push).
+  const key = 'B' + 'x'.repeat(86)
+  for (const who of ['za', 'zb', 'zn']) {
+    await db.query(`insert into public.push_subscriptions (user_id, session_id, endpoint, p256dh, auth_secret) values ($1, $2, $3, $4, $5)`,
+      [ids[who], sessionOf(who), `https://fcm.googleapis.com/fcm/send/test-scope-${who}`, key, 'A'.repeat(22)])
+  }
+  const reached = async (barangays) => (await db.query(`select sub_user from public.push_subscribers(array['citizen'], '{}', $1, null)`, [barangays])).rows.map((r) => r.sub_user)
+  const wide = await reached(null)
+  check('a whole-town notification goes to all three residents', [ids.za, ids.zb, ids.zn].every((id) => wide.includes(id)), JSON.stringify(wide.length))
+  const narrow = await reached(['Poblacion', 'Santa Clara'])
+  check('a notification for chosen barangays goes only to residents there', narrow.includes(ids.za) && !narrow.includes(ids.zb) && !narrow.includes(ids.zn), JSON.stringify(narrow.length))
+  await db.query(`delete from public.push_subscriptions where endpoint like 'https://fcm.googleapis.com/fcm/send/test-scope-%'`)
+
+  // Priority verification.
+  await as('za', 'select public.give_priority_consent()')
+  const add = (row) => {
+    const cols = Object.keys(row)
+    return attempt('za', `insert into public.priority_members (${cols.join(', ')}) values (${cols.map((_, i) => `$${i + 1}`).join(', ')}) returning id, status, proof_kind, guardian_consent`, Object.values(row))
+  }
+  const file = (name) => `${ids.za}/${name}`
+  check('a child\'s photo needs a parent\'s or guardian\'s consent', failed(await add({ full_name: 'Test Child', birth_year: year - 5, proof_path: file('kid.jpg'), proof_kind: 'photo' })))
+  const child = (await add({ full_name: 'Test Child', birth_year: year - 5, proof_path: file('kid.jpg'), proof_kind: 'photo', guardian_consent: true }))[0]
+  check('with the consent it is saved, waiting for review', child?.status === 'pending' && child.proof_kind === 'photo' && child.guardian_consent === true, JSON.stringify(child))
+  check('a photo of the person cannot be a PDF', failed(await add({ full_name: 'Test Lolo', birth_year: year - 70, proof_path: file('scan.pdf'), proof_kind: 'photo' })))
+  const document = (await add({ full_name: 'Test Lolo', birth_year: year - 70, proof_path: file('id.pdf'), proof_kind: 'document', guardian_consent: true }))[0]
+  check('a supporting document (PDF) is saved; consent applies only to photos', document?.proof_kind === 'document' && document.guardian_consent === false, JSON.stringify(document))
+  const noProof = (await add({ full_name: 'Test Lola', birth_year: year - 82, needs: '{mobility}', proof_kind: 'document' }))[0]
+  check('without a file nothing is recorded as evidence, and the person is still listed', noProof?.status === 'pending' && noProof.proof_kind === null, JSON.stringify(noProof))
+  const older = (await add({ full_name: 'Test Tito', birth_year: year - 40, needs: '{pwd}', proof_path: file('old.jpg') }))[0]
+  check('a proof without a kind (older app) is still accepted', older?.proof_kind === null && older.status === 'pending', JSON.stringify(older))
+
+  const statusOf = async (id) => one(`select status, review_note, reviewed_by, reviewed_at from public.priority_members where id = '${id}'`)
+  const review = (who, id, status, note = null) => attempt(who, 'update public.priority_members set status = $2, review_note = $3 where id = $1 returning status', [id, status, note])
+  await review('r1', noProof.id, 'verified')
+  await review('admin:password-only', noProof.id, 'verified')
+  await review('zb', noProof.id, 'verified')
+  check('a rescuer, an admin without two-step sign-in or another resident cannot review', (await statusOf(noProof.id)).status === 'pending')
+  check('an admin cannot change the kind of evidence', failed(await attempt('admin', `update public.priority_members set proof_kind = 'photo' where id = $1`, [document.id])))
+  check('rejecting needs a reason', failed(await review('admin', noProof.id, 'rejected')))
+  const approved = await review('admin', noProof.id, 'verified')
+  const after = await statusOf(noProof.id)
+  check('an admin approves someone who sent no proof; reviewer and time are stamped', approved[0]?.status === 'verified' && after.reviewed_by === ids.admin && after.reviewed_at !== null, JSON.stringify(after))
+  await review('admin', child.id, 'rejected', 'Test: photo too dark, please send a birth certificate')
+  await review('admin', noProof.id, 'rejected', 'Test: not confirmed by the barangay')
+  const log = await attempt('admin', `select member_id, reviewer_id, decision, previous_status, note, had_proof from public.priority_review_log where owner_id = $1 order by decided_at, id`, [ids.za])
+  check('every decision is kept: who, what, from which status and why', Array.isArray(log) && log.length === 3
+    && log[0].decision === 'verified' && log[0].previous_status === 'pending' && log[0].had_proof === false && log[0].reviewer_id === ids.admin
+    && log[1].decision === 'rejected' && log[1].note.startsWith('Test: photo') && log[1].had_proof === true
+    && log[2].decision === 'rejected' && log[2].previous_status === 'verified', JSON.stringify(log))
+  check('residents and rescuers cannot read the decision history', (await attempt('za', 'select id from public.priority_review_log')).length === 0 && (await attempt('r1', 'select id from public.priority_review_log')).length === 0)
+  check('nobody can write the decision history directly', failed(await attempt('admin', `insert into public.priority_review_log (decision) values ('verified')`)))
+  // Rejected or unverified people still count on calls and in the ranking.
+  const counted = await one(`select public.priority_categories('${ids.za}', 'all') as cats, public.priority_people_count('${ids.za}') as people`)
+  check('rejected and unverified people still count (SOS and ranking)', counted.cats.includes('child') && counted.cats.includes('senior') && counted.people >= 3, JSON.stringify(counted))
+  const receipt = await attempt('za', "select public.submit_citizen_sos($1, auth.uid(), 'self', 'Poblacion', 'Test: scope check SOS') as receipt", ['e8e8e8e8-0000-4000-8000-00000000000a'])
+  const sos = failed(receipt) ? null : await one(`select priority_needs, priority_people from public.incident_reports where id = '${receipt[0].receipt.id}'`)
+  check('an SOS goes through with no or rejected proofs, carrying every declared need', sos?.priority_needs.includes('child') && sos.priority_people >= 3, failed(receipt) ? receipt : JSON.stringify(sos))
+  // The household changing the evidence starts a new review; that is not logged as a decision.
+  await review('admin', document.id, 'verified')
+  await attempt('za', `update public.priority_members set proof_kind = 'photo', proof_path = $2 where id = $1`, [document.id, file('lolo.jpg')])
+  check('a new proof from the household is reviewed again', (await statusOf(document.id)).status === 'pending')
+  check('...and the household\'s own change is not a review decision', (await one(`select count(*)::int as n from public.priority_review_log where member_id = '${document.id}'`)).n === 1)
+  await db.exec(`reset role; delete from public.incident_reports where notes = 'Test: scope check SOS';`)
+}
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)
 const total = sections.reduce((sum, s) => sum + s.ok, 0)

@@ -64,6 +64,9 @@ const PRIORITY_COLUMNS_OLD = 'id, user_id, category, full_name, birth_year, due_
 // Household members (household information migration): relationship, birth
 // date and the declared needs.
 const PRIORITY_COLUMNS = `${PRIORITY_COLUMNS_OLD}, relationship, birth_date, needs`
+// Kind of evidence and a guardian's consent for a child's photo (priority
+// evidence migration). Read with a fallback until it is applied.
+const PRIORITY_EVIDENCE_COLUMNS = `${PRIORITY_COLUMNS}, proof_kind, guardian_consent`
 
 function requireClient() {
   if (!supabase) {
@@ -2224,7 +2227,8 @@ function removeProofs(paths) {
 export async function getMyPriorityMembers() {
   const userId = await currentUserId()
   const load = (columns) => requireClient().from('priority_members').select(columns).eq('user_id', userId).order('created_at')
-  let { data, error } = await load(PRIORITY_COLUMNS)
+  let { data, error } = await load(PRIORITY_EVIDENCE_COLUMNS)
+  if (isMissingColumn(error)) ({ data, error } = await load(PRIORITY_COLUMNS))
   // Before the household migration: the one category becomes the list of needs.
   if (isMissingColumn(error)) {
     ;({ data, error } = await load(PRIORITY_COLUMNS_OLD))
@@ -2276,7 +2280,9 @@ export async function answerPriorityQuestion(hasPriority) {
 // Adds a household member, or edits one (an edit makes a verified member
 // unverified again). A proof is optional; a new one replaces the old file once
 // the member is saved. Age categories come from the birth date or year.
-export async function savePriorityMember({ id = null, fullName, relationship = '', birthDate = '', birthYear = '', needs = [], dueDate = '', details = '', proofFile = null, oldProofPath = null }) {
+// proofKind: 'document' (preferred) or 'photo' of the person; a child's photo
+// needs guardianConsent (checked again by the database).
+export async function savePriorityMember({ id = null, fullName, relationship = '', birthDate = '', birthYear = '', needs = [], dueDate = '', details = '', proofFile = null, oldProofPath = null, proofKind = null, guardianConsent = false }) {
   const client = requireClient()
   const userId = await currentUserId()
   const proofPath = proofFile ? await uploadPriorityProof(userId, proofFile) : oldProofPath
@@ -2289,11 +2295,18 @@ export async function savePriorityMember({ id = null, fullName, relationship = '
     due_date: needs.includes('pregnant') ? dueDate || null : null,
     details: details?.trim() || null,
     proof_path: proofPath,
+    proof_kind: proofPath ? proofKind : null,
+    guardian_consent: Boolean(proofPath && proofKind === 'photo' && guardianConsent),
   }
-  const request = id
-    ? client.from('priority_members').update(row).eq('id', id)
-    : client.from('priority_members').insert(row)
-  const { data, error } = await request.select(PRIORITY_COLUMNS).single()
+  const send = (values, columns) => (id
+    ? client.from('priority_members').update(values).eq('id', id)
+    : client.from('priority_members').insert(values)).select(columns).single()
+  let { data, error } = await send(row, PRIORITY_EVIDENCE_COLUMNS)
+  if (isMissingColumn(error)) {
+    // Before the evidence migration: saved without the kind of evidence.
+    const { proof_kind: _kind, guardian_consent: _consent, ...older } = row
+    ;({ data, error } = await send(older, PRIORITY_COLUMNS))
+  }
   if (error) {
     if (proofFile) removeProofs([proofPath])
     throw new Error(error.message)
@@ -2322,12 +2335,15 @@ export async function getPriorityProofUrl(path) {
   return data.signedUrl
 }
 
-// Admins: every entry with the household's contact details.
+// Admins: every entry (with or without a proof) with the household's contact
+// details and who reviewed it.
 export async function getPriorityReviewQueue() {
-  const { data, error } = await requireClient()
+  const load = (columns) => requireClient()
     .from('priority_members')
-    .select(`${PRIORITY_COLUMNS}, household:profiles!priority_members_user_id_fkey(display_name, phone, barangay)`)
+    .select(`${columns}, reviewed_by, household:profiles!priority_members_user_id_fkey(display_name, phone, barangay)`)
     .order('created_at')
+  let { data, error } = await load(PRIORITY_EVIDENCE_COLUMNS)
+  if (isMissingColumn(error)) ({ data, error } = await load(PRIORITY_COLUMNS))
   if (error) throw localError('failLoadPriority', error.message)
   return data
 }
@@ -2424,12 +2440,17 @@ export async function getCallHousehold(reportId) {
   return data
 }
 
+// Admins (two-step sign-in): verify, reject (a reason is required) or revoke.
+// The database stamps the reviewer and time and keeps every decision
+// (priority_review_log).
 export async function reviewPriorityMember(id, status, note = null) {
-  const { data, error } = await requireClient()
+  const send = (columns) => requireClient()
     .from('priority_members')
     .update({ status, review_note: note?.trim() || null })
     .eq('id', id)
-    .select(PRIORITY_COLUMNS)
+    .select(`${columns}, reviewed_by`)
+  let { data, error } = await send(PRIORITY_EVIDENCE_COLUMNS)
+  if (isMissingColumn(error)) ({ data, error } = await send(PRIORITY_COLUMNS))
   if (error) throw new Error(error.message)
   if (!data.length) throw localError('failReviewNeedsCode')
   return data[0]

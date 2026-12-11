@@ -80,6 +80,7 @@ import { ActivityFeed, AlertForm, AlertList, CentersPanel, TeamsPanel } from './
 import { AnalyticsPanel } from './admin/AnalyticsPanel.jsx'
 import { PriorityPanel } from './admin/PriorityPanel.jsx'
 import { HouseholdsPanel } from './admin/HouseholdsPanel.jsx'
+import { memberCategories } from '../lib/priority.js'
 import { hazardZones } from '../lib/hazards.js'
 import { useConfirm } from '../components/ConfirmDialog.jsx'
 import { rejectQuestion } from './admin/reportDecisions.js'
@@ -585,6 +586,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     try {
       const updated = await reviewPriorityMember(member.id, status, note)
       setPriority((current) => ({ ...current, members: current.members.map((item) => item.id === member.id ? { ...item, ...updated } : item) }))
+      reloadHouseholds()
       showNotice(status === 'verified'
         ? t('adPriorityVerified', { name: member.full_name })
         : t(member.status === 'verified' ? 'adPriorityRevoked' : 'adPriorityRejected', { name: member.full_name }))
@@ -639,8 +641,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
   const flaggedAccounts = new Set(security.flags.filter((flag) => !flag.cleared_at).map((flag) => flag.user_id)).size
 
-  // Proofs are optional: only people sent with one wait for a check.
-  const proofQueue = priority.members.filter((member) => member.proof_path)
+  // Everyone who needs priority can be reviewed, with or without a proof
+  // (proofs are optional). People with no priority need are left out.
+  const reviewQueue = priority.members.filter((member) => member.proof_path || memberCategories(member).length > 0)
+  const reviewById = new Map(priority.members.map((member) => [member.id, member]))
+  const personName = (id) => staff.find((person) => person.id === id)?.display_name || t('adUnnamedAccount')
   const navLabels = t('adNav')
   const adminNavItems = [
     { id: 'dashboard', icon: 'grid' },
@@ -649,7 +654,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     { id: 'map', icon: 'map' },
     { id: 'centers', icon: 'home' },
     { id: 'teams', icon: 'users' },
-    { id: 'priority', icon: 'accessible', count: proofQueue.filter((member) => member.status === 'pending').length },
+    { id: 'priority', icon: 'accessible', count: reviewQueue.filter((member) => member.status === 'pending').length },
     { id: 'analytics', icon: 'chart' },
     { id: 'security', icon: 'shield', count: flaggedAccounts + openAppeals },
   ]
@@ -786,7 +791,10 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           </section>
           <section class="admin-recent-alerts admin-activity-panel">
             <div class="admin-section-heading"><h2>{t('adRecentActivity')}</h2><Icon name="history" size={16} /></div>
-            <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} loadError={eventsError} onRetry={reloadEvents.now} limit={6} lang={lang} />
+            {/* Scrolls inside the card; reachable by keyboard to scroll. */}
+            <div class="admin-activity-scroll" tabIndex={0} role="region" aria-label={t('adRecentActivity')}>
+              <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} loadError={eventsError} onRetry={reloadEvents.now} limit={6} lang={lang} />
+            </div>
           </section>
         </div>
       </div>
@@ -902,9 +910,12 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           staffName={(id) => staff.find((person) => person.id === id)?.display_name || t('adUnnamedRescuer')}
           onStartEvacuation={handleStartEvacuation}
           onUpdateEvacuation={handleUpdateEvacuation}
+          reviewMembers={reviewById}
+          reviewingId={reviewingId}
+          onReview={handlePriorityReview}
           lang={lang}
         />
-        <PriorityPanel members={proofQueue} loading={priority.loading} error={priority.error} onRetry={retryPriority} busyId={reviewingId} onReview={handlePriorityReview} lang={lang} />
+        <PriorityPanel members={reviewQueue} loading={priority.loading} error={priority.error} onRetry={retryPriority} busyId={reviewingId} onReview={handlePriorityReview} staffName={personName} lang={lang} />
       </>}
 
       {activeTab === 'security' && <>

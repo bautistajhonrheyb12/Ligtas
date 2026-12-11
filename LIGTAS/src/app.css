@@ -1857,6 +1857,24 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   display: grid;
   gap: 16px;
 }
+/* Recent activity scrolls inside its card (newest first), so the side column
+   stays close to the map's height. On wide screens the map column also
+   stretches to the side cards, so no blank area is left under the map. */
+.admin-activity-scroll {
+  max-height: 300px;
+  margin-right: -6px;
+  padding-right: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-radius: 8px;
+}
+.admin-activity-scroll:focus-visible { outline: 2px solid rgb(var(--blue-33-line)); outline-offset: 2px; }
+@media (min-width: 901px) {
+  .admin-overview-content { align-items: stretch; }
+  .admin-overview-map { display: flex; flex-direction: column; }
+  .admin-overview-map .ops-map-frame:not(.is-fullscreen) { flex: 1 1 auto; height: auto; }
+}
 .admin-ui .admin-recent-alerts {
   padding: 17px;
   border: 1px solid rgb(var(--teal-94-line));
