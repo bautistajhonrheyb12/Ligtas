@@ -138,8 +138,8 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
   const markSent = (report, hadPosition) => {
     if (sentRef.current) return
     sentRef.current = true
-    if (!hadPosition && report?.id) setPendingSosId(report.id)
-    setPhase(report?.status === 'Pending' ? 'held' : 'sent')
+    if (!hadPosition && report?.id && report.status !== 'Paused') setPendingSosId(report.id)
+    setPhase(report?.status === 'Paused' ? 'paused' : report?.status === 'Pending' ? 'held' : 'sent')
     onSent(report)
   }
 
@@ -225,7 +225,7 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
   const resultRef = useRef(null)
-  useEffect(() => { if (['sent', 'held', 'offline', 'unconfirmed'].includes(phase)) resultRef.current?.focus({ preventScroll: true }) }, [phase])
+  useEffect(() => { if (['sent', 'held', 'paused', 'offline', 'unconfirmed'].includes(phase)) resultRef.current?.focus({ preventScroll: true }) }, [phase])
 
   const callButtons = <div class="guest-call-row">
     <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
@@ -355,9 +355,9 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
         </div>
       </div>}
 
-      {phase === 'held' && <div class="sos-result sos-unconfirmed" ref={resultRef} tabIndex="-1">
-        <h2 id="guest-sos-title">{t('guestHeldTitle')}</h2>
-        <p id="guest-sos-text" class="sos-offline">{t('guestHeldText')}</p>
+      {(phase === 'held' || phase === 'paused') && <div class="sos-result sos-unconfirmed" ref={resultRef} tabIndex="-1">
+        <h2 id="guest-sos-title">{t(phase === 'paused' ? 'sosPausedTitle' : 'guestHeldTitle')}</h2>
+        <p id="guest-sos-text" class="sos-offline">{t(phase === 'paused' ? 'sosPausedText' : 'guestHeldText')}</p>
         {callButtons}
         <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
       </div>}

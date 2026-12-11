@@ -8,8 +8,7 @@
 //               an account with confirmed false reports, a phone such an
 //               account used, a location problem, or a changed report
 //   false       an admin confirmed it as a deliberately false report
-// A label never hides, rejects or lowers anything: a suspicious SOS is shown
-// and handled like any other.
+// Labels describe evidence. The report's saved status controls its workflow.
 
 const SUSPICIOUS_FLAGS = ['test', 'prank', 'gibberish', 'restricted_account', 'shared_device']
 const DUPLICATE_FLAGS = ['repeated', 'copied']

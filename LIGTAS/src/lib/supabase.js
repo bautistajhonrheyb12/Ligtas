@@ -672,6 +672,7 @@ export async function submitIncidentReport({
   vulnerablePeople = false,
   locationAccuracy = null,
   expectedOwner = null,
+  returnReceipt = false,
 }) {
   if (reportType === 'SOS') throw new Error('Use the emergency submission service for SOS reports.')
   const client = requireClient()
@@ -702,7 +703,8 @@ export async function submitIncidentReport({
     row.photo_source = photoSource
     if (photoTakenAt) row.photo_taken_at = photoTakenAt
   }
-  let { data, error, status } = await client.from('incident_reports').insert(row).select('id')
+  const insert = () => client.from('incident_reports').insert(row).select('id, status')
+  let { data, error, status } = await insert()
   // Before the trust migration the device code is not kept, and before the
   // report checks migration neither is the photo's source: only the column the
   // database does not have yet is left out.
@@ -713,28 +715,28 @@ export async function submitIncidentReport({
       delete row.photo_source
       delete row.photo_taken_at
     } else break
-    ;({ data, error, status } = await client.from('incident_reports').insert(row).select('id'))
+    ;({ data, error, status } = await insert())
   }
   // Before the report categories migration, what an "Others" report is about
   // goes at the start of the notes instead, so it is not lost.
   if (isMissingColumn(error) && row.report_type_other) {
     row.notes = `${row.report_type_other}: ${row.notes}`.slice(0, 1000)
     delete row.report_type_other
-    ;({ data, error, status } = await client.from('incident_reports').insert(row).select('id'))
+    ;({ data, error, status } = await insert())
   }
   if (isMissingColumn(error)) {
     delete row.location_accuracy
-    ;({ data, error, status } = await client.from('incident_reports').insert(row).select('id'))
+    ;({ data, error, status } = await insert())
   }
   // An earlier attempt may have committed even if the phone missed the reply.
   // RLS and the owner filter keep recovery limited to the caller's own report.
   if (requestKey && (error || !data?.length) && !isNetworkError(error) && ![502, 503, 504].includes(status)) {
-    const { data: existing } = await client.from('incident_reports').select('id')
+    const { data: existing } = await client.from('incident_reports').select('id, status')
       .eq('id', requestKey).eq('reporter_id', userId).neq('report_type', 'SOS').maybeSingle()
     if (existing) {
       signReport(existing.id)
       requestPush('report', existing.id)
-      return existing.id
+      return returnReceipt ? existing : existing.id
     }
   }
   // The new categories need the report categories migration.
@@ -755,7 +757,7 @@ export async function submitIncidentReport({
   // report only shows as "Not signed" to staff.
   signReport(data[0].id)
   requestPush('report', data[0].id)
-  return data[0].id
+  return returnReceipt ? data[0] : data[0].id
 }
 
 export async function submitCitizenSos(report, expectedOwner = null) {
@@ -872,7 +874,8 @@ export async function findMyOpenSosSince(since) {
     .eq('reporter_id', userId)
     .eq('reporter_kind', 'guest')
     .eq('report_type', 'SOS')
-    .in('status', ['Pending', 'Verified'])
+    // Also recover the receipt for a paused submission after a lost response.
+    .in('status', ['Pending', 'Verified', 'Paused'])
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -1042,7 +1045,7 @@ export async function recordGuestCheck(token) {
 }
 
 // A guest SOS. Only the server's answer counts as sent: returns { id, status }
-// ('Verified' = with rescuers now, 'Pending' = an admin checks it first).
+// Verified goes to rescuers, Pending uses the guest checks, Paused needs moderation.
 export async function submitGuestSos({ emergency, location, notes, latitude = null, longitude = null, locationSource = null, locationAccuracy = null, peopleAffected = null, vulnerableKinds = [], vulnerablePeople = false, contactName = '', contactPhone = '' }) {
   const client = requireClient()
   const { data: { session } } = await client.auth.getSession()
@@ -1106,10 +1109,19 @@ export async function getReportPhotoUrl(path) {
 }
 
 export async function getIncidentReports() {
-  const { data, error } = await withReportColumns((columns) => requireClient()
-    .from('incident_reports')
-    .select(columns)
-    .order('created_at', { ascending: false }))
+  const { data, error } = await withReportColumns(async (columns) => {
+    const list = () => requireClient().from('incident_reports').select(columns)
+      .order('created_at', { ascending: false }).order('id', { ascending: false })
+    const recent = await list().neq('status', 'Paused')
+    if (recent.error) return recent
+
+    // The general activity list has a server row limit. Load the entire review
+    // queue separately so new incidents cannot push older holds out of view.
+    const paused = await readAllPages(() => list().eq('status', 'Paused'))
+    if (paused.error) return { error: paused.error }
+    const reports = new Map([...recent.data, ...paused.rows].map((report) => [report.id, report]))
+    return { data: [...reports.values()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)), error: null }
+  })
 
   if (error) {
     throw localError('failLoadReports', error.message)
@@ -1137,17 +1149,18 @@ export async function getRescuerIncidentReports() {
   return data
 }
 
-export async function updateIncidentReport(reportId, changes) {
-  const { data, error } = await withReportColumns((columns) => requireClient()
-    .from('incident_reports')
-    .update(changes)
-    .eq('id', reportId)
-    .select(columns)
-    .single())
+export async function updateIncidentReport(reportId, changes, expectedStatus = null) {
+  const { data, error } = await withReportColumns((columns) => {
+    const query = requireClient().from('incident_reports').update(changes).eq('id', reportId)
+    return expectedStatus
+      ? query.eq('status', expectedStatus).select(columns).maybeSingle()
+      : query.select(columns).single()
+  })
 
   if (error) {
     throw localError('failUpdateReport', error.message)
   }
+  if (!data) throw localError('failReportReviewChanged')
 
   requestPush('report', reportId)
   return data

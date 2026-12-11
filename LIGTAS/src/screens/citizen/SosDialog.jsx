@@ -18,7 +18,7 @@ const LIVE_POSITION_MAX_AGE_MS = 2 * 60 * 1000
 const SEND_SLOW_MS = 8000
 const SEND_WAIT_MS = 20000
 
-// SOS skips admin review and reaches rescuers immediately, so it asks for
+// SOS normally reaches rescuers immediately, so it asks for
 // one deliberate confirmation and always offers a phone fallback. It is never
 // held back waiting for GPS: Send works at once. Without a fix yet, the SOS
 // goes out straight away and the position is added the moment it is found
@@ -123,7 +123,9 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
     if (sentRef.current) return
     sentRef.current = true
     setSentMode(result.mode)
-    if (!['Pending', 'Verified'].includes(result.status)) {
+    if (result.status === 'Paused') {
+      setPhase('paused')
+    } else if (!['Pending', 'Verified'].includes(result.status)) {
       setPhase('closed')
     } else {
       setPhase('sent')
@@ -326,6 +328,14 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       {view === 'closed' && <div class="sos-result" ref={resultRef} tabIndex="-1">
         <h2 id="sos-title">{t('sosTitle')}</h2>
         <p id="sos-text" role="status">{t('sosNoLongerActive')}</p>
+        <div class="sos-actions">
+          <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
+          <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
+        </div>
+      </div>}
+      {view === 'paused' && <div class="sos-result sos-unconfirmed" ref={resultRef} tabIndex="-1">
+        <h2 id="sos-title">{t('sosPausedTitle')}</h2>
+        <p id="sos-text" class="sos-offline">{t('sosPausedText')}</p>
         <div class="sos-actions">
           <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
           <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>

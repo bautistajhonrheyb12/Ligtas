@@ -28,10 +28,10 @@ function SeenOnScreen({ report }) {
   return <span ref={ref} class="seen-probe" aria-hidden="true" />
 }
 
-const FILTERS = ['All', 'Pending', 'Verified', 'Resolved', 'Rejected', 'Cancelled', 'SOS']
+const FILTERS = ['All', 'Pending', 'Paused', 'Verified', 'Resolved', 'Rejected', 'Cancelled', 'SOS']
 const PAGE_SIZE = 30
 // Each status has its own icon as well as its colour and word.
-export const STATUS_ICONS = { Pending: 'clock', Verified: 'check', Resolved: 'flag', Rejected: 'x', Cancelled: 'back' }
+export const STATUS_ICONS = { Pending: 'clock', Paused: 'alert', Verified: 'check', Resolved: 'flag', Rejected: 'x', Cancelled: 'back' }
 const URGENCY = { Critical: 0, Urgent: 1, Normal: 2 }
 const time = (report) => new Date(report.created_at).getTime()
 const SORTS = {
@@ -114,7 +114,7 @@ const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getB
 
 export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportIds, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
   // Reports of the same incident by different people (lib/clusters.js).
-  const groups = incidentGroups(reports)
+  const groups = incidentGroups(reports.filter((report) => report.status !== 'Paused'))
   // One verification label per report (lib/verification.js).
   const labelOf = (report) => verificationLabel(report, { isFalse: falseReportIds.has(report.id), isTampered: integrity[report.id] === 'tampered' })
   // The same person's other reports in the last 30 days (null when none).
@@ -146,7 +146,17 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
   // back to its current value until the change is confirmed and saved.
   const reject = async (report) => {
     const reason = await confirm(rejectQuestion(report, lang))
-    if (reason) onUpdate(report.id, { status: 'Rejected', resolution_note: reason })
+    if (reason) onUpdate(report.id, { status: 'Rejected', resolution_note: reason }, report.status === 'Paused' ? 'Paused' : undefined)
+  }
+  const verifyPaused = async (report) => {
+    if (await confirm({
+      title: t('adPausedVerifyTitle'),
+      message: t(report.report_type === 'SOS' ? 'adPausedVerifySos' : 'adPausedVerifyReport'),
+      confirmLabel: t('adVerifyPaused'),
+      cancelLabel: t('cancel'),
+      tone: 'primary',
+      icon: 'check',
+    })) onUpdate(report.id, { status: 'Verified' }, 'Paused')
   }
   const changeStatus = async (report, select) => {
     const status = select.value
@@ -277,6 +287,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
     const type = reportTypeStyle(report.report_type)
     const typeName = reportTypeLabel(report, lang)
     const isBusy = updatingReportIds.has(report.id)
+    const isPaused = report.status === 'Paused'
     // A team as the Assigned team menu names it: name, availability, active calls.
     const teamLabel = (person) => {
       const availability = availabilityOf(statuses, person.id)?.availability
@@ -305,6 +316,9 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           <Icon name="alert" size={14} /><span><b>{t('adLocationCheck')}</b> {report.location_flag}</span>
         </p>}
         <ContentFlagsNote report={report} lang={lang} />
+        {isPaused && <p class="location-warning" role="note">
+          <Icon name="alert" size={14} /><span><b>{t('adPausedReportTitle')}</b> {t('adPausedReportText')}</span>
+        </p>}
         {(() => {
           // What this person has sent before (staff only).
           const history = historyOf(report)
@@ -354,6 +368,10 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
           <button type="button" class="approve-button" disabled={isBusy} onClick={() => onUpdate(report.id, { status: 'Verified' })}><Icon name="check" size={14} /> {t('adApprove')}</button>
           <button type="button" class="reject-button" disabled={isBusy} onClick={() => reject(report)}><Icon name="x" size={14} /> {t('adReject')}</button>
         </div>}
+        {isPaused && <div class="admin-report-actions">
+          <button type="button" class="approve-button" disabled={isBusy} onClick={() => verifyPaused(report)}><Icon name="check" size={14} /> {t('adVerifyPaused')}</button>
+          <button type="button" class="reject-button" disabled={isBusy} onClick={() => reject(report)}><Icon name="x" size={14} /> {t('adReject')}</button>
+        </div>}
         {(report.status === 'Pending' || report.status === 'Verified') && report.report_type !== 'SOS' && <label class="admin-status-override admin-priority-select">
           <span>{t('adPriority')}</span>
           <select aria-label={t('adChangePriority', { type: typeName })} title={priorityLabel(report.priority, lang)} value={report.priority} disabled={isBusy} onChange={(event) => onUpdate(report.id, { priority: event.currentTarget.value })}>
@@ -377,7 +395,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         {report.report_type === 'SOS' && <SosOutcomeControls key={`outcome:${report.id}`} report={report} lang={lang} viewer="admin" onChanged={onRetry} />}
         {report.report_type === 'SOS' && <SosPlaceCorrection key={`place:${report.id}`} report={report} lang={lang} onChanged={onRetry} />}
         {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">{t('adByName', { name: staffName(report.assigned_to) })}{report.resolved_at ? ` · ${timeAgo(report.resolved_at, lang)}` : ''}</small>}
-        {report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
+        {!isPaused && report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
           <span>{t('adChangeStatus')}</span>
           <select aria-label={t('adChangeStatusLabel', { type: typeName })} title={filterLabels[report.status] ?? report.status} value={report.status} disabled={isBusy} onChange={(event) => changeStatus(report, event.currentTarget)}>
             {['Pending', 'Verified', 'Resolved', 'Rejected'].map((status) => <option value={status} key={status}>{filterLabels[status]}</option>)}
@@ -412,7 +430,15 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
       <div class="admin-report-filters">
         {FILTERS.map((item) => {
           const count = item === 'All' ? reports.length : item === 'SOS' ? reports.filter((report) => report.report_type === 'SOS').length : reports.filter((report) => report.status === item).length
-          return <button type="button" class={filter === item ? 'active' : ''} onClick={() => { setFilter(item); setVisibleCount(PAGE_SIZE) }} key={item}>{filterLabels[item]} <b>{count}</b></button>
+          return <button type="button" class={filter === item ? 'active' : ''} aria-pressed={filter === item} onClick={() => {
+            if (item === 'Paused' && filter !== item) {
+              setSearch('')
+              setCategory('')
+              setLabelFilter('all')
+            }
+            setFilter(item)
+            setVisibleCount(PAGE_SIZE)
+          }} key={item}>{filterLabels[item]} <b>{count}</b></button>
         })}
       </div>
     </div>

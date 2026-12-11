@@ -601,8 +601,8 @@ only those to follow up, or all. Reviews are kept and cannot be deleted.
 ### Message checks and photo source
 
 Migration `20261203120000_report_checks.sql`. Before each report the database sets
-`content_flags`, which staff see on admin and rescuer cards as **Check first:** …
-Nothing is ever refused or hidden for them; the app cannot set or change them.
+`content_flags`, which staff see on admin and rescuer cards as **Check first**.
+The database sets these flags from the report and retains them on edits.
 
 | Flag | When |
 |---|---|
@@ -615,6 +615,18 @@ Nothing is ever refused or hidden for them; the app cannot set or change them.
 Short messages, spelling, text-speak ("pls hlp kmi d2") and missing words are never
 flagged, and the app's default SOS text never counts as repeated or copied. To try
 a message: `select public.message_flags('your text');` in the SQL Editor.
+
+For an existing deployment, publish the updated app before enabling report
+holds so the browser can display Paused receipts. Then apply
+`20261211211000_report_prank_detection.sql` followed by
+`20261211212000_pause_explicit_prank_reports.sql`.
+The classifier uses the complete report message and puts clear admissions of
+fabrication in **Reports → Paused**. Profanity, urgency, capitalization, or a
+warning flag on its own leaves the report on its normal path. Paused SOS goes
+to an administrator for review before dispatch. **Verify** releases the report.
+**Reject** records the review reason. Account penalties remain a separate decision.
+The status migration also checks already flagged ordinary reports still in
+Pending and moves clear admissions into Paused.
 
 Report photos are camera first: **Take photo** opens the camera and **Choose from
 gallery instead** is the smaller second option. A photo counts as taken live only

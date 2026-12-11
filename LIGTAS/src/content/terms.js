@@ -65,13 +65,13 @@ export const terms = {
           'To stop spam, you can have up to 3 reports waiting for review at a time, and send up to 3 reports every 10 minutes and 10 every 24 hours. SOS has its own limit of 3 every 10 minutes and is never blocked by the report limits. You can upload up to 10 report photos every 10 minutes.',
           'If an account gets three warnings in one day, its ordinary reports are paused until an administrator reviews them.',
           'Every report is digitally signed, so responders can tell if it was changed outside the app.',
-          'Messages that look like a test, a prank, random typing, the same message sent again and again, or text copied from someone else\'s report are marked for administrators to check. Nothing is refused or hidden for this.',
+          'Messages that look like a test, a prank, random typing, repeated or copied text may be flagged. When a message clearly says the report was made up, LIGTAS saves it in Paused for an administrator to review.',
           'For a report photo, LIGTAS notes whether it was taken with the camera just before sending or chosen from your gallery, so responders know how current it is.',
           'Each install of LIGTAS keeps a random code on your phone and sends it with your reports. It is not a fingerprint: nothing about your phone is read, and clearing the app\'s data makes a new one. It is used only to notice accounts that misuse LIGTAS, and never blocks a report on its own.',
           'Reports of the same incident sent by different people close together and at about the same time are grouped, so responders can see how many people reported it.',
           'While your SOS is open, pressing SOS again opens it so you can add an update, instead of sending another.',
         ] },
-        { callout: '**These checks never block an SOS.** If something about it looks wrong, it still goes through, marked so rescuers call you first.', tone: 'info' },
+        { callout: '**If your SOS is paused and you need immediate help, call MDRRMO Rescue.** An administrator can verify a paused SOS and send it to rescuers.', tone: 'info' },
       ] },
       { id: 'conduct', title: 'Things you must not do', blocks: [
         { list: [
@@ -231,13 +231,13 @@ export const terms = {
           'Para mapigilan ang spam, hanggang 3 ulat ang puwedeng naghihintay ng pagsusuri nang sabay, at hanggang 3 ulat kada 10 minuto at 10 kada 24 na oras ang puwede mong ipadala. May sariling limitasyon ang SOS na 3 kada 10 minuto, at hindi ito kailanman hinaharangan ng mga limitasyon sa ulat. Hanggang 10 litrato ng ulat kada 10 minuto ang puwede mong i-upload.',
           'Kapag tatlong babala ang natanggap ng isang account sa loob ng isang araw, ipinapahinto muna ang mga karaniwang ulat nito hanggang suriin ng administrator.',
           'May digital signature ang bawat ulat, kaya malalaman ng mga tagatugon kung binago ito sa labas ng app.',
-          'Minamarkahan para suriin ng administrator ang mga mensaheng mukhang test, biro, random na pagta-type, paulit-ulit na mensahe, o kinopya mula sa ulat ng ibang tao. Hindi ito dahilan para tanggihan o itago ang ulat.',
+          'Maaaring markahan ang mensaheng mukhang test, biro, random na pagta-type, paulit-ulit o kinopyang teksto. Kapag malinaw na sinasabi ng mensahe na gawa-gawa ang ulat, itinatabi ito sa Paused para suriin ng administrator.',
           'Sa litrato ng ulat, itinatala ng LIGTAS kung kinuha ito gamit ang camera bago ipadala o pinili mula sa gallery mo, para malaman ng mga tagatugon kung gaano ito kabago.',
           'Bawat install ng LIGTAS ay may random na code na nakatago sa phone mo at ipinapadala kasama ng mga ulat mo. Hindi ito fingerprint: walang binabasa tungkol sa phone mo, at may bagong code kapag binura ang data ng app. Ginagamit lang ito para mapansin ang mga account na nang-aabuso sa LIGTAS, at hindi ito kailanman nagiging dahilan para harangin ang ulat.',
           'Pinagsasama-sama ang mga ulat ng parehong insidente mula sa iba\'t ibang tao na magkakalapit at halos sabay, para makita ng mga tagatugon kung ilan ang nag-ulat.',
           'Habang bukas ang SOS mo, kapag pinindot ulit ang SOS ay bubukas ito para makapagdagdag ka ng update, sa halip na magpadala ng isa pa.',
         ] },
-        { callout: '**Hindi kailanman hinaharang ng mga pagsusuring ito ang SOS.** Kung may mukhang mali rito, dadaan pa rin ito, may marka para tawagan ka muna ng mga rescuer.', tone: 'info' },
+        { callout: '**Kung naka-pause ang SOS mo at kailangan mo ng agarang tulong, tumawag sa MDRRMO Rescue.** Maaaring i-verify ng administrator ang naka-pause na SOS at ipadala ito sa mga rescuer.', tone: 'info' },
       ] },
       { id: 'conduct', title: 'Mga bawal gawin', blocks: [
         { list: [

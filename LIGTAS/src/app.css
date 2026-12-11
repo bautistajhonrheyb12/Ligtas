@@ -328,6 +328,8 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
 .admin-report-status { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: rgb(var(--blue-55-text)); font-size: var(--text-xs); font-weight: 800; }
 .admin-report-status span { padding: 4px 8px; border-radius: 999px; background: rgb(var(--teal-94-bg)); }
 .admin-report-status--pending span { color: rgb(var(--amber-53-text)); background: rgb(var(--amber-94-bg)); }
+.admin-report-status--paused span { color: rgb(var(--purple-54-text)); background: rgb(var(--purple-95-bg)); }
+.admin-review-panel .admin-paused-link { gap: 8px; margin: 10px 0 0; color: rgb(var(--purple-54-text)); font-size: var(--text-xs); }
 .admin-report-status--verified span { color: rgb(var(--green-47-2-text)); background: rgb(var(--green-88-2-bg)); }
 .admin-report-status--resolved span { color: rgb(var(--teal-44-text)); background: rgb(var(--gray-89-bg)); }
 .admin-report-status--rejected span { color: rgb(var(--red-45-text)); background: rgb(var(--red-89-bg)); }

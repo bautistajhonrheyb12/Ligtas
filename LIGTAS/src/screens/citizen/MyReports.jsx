@@ -2,13 +2,17 @@ import { useState } from 'preact/hooks'
 import { getReportPhotoUrl } from '../../lib/supabase.js'
 import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 import { Icon, LoadingCards, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
+import { rescueHotline } from '../../lib/hotlines.js'
 import { EmptyState, LoadError } from '../../components/States.jsx'
 import { sosTimeline } from '../../lib/sosTracking.js'
 import { isStaleQueued, queuedReportId, requiresQueuedReview } from '../../lib/offlineQueue.js'
 
-const statusKey = { Pending: 'statusPending', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
+const statusKey = { Pending: 'statusPending', Paused: 'statusPaused', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
 
 function reportSteps(report, t) {
+  if (report.status === 'Paused') {
+    return [{ label: t('stepSent'), done: true }, { label: t('statusPaused'), done: false }]
+  }
   if (report.status === 'Rejected' || report.status === 'Cancelled') {
     return [{ label: t('stepSent'), done: true }, { label: t(statusKey[report.status]), done: true, ended: report.status === 'Rejected' ? 'is-rejected' : 'is-withdrawn' }]
   }
@@ -103,6 +107,9 @@ export function MyReports({ t, lang, reports, queued, loading, error, onRetry, o
           <ol class="report-steps">
             {reportSteps(report, t).map((step) => <li key={step.label} class={`${step.done ? 'is-done' : ''}${step.ended ? ` ${step.ended}` : ''}`}><i />{step.label}</li>)}
           </ol>
+          {report.status === 'Paused' && <p class="my-report-note">{t(report.report_type === 'SOS' ? 'sosPausedText' : 'pausedReportNote')}
+            {report.report_type === 'SOS' && <> <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a></>}
+          </p>}
           {report.resolution_note && <p class="my-report-note"><b>{report.status === 'Rejected' ? t('rejectReason') : t('responderNote')}:</b> {report.resolution_note}</p>}
           {(report.photo_path || (report.status === 'Pending' && report.report_type !== 'SOS')) && <div class="my-report-actions">
             {report.photo_path && <ReportPhoto path={report.photo_path} t={t} />}

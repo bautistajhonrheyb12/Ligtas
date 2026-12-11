@@ -89,7 +89,7 @@ import { barangayKey } from '../lib/barangays.js'
 import { isDarkLook, useTheme } from '../lib/theme.js'
 
 const severityKeys = { High: 'sevHigh', Moderate: 'sevModerate', Low: 'sevLow' }
-const statusKeys = { Pending: 'statusPending', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
+const statusKeys = { Pending: 'statusPending', Paused: 'statusPaused', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
 
 function alertMatchesArea(alert, barangay) {
   if (!alert.barangays?.length) return true
@@ -193,6 +193,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // One open SOS per person: pressing SOS again opens this one (SosDialog).
   const openSos = sosTracking.mode === 'waiting' || sosTracking.mode === 'tracking' ? sosTracking.report : null
   const openSosStep = openSos ? sosTracking.timeline.find((step) => step.current)?.key ?? null : null
+  // A paused receipt stays visible without enabling team tracking or live location sharing.
+  const latestSos = myReports.find((report) => report.report_type === 'SOS')
+  const pausedSos = !openSos && latestSos?.status === 'Paused' && Date.now() - new Date(latestSos.created_at).getTime() < 60 * 60 * 1000
   // Keeps this phone's notifications (if turned on) linked to this sign-in and language.
   useEffect(() => { if (!isGuest) syncPush(lang) }, [lang])
   const [focusTarget, setFocusTarget] = useState(null)
@@ -334,15 +337,15 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     return () => clearInterval(timer)
   }, [isOnline, navigationOpen])
   useEffect(() => () => routeRequestRef.current?.abort(), [])
-  // While an SOS is open its progress must not wait on the live connection: if
+  // While an SOS is open or waiting on review its progress must not wait on the live connection: if
   // that drops without notice (phones do), the reports are read again every
   // 20 s while LIGTAS is on screen. Stops when the SOS closes.
   const openSosId = openSos?.id ?? null
   useEffect(() => {
-    if (!openSosId) return undefined
+    if (!openSosId && !pausedSos) return undefined
     const timer = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) reloadMyReports() }, SOS_FALLBACK_MS)
     return () => clearInterval(timer)
-  }, [openSosId])
+  }, [openSosId, pausedSos])
   // Family members' safety changes on their phones, so it is checked every
   // minute while LIGTAS is open (notifications cover the time it is closed).
   useEffect(() => {
@@ -822,6 +825,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
 
         {activeTab === 'home' && <>
           <SosTracking tracking={sosTracking} t={t} lang={lang} onUpdate={() => { sosUpdateRef.current = true; setDialog('sos') }} />
+          {pausedSos && <div class="guest-closed" role="status">
+            <Icon name="alert" size={16} />
+            <span><strong>{t('sosPausedTitle')}</strong><small>{t('sosPausedText')} <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a></small></span>
+          </div>}
           {sosLive.sharing && <div class="sos-live-banner" role="status">
             <span class="sos-live-dot" aria-hidden="true" />
             <span><strong>{t('sosLiveSharing')}</strong><small>{t('sosLiveDetail', { time: timeAgo(sosLive.savedAt, lang).toLowerCase() })}</small></span>
@@ -1037,8 +1044,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     {dialog === 'report' && <ReportDialog t={t} ownerId={myId} limit={reportLimitReached(myReports, queuedReports)} onSos={() => setDialog('sos')} hasPhone={Boolean(profile?.phone)} onAddPhone={() => { setDialog(null); setProfileView('personal') }} onClose={() => setDialog(null)} onDone={(result) => {
       setDialog(null)
       setQueuedReports(getQueuedReports(myId))
-      pushToast(result === 'queued' ? t('reportQueued') : t('reportSent'), result === 'queued' ? 'info' : 'success')
-      if (result === 'sent') loadMyReports()
+      pushToast(t(result === 'queued' ? 'reportQueued' : result === 'paused' ? 'reportPaused' : 'reportSent'), result === 'sent' ? 'success' : 'info')
+      if (result !== 'queued') loadMyReports()
     }} />}
     {navTarget && <NavigationView
       destination={navCenter && canNavigateToCenter(navCenter) ? navCenter : navTarget}

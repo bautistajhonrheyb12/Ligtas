@@ -242,8 +242,8 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     }
     try {
       if (!navigator.onLine) return saveForLater()
-      await submitIncidentReport({ ...report, expectedOwner: ownerId })
-      onDone('sent')
+      const receipt = await submitIncidentReport({ ...report, expectedOwner: ownerId, returnReceipt: true })
+      onDone(receipt?.status === 'Paused' ? 'paused' : 'sent')
     } catch (submitError) {
       if (isNetworkError(submitError) || [502, 503, 504].includes(submitError?.status)) return saveForLater()
       // Signed out elsewhere: keep the report, which is sent after signing in

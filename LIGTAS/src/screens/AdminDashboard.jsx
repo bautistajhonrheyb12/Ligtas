@@ -342,8 +342,12 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('incident_reports', (change) => {
         if (change.eventType === 'INSERT') {
           const isSos = change.new.report_type === 'SOS'
-          pushToast(isSos ? tr('adToastSos', { place: change.new.location }) : tr('adToastNewReport', { type: reportTypeLabel(change.new, langRef.current).toLowerCase() }), isSos ? 'urgent' : 'info')
-          playAlertChime(isSos)
+          if (change.new.status === 'Paused') {
+            pushToast(tr('adToastPausedReport'), 'info')
+          } else {
+            pushToast(isSos ? tr('adToastSos', { place: change.new.location }) : tr('adToastNewReport', { type: reportTypeLabel(change.new, langRef.current).toLowerCase() }), isSos ? 'urgent' : 'info')
+            playAlertChime(isSos)
+          }
         }
         if (change.eventType === 'INSERT' && change.new.report_type === 'SOS') reloadReports.now()
         else reloadReports()
@@ -393,18 +397,19 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     navToggleRef.current?.focus()
   }
 
-  const updateReport = async (id, changes) => {
+  const updateReport = async (id, changes, expectedStatus) => {
     if (reportUpdates.current.has(id)) return
     reportUpdates.current.add(id)
     setUpdatingReportIds(new Set(reportUpdates.current))
     setNotice('')
     try {
-      const updated = await updateIncidentReport(id, changes)
+      const updated = await updateIncidentReport(id, changes, expectedStatus)
       setReports((current) => current.map((report) => report.id === id ? { ...report, ...updated } : report))
       reloadReports.now()
       showNotice(changes.assigned_to !== undefined ? t('adNoticeTeam') : changes.priority ? t('adNoticePriority', { priority: priorityLabel(changes.priority, lang) }) : t('adNoticeStatus'))
     } catch (error) {
       showNotice(error.message, true)
+      if (expectedStatus) reloadReports.now()
     } finally {
       reportUpdates.current.delete(id)
       setUpdatingReportIds(new Set(reportUpdates.current))
@@ -618,6 +623,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const freshReports = useFreshIds(reports, reportSignature, { ready: !reportsLoading })
   const sosReports = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified' && !report.assigned_to)
   const activeReports = reports.filter((report) => report.status === 'Verified' || report.status === 'Pending')
+  const pausedCount = reports.filter((report) => report.status === 'Paused').length
   // Open SOS calls are shown where the person is now (live location).
   const mapReports = markTampered(activeReports, integrity).map(placeReport)
   const staffById = new Map(staff.map((person) => [person.id, person]))
@@ -638,7 +644,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const navLabels = t('adNav')
   const adminNavItems = [
     { id: 'dashboard', icon: 'grid' },
-    { id: 'reports', icon: 'calls', count: pendingReports.length },
+    { id: 'reports', icon: 'calls', count: pendingReports.length + pausedCount },
     { id: 'alerts', icon: 'bell', count: alerts.filter((alert) => alert.accent === 'red').length },
     { id: 'map', icon: 'map' },
     { id: 'centers', icon: 'home' },
@@ -755,7 +761,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
                 </div>
               </article>
             })}
-            {!reportsLoading && !reportsLoadError && pendingReports.length === 0 && <EmptyState icon="check">{t('adAllReviewed')}</EmptyState>}
+            {!reportsLoading && !reportsLoadError && pendingReports.length === 0 && pausedCount === 0 && <EmptyState icon="check">{t('adAllReviewed')}</EmptyState>}
+            {pausedCount > 0 && <div class="admin-section-heading admin-paused-link">
+              <span>{t('adPausedReportTitle')}</span>
+              <button type="button" onClick={() => { setReportFilter('Paused'); selectAdminTab('reports') }}>{t('adReportFilters').Paused} <b>{pausedCount}</b> <span aria-hidden="true">›</span></button>
+            </div>}
           </section>
           <section class="admin-recent-alerts admin-capacity-panel">
             <div class="admin-section-heading"><h2>{t('adShelterCapacity')}</h2><button type="button" onClick={() => selectAdminTab('centers')}>{t('adManage')} <span>›</span></button></div>

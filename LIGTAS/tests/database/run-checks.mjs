@@ -3268,6 +3268,99 @@ if (process.env.ONLY !== 'old') {
   check('other residents and expired sessions lack report retry access', await retry('c2', 'report', fallbackReport.id) === false
     && await retry('c1:old-session', 'report', fallbackReport.id) === false)
 }
+{
+  startSection('Paused report moderation')
+  const prank = 'Trip lang namin, wala namang sunog'
+  const urgent = 'Puta, may sunog sa kusina, tulong!'
+  for (const [name, id, guest] of [
+    ['moderated', 'd7d7d7d7-0000-4000-8000-000000000001', false],
+    ['heldguest', 'd7d7d7d7-0000-4000-8000-000000000002', true],
+  ]) {
+    ids[name] = id
+    await db.query('insert into auth.users (id, is_anonymous) values ($1, $2)', [id, guest])
+    await db.query('insert into auth.sessions (id, user_id) values ($1, $2)', [sessionOf(name), id])
+  }
+
+  const [prankSql, prankFields] = insert({ report_type: 'Fire', notes: prank })
+  const [urgentSql, urgentFields] = insert({ report_type: 'Fire', notes: urgent })
+  const prankReport = (await as('moderated', prankSql, prankFields)).rows[0]
+  const urgentReport = (await as('moderated', urgentSql, urgentFields)).rows[0]
+  check('an explicit Tagalog prank is saved with status Paused', prankReport.status === 'Paused' && prankReport.content_flags.includes('prank'))
+  check('profanity in a plausible emergency stays on the normal Pending path', urgentReport.status === 'Pending' && !urgentReport.content_flags.includes('prank'))
+
+  for (const [note, pauses] of [
+    ['TR1P LNG NAMEN WLA NMN SNOG', true],
+    ['Aksidente sa kanto. Gawa2 ko lng yung report.', true],
+    ['This was a prank. There was no fire.', true],
+    ['Trip lang. Wala namang sunog, pero may batang naipit.', false],
+    ['Sabi nila joke lang, wala namang sunog.', false],
+    ['May sunog sa kusina lol. TULONG!!!', false],
+    ['Trip lang. Wala nang sunog.', false],
+  ]) {
+    const result = await as('moderated', 'select public.is_explicit_prank($1) as paused', [note])
+    check(`moderation rule: ${note}`, result.rows[0].paused === pauses)
+  }
+
+  const pausedQueue = (await as('admin', 'select id from public.incident_reports where status = $1 order by created_at desc, id desc', ['Paused'])).rows
+  check('the admin Paused query includes the prank and excludes the urgent report', pausedQueue.some((row) => row.id === prankReport.id)
+    && !pausedQueue.some((row) => row.id === urgentReport.id))
+  check('a different citizen and a rescuer cannot see the paused incident', (await as('c2', 'select id from public.incident_reports where id = $1', [prankReport.id])).rows.length === 0
+    && (await as('r1', 'select data->>\'id\' as id from public.get_rescuer_dispatch_queue() as data where data->>\'id\' = $1', [prankReport.id])).rows.length === 0)
+  check('a paused report is not automatically counted as a violation', (await db.query(
+    'select id from public.account_violations where report_id = $1', [prankReport.id],
+  )).rows.length === 0)
+
+  const [forgedSql, forgedFields] = insert({ report_type: 'Fire', status: 'Paused', notes: urgent })
+  await expectError('a resident cannot set Paused on a report', 'moderated', forgedSql, forgedFields)
+  const [wrongStateSql, wrongStateFields] = insert({ report_type: 'Fire', status: 'Verified', notes: prank })
+  await expectError('moderation cannot make an invalid Verified ordinary insert admissible', 'moderated', wrongStateSql, wrongStateFields)
+  check('a citizen cannot release their own held report', (await as('moderated',
+    "update public.incident_reports set status = 'Verified' where id = $1 returning id", [prankReport.id])).rows.length === 0)
+
+  const rejected = (await as('admin', "update public.incident_reports set status = 'Rejected', resolution_note = 'Reporter stated that there was no fire.' where id = $1 and status = 'Paused' returning status", [prankReport.id])).rows[0]
+  check('a reviewer can reject the prank without automatically penalizing the account', rejected?.status === 'Rejected'
+    && (await db.query('select id from public.account_violations where report_id = $1', [prankReport.id])).rows.length === 0)
+
+  await as('admin', `update public.sms_settings set mode = 'mock', sos_contacts = true, dispatch_enabled = true,
+    dispatch_number = '+639170000001', dispatch_monitored_by = 'Local test desk' where id = 1`)
+  await as('moderated', `insert into public.emergency_contacts (owner_id, name, phone, sms_opt_in)
+    values (auth.uid(), 'Synthetic contact', '+639171110101', true)`)
+  const submit = async (key, note) => (await as('moderated',
+    "select public.submit_citizen_sos($1, auth.uid(), 'self', 'Poblacion', $2) as receipt", [key, note],
+  )).rows[0].receipt
+  const dispatchHas = async (id) => (await as('r1',
+    "select data->>'id' as id from public.get_rescuer_dispatch_queue() as data where data->>'id' = $1", [id],
+  )).rows.length === 1
+  const sms = async (id) => (await db.query('select recipient_kind from public.sms_outbox where report_id = $1', [id])).rows
+  const firstKey = 'd7d7d7d7-0000-4000-8000-00000000000a'
+  const heldSos = await submit(firstKey, prank)
+  const retry = await submit(firstKey, prank)
+  check('a paused SOS is saved and a retry returns the same held receipt', heldSos.status === 'Paused' && retry.id === heldSos.id
+    && retry.status === 'Paused' && retry.created === false)
+  check('the SOS hold skips the help check-in and outward SOS notifications', !heldSos.checkin_saved && !(await dispatchHas(heldSos.id))
+    && (await sms(heldSos.id)).length === 0
+    && (await db.query("select action from public.report_events where report_id = $1 and action = 'SOS sent'", [heldSos.id])).rows.length === 0)
+
+  const urgentSos = await submit('d7d7d7d7-0000-4000-8000-00000000000b', urgent)
+  check('a new genuine SOS goes straight to dispatch even with an earlier hold', urgentSos.status === 'Verified'
+    && urgentSos.id !== heldSos.id && urgentSos.checkin_saved && await dispatchHas(urgentSos.id))
+  check('ordinary SOS notifications and mock dispatch SMS continue for the urgent SOS', (await sms(urgentSos.id)).length === 2
+    && (await db.query("select action from public.report_events where report_id = $1 and action = 'SOS sent'", [urgentSos.id])).rows.length === 1)
+
+  await as('admin', 'select public.set_guest_sos(true)')
+  const guest = (await as('heldguest', `insert into public.incident_reports (
+    reporter_id, report_type, status, priority, location, notes, contact_name, contact_phone
+  ) values (auth.uid(), 'SOS', 'Verified', 'Critical', 'Poblacion', $1, 'Synthetic guest', '09171110101') returning id, status`,
+  [`Fire: ${prank}`])).rows[0]
+  const guestLog = (await db.query('select held from public.guest_sos_requests where report_id = $1', [guest.id])).rows[0]
+  check('guest reports with the incident category prepended can enter Paused', guest.status === 'Paused' && guestLog?.held
+    && !(await dispatchHas(guest.id)) && (await sms(guest.id)).length === 0)
+  const released = (await as('admin', "update public.incident_reports set status = 'Verified' where id = $1 and status = 'Paused' returning status", [guest.id])).rows[0]
+  check('a reviewed SOS enters dispatch and queues its first dispatch SMS once', released?.status === 'Verified'
+    && await dispatchHas(guest.id) && (await sms(guest.id)).length === 1)
+  check('another review cannot overwrite a decision made on the held status', (await as('admin',
+    "update public.incident_reports set status = 'Rejected', resolution_note = 'Stale review' where id = $1 and status = 'Paused' returning id", [guest.id])).rows.length === 0)
+}
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)
 const total = sections.reduce((sum, s) => sum + s.ok, 0)

@@ -932,6 +932,7 @@ p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
   white-space: nowrap;
 }
 .my-report-status--pending { color: rgb(var(--amber-53-text)); background: rgb(var(--amber-95-2-bg)); }
+.my-report-status--paused { color: rgb(var(--purple-54-text)); background: rgb(var(--purple-95-bg)); }
 .my-report-status--verified { color: rgb(var(--blue-47-text)); background: rgb(var(--blue-95-bg)); }
 .my-report-status--resolved { color: rgb(var(--green-52-text)); background: rgb(var(--green-97-bg)); }
 .my-report-status--rejected { color: rgb(var(--red-45-text)); background: rgb(var(--red-92-bg)); }

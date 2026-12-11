@@ -76,11 +76,11 @@ export const privacy = {
           'A report whose position is outside Santa Maria, or a GPS report impossibly far from your last one, is not accepted.',
           'Reports sent from networks outside the Philippines are marked for responders.',
           'Repeated warnings within one day pause ordinary reports until an administrator reviews them.',
-          'Messages that look like a test, a prank, random typing, repeated or copied text are marked for administrators to check. They are never refused or hidden for this.',
+          'Test-like, prank-like, random, repeated or copied text may be flagged. If a message clearly says the report was made up, it is saved in Paused for an administrator to review.',
           'Reports of the same incident by different people close together are grouped, so responders see how many people reported it.',
         ] },
         { p: 'A violation is never automatic: only an administrator can confirm that a report was deliberately false, with a reason, and you can appeal in Profile → Account standing.' },
-        { p: 'An SOS is never blocked. Every warning is reviewed by an administrator, who can clear it. If you think a check got it wrong, contact us and a person will look into it.' },
+        { p: 'An administrator reviews a paused SOS before it can go to rescuers. If you need immediate help, call MDRRMO Rescue. If you think a check got it wrong, you can ask us to review it.' },
       ] },
       { id: 'see', title: 'Who can see your information', blocks: [
         { who: [
@@ -251,11 +251,11 @@ export const privacy = {
           'Hindi tinatanggap ang ulat na ang posisyon ay nasa labas ng Santa Maria, o ang GPS na ulat na imposibleng kalayo mula sa huli mong ulat.',
           'May marka para sa mga tagatugon ang mga ulat mula sa network sa labas ng Pilipinas.',
           'Ang paulit-ulit na babala sa loob ng isang araw ay nagpapahinto sa mga karaniwang ulat hanggang suriin ng administrator.',
-          'Minamarkahan para suriin ng administrator ang mga mensaheng mukhang test, biro, random na pagta-type, paulit-ulit o kinopyang teksto. Hindi kailanman tinatanggihan o itinatago ang ulat dahil dito.',
+          'Maaaring markahan ang mensaheng mukhang test, biro, random na pagta-type, paulit-ulit o kinopyang teksto. Kapag malinaw na sinasabi ng mensahe na gawa-gawa ang ulat, itinatabi ito sa Paused para suriin ng administrator.',
           'Pinagsasama-sama ang mga ulat ng parehong insidente mula sa iba\'t ibang tao na magkakalapit, para makita ng mga tagatugon kung ilan ang nag-ulat.',
         ] },
         { p: 'Hindi kailanman awtomatiko ang paglabag: tanging administrator ang makakapagkumpirma na sadyang peke ang isang ulat, may kasamang dahilan, at makakapag-apela ka sa Profile → Katayuan ng account.' },
-        { p: 'Hindi kailanman hinaharang ang SOS. Sinusuri ng administrator ang bawat babala at puwede niya itong i-clear. Kung sa tingin mo ay nagkamali ang isang pagsusuri, makipag-ugnayan sa amin at titingnan ito ng isang tao.' },
+        { p: 'Sinusuri muna ng administrator ang naka-pause na SOS bago ito ipadala sa mga rescuer. Kung kailangan mo ng agarang tulong, tumawag sa MDRRMO Rescue. Kung sa tingin mo ay nagkamali ang pagsusuri, maaari kang humiling na suriin ito muli.' },
       ] },
       { id: 'see', title: 'Sino ang nakakakita ng impormasyon mo', blocks: [
         { who: [
