@@ -176,10 +176,14 @@ export async function requestNearbyRoads({ latitude, longitude, signal }) {
 // request, avoiding the `avoid` polygons. Returns one entry per target:
 // { distanceM, timeS }, or null when no road route reaches it.
 export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid = [], signal }) {
+  if (!Array.isArray(origin) || !Number.isFinite(origin[0]) || !Number.isFinite(origin[1]) || !Array.isArray(targets) || !targets.length) {
+    return []
+  }
   const body = {
     sources: [{ lat: origin[0], lon: origin[1] }],
     targets: targets.map(([lat, lon]) => ({ lat, lon, search_cutoff: 500 })),
     costing: mode === 'pedestrian' ? 'pedestrian' : 'auto',
+    units: 'kilometers',
   }
   if (avoid.length) body.exclude_polygons = avoid
   const json = await routingRequest('sources_to_targets', body, signal)

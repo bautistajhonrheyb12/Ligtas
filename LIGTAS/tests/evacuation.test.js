@@ -5,6 +5,7 @@ import {
   NEARBY_ARRIVAL_M,
   SEARCH_RADII_M,
   centerSuitability,
+  clearEvacuationCache,
   findEvacuationRoute,
   findReachableCenter,
   nearestCenters,
@@ -69,20 +70,31 @@ test('a recorded headcount with too little room, limited access and hazard zones
 })
 
 test('the route goes from the person to the nearest center; one with no road route is skipped for the next', async (t) => {
+  clearEvacuationCache()
   const origin = [14.848, 120.99]
   const nearest = makeCenter('nearest', { latitude: 14.851 })
   const next = makeCenter('next', { latitude: 14.856, occupancy_updated_at: null })
-  const asked = []
+  const matrixAsked = []
+  const routeAsked = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const request = JSON.parse(options.body)
-    asked.push(request.locations.map((point) => [point.lat, point.lon]))
+    if (url.endsWith('/sources_to_targets')) {
+      matrixAsked.push(request.targets.map((pt) => [pt.lat, pt.lon]))
+      return Response.json({
+        sources_to_targets: [request.targets.map((pt) => (
+          pt.lat === nearest.latitude ? { time: null, distance: null } : { time: 300, distance: 1.2 }
+        ))],
+      })
+    }
+    routeAsked.push(request.locations.map((point) => [point.lat, point.lon]))
     const [, end] = request.locations
     if (end.lat === nearest.latitude) return Response.json({ error_code: 442, error: 'No path could be found' }, { status: 400 })
     return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 300, length: 1.2 } } })
   })
   const found = await findReachableCenter({ origin, centers: [next, nearest], zones: [], needs: {} })
   assert.equal(found.center.id, 'next')
-  assert.deepEqual(asked, [[origin, [nearest.latitude, nearest.longitude]], [origin, [next.latitude, next.longitude]]])
+  assert.deepEqual(matrixAsked, [[[nearest.latitude, nearest.longitude]], [[next.latitude, next.longitude]]])
+  assert.deepEqual(routeAsked, [[origin, [next.latitude, next.longitude]]])
   assert.equal(found.route.distanceM, 1200)
   assert.equal(found.route.timeS, 300)
 })
@@ -172,9 +184,10 @@ test('invalid, missing and unconfirmed evacuation center coordinates are exclude
   assert.deepEqual(ranked.map((center) => center.id), ['valid'])
 })
 
-test('progressive proximity search expands rings in order (100 m → 10 km) and stops once a nearby center is found', async (t) => {
+test('progressive proximity search expands rings in order (100 m → 10 km) and stops early when no farther center can beat road distance', async (t) => {
+  clearEvacuationCache()
   const origin = [14.82, 120.96]
-  // ~80 m, ~350 m, ~2.2 km, ~7 km, ~14 km north of origin (1 deg lat ≈ 111.2 km)
+  // ~80 m, ~350 m, ~2.2 km, ~7 km, ~14 km north of origin
   const at80m = makeCenter('c-80m', { latitude: 14.82072, longitude: 120.96 })
   const at350m = makeCenter('c-350m', { latitude: 14.82315, longitude: 120.96 })
   const at2200m = makeCenter('c-2200m', { latitude: 14.8398, longitude: 120.96 })
@@ -185,33 +198,40 @@ test('progressive proximity search expands rings in order (100 m → 10 km) and 
   assert.deepEqual(rings.map((r) => r.radiusM), SEARCH_RADII_M)
   assert.deepEqual(rings.find((r) => r.radiusM === 100).candidates.map((c) => c.id), ['c-80m'])
   assert.deepEqual(rings.find((r) => r.radiusM === 500).candidates.map((c) => c.id), ['c-350m'])
-  assert.deepEqual(rings.find((r) => r.radiusM === 5000).candidates.map((c) => c.id), ['c-2200m'])
+  assert.deepEqual(rings.find((r) => r.radiusM === 3000).candidates.map((c) => c.id), ['c-2200m'])
   assert.deepEqual(rings.find((r) => r.radiusM === 10000).candidates.map((c) => c.id), ['c-7000m'])
   assert.deepEqual(outOfRange.map((c) => c.id), ['c-14000m'])
 
-  // Stops at the 100 m ring when a center is reachable there (single routing call).
-  const asked = []
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  // 80 m straight-line with 95 m road route: next unchecked center is 350 m away (>= 95 m),
+  // so progressive scanning stops at 100 m without querying farther rings.
+  const matrixCalls = []
+  const routeCalls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
     const request = JSON.parse(options.body)
+    if (url.endsWith('/sources_to_targets')) {
+      matrixCalls.push(request.targets.length)
+      return Response.json({ sources_to_targets: [request.targets.map(() => ({ time: 20, distance: 0.095 }))] })
+    }
     const [, end] = request.locations
-    asked.push([end.lat, end.lon])
-    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 20, length: 0.08 } } })
+    routeCalls.push([end.lat, end.lon])
+    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 20, length: 0.095 } } })
   })
   const found = await findEvacuationRoute({ origin, centers: [at7000m, at2200m, at350m, at80m], zones: [] })
   assert.equal(found.status, 'found')
   assert.equal(found.center.id, 'c-80m')
   assert.equal(found.searchRadiusM, 100)
   assert.deepEqual(found.route.destination, [at80m.latitude, at80m.longitude])
-  assert.equal(asked.length, 1)
+  assert.deepEqual(matrixCalls, [1])
+  assert.equal(routeCalls.length, 1)
 })
 
-test('user already within immediate proximity (<= 50 m) is recognized without distant routing', async (t) => {
+test('user already beside an evacuation center (<= 50 m) is recognized without routing API calls', async (t) => {
+  clearEvacuationCache()
   const origin = [14.82, 120.96]
-  // ~25 m away
   const rightHere = makeCenter('right-here', { latitude: 14.82022, longitude: 120.96 })
   const farther = makeCenter('farther', { latitude: 14.83, longitude: 120.96 })
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
-    throw new Error('Should not call routing API when already at center')
+    throw new Error('Should not call routing API when already beside center')
   })
   const result = await findEvacuationRoute({ origin, centers: [farther, rightHere], zones: [] })
   assert.equal(result.status, 'nearby')
@@ -223,29 +243,157 @@ test('user already within immediate proximity (<= 50 m) is recognized without di
   assert.equal(fetchMock.mock.callCount(), 0)
 })
 
-test('edge cases: 250-500 m pedestrian fallback, 1-5 km expansion, out-of-range (>10 km), invalid GPS, and routing API failure', async (t) => {
+test('road-based selection beats straight-line detour (e.g. Catmon shorter road route vs Caybanban 7.7 km detour)', async (t) => {
+  clearEvacuationCache()
+  // User situated ~1.1 km straight-line from Caybanban (1.5 km ring), ~2.3 km from Catmon (3 km ring),
+  // and ~3.3 km from Bulac (5 km ring).
+  const origin = [14.814, 121.002]
+  const caybanban = makeCenter('caybanban', { name: 'Caybanban Covered Court', latitude: 14.817121, longitude: 120.992232 })
+  const catmon = makeCenter('catmon', { name: 'Catmon Multi-Purpose Covered Court (Central)', latitude: 14.833955, longitude: 121.007751 })
+  const bulac = makeCenter('bulac', { name: 'Bulac Covered Court', latitude: 14.838420, longitude: 121.018908 })
+
+  // Case A: Caybanban is geographically closer (~1.6 km) but requires a 7.7 km (33 min) road detour,
+  // while Catmon (~2.3 km straight-line) is 2.8 km (8 min) by road.
+  const roadByLat = new Map([
+    [caybanban.latitude, { distance: 7.7, time: 1980 }],
+    [catmon.latitude, { distance: 2.8, time: 480 }],
+    [bulac.latitude, { distance: 4.5, time: 720 }],
+  ])
+  const matrixWaves = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const request = JSON.parse(options.body)
+    if (url.endsWith('/sources_to_targets')) {
+      matrixWaves.push(request.targets.map((pt) => pt.lat))
+      return Response.json({
+        sources_to_targets: [request.targets.map((pt) => roadByLat.get(pt.lat) ?? { time: null, distance: null })],
+      })
+    }
+    const [, end] = request.locations
+    const info = roadByLat.get(end.lat)
+    return Response.json({
+      trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { length: info.distance, time: info.time } },
+    })
+  })
+
+  const chosen = await findEvacuationRoute({ origin, centers: [caybanban, bulac, catmon], zones: [] })
+  assert.equal(chosen.status, 'found')
+  assert.equal(chosen.center.id, 'catmon')
+  assert.equal(chosen.route.distanceM, 2800)
+  assert.equal(chosen.route.timeS, 480)
+  // Wave 1 scanned Caybanban (2 km ring); because 7.7 km detour > Catmon's straight-line distance,
+  // Wave 2 expanded and batched Catmon & Bulac in one matrix call.
+  assert.equal(matrixWaves.length, 2)
+  assert.deepEqual(matrixWaves[0], [caybanban.latitude])
+  assert.deepEqual(matrixWaves[1], [catmon.latitude, bulac.latitude])
+  assert.equal(chosen.roadMetrics.get('catmon').distanceM, 2800)
+  assert.equal(chosen.roadMetrics.get('caybanban').distanceM, 7700)
+
+  // Case B: No hardcoding — if Caybanban actually has the shorter road route (1.9 km vs Catmon 2.8 km),
+  // Caybanban wins without needing to expand past it if farther centers cannot beat 1.9 km.
+  clearEvacuationCache()
+  roadByLat.set(caybanban.latitude, { distance: 1.9, time: 300 })
+  const reverse = await findEvacuationRoute({ origin, centers: [catmon, caybanban], zones: [] })
+  assert.equal(reverse.status, 'found')
+  assert.equal(reverse.center.id, 'caybanban')
+  assert.equal(reverse.route.distanceM, 1900)
+})
+
+test('driving vs walking modes select different accessible evacuation centers', async (t) => {
+  clearEvacuationCache()
+  const origin = [14.82, 120.96]
+  // Footpath-only center at ~200 m (unreachable by car, 220 m walking)
+  const walkOnly = makeCenter('walk-only', { latitude: 14.8218, longitude: 120.96 })
+  // Road-accessible center at ~600 m (850 m driving, 900 m walking)
+  const drivable = makeCenter('drivable', { latitude: 14.8254, longitude: 120.96 })
+
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const request = JSON.parse(options.body)
+    const isWalk = request.costing === 'pedestrian'
+    const lookup = (lat) => {
+      if (lat === walkOnly.latitude) return isWalk ? { distance: 0.22, time: 180 } : null
+      return isWalk ? { distance: 0.9, time: 720 } : { distance: 0.85, time: 150 }
+    }
+    if (url.endsWith('/sources_to_targets')) {
+      return Response.json({
+        sources_to_targets: [request.targets.map((pt) => lookup(pt.lat) ?? { time: null, distance: null })],
+      })
+    }
+    const [, end] = request.locations
+    const info = lookup(end.lat)
+    if (!info) return Response.json({ error_code: 442, error: 'No path' }, { status: 400 })
+    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { length: info.distance, time: info.time } } })
+  })
+
+  const byCar = await findEvacuationRoute({ origin, centers: [walkOnly, drivable], zones: [], mode: 'auto' })
+  assert.equal(byCar.status, 'found')
+  assert.equal(byCar.center.id, 'drivable')
+  assert.equal(byCar.mode, 'auto')
+  assert.equal(byCar.roadMetrics.get('walk-only'), null)
+
+  const onFoot = await findEvacuationRoute({ origin, centers: [walkOnly, drivable], zones: [], mode: 'pedestrian' })
+  assert.equal(onFoot.status, 'found')
+  assert.equal(onFoot.center.id, 'walk-only')
+  assert.equal(onFoot.mode, 'pedestrian')
+})
+
+test('hazards affecting the shortest route cause fallback to a safer alternative and similar road distances break ties by travel time', async (t) => {
+  clearEvacuationCache()
+  const origin = [14.82, 120.96]
+  const hazardBlocked = makeCenter('blocked-road', { latitude: 14.824, longitude: 120.96 })
+  const slowSafe = makeCenter('slow-safe', { latitude: 14.825, longitude: 120.96 })
+  const fastSafe = makeCenter('fast-safe', { latitude: 14.8252, longitude: 120.96 })
+  // Closure directly along the straight line to blocked-road (at 14.822).
+  const zones = [{ id: 'c1', kind: 'closure', lat: 14.822, lng: 120.96, radiusM: 60 }]
+
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const request = JSON.parse(options.body)
+    if (url.endsWith('/sources_to_targets')) {
+      return Response.json({
+        sources_to_targets: [request.targets.map((pt) => {
+          if (pt.lat === hazardBlocked.latitude) return { distance: 0.5, time: 60 }
+          if (pt.lat === slowSafe.latitude) return { distance: 1.0, time: 300 }
+          return { distance: 1.01, time: 180 }
+        })],
+      })
+    }
+    const [, end] = request.locations
+    if (end.lat === hazardBlocked.latitude) {
+      // Crosses closure at 14.822 -> assessRoute must reject it as unsafe!
+      return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [14.822, 120.96], [end.lat, end.lon]]), maneuvers: [] }], summary: { distance: 0.5, length: 0.5, time: 60 } } })
+    }
+    // Safe detour around the closure to the east (120.97).
+    const summary = end.lat === slowSafe.latitude ? { length: 1.0, time: 300 } : { length: 1.01, time: 180 }
+    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [14.822, 120.97], [end.lat, end.lon]]), maneuvers: [] }], summary } })
+  })
+
+  const result = await findEvacuationRoute({ origin, centers: [hazardBlocked, slowSafe, fastSafe], zones })
+  assert.equal(result.status, 'found')
+  // blocked-road rejected for crossing closure; slow-safe (1000 m, 300 s) vs fast-safe (1010 m, 180 s)
+  // are within the 25 m tie band so faster travel time wins!
+  assert.equal(result.center.id, 'fast-safe')
+})
+
+test('edge cases: invalid GPS, out-of-range (>10 km), routing API error fallback, aborting stale requests, and route caching', async (t) => {
+  clearEvacuationCache()
   const origin = [14.82, 120.96]
 
-  // Invalid / unavailable GPS coordinates.
-  const invalidGps = await findEvacuationRoute({ origin: null, centers: [makeCenter('a')], zones: [] })
-  assert.equal(invalidGps.status, 'invalid-location')
-  const zeroGps = await findEvacuationRoute({ origin: [0, 0], centers: [makeCenter('a')], zones: [] })
-  assert.equal(zeroGps.status, 'invalid-location')
+  // Invalid / unavailable GPS coordinates -> 0 calls.
+  assert.equal((await findEvacuationRoute({ origin: null, centers: [makeCenter('a')], zones: [] })).status, 'invalid-location')
+  assert.equal((await findEvacuationRoute({ origin: [0, 0], centers: [makeCenter('a')], zones: [] })).status, 'invalid-location')
 
-  // No confirmed center within max search radius (10 km) -> zero API calls + fallbackCenter.
+  // No confirmed center within max 10 km radius -> out-of-range, 0 calls.
   const veryFar = makeCenter('very-far', { latitude: 14.95, longitude: 120.96 })
   let calls = 0
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls += 1
     const request = JSON.parse(options.body)
-    const [, end] = request.locations
-    if (end.lat === 14.8218 && request.costing === 'auto') {
-      return Response.json({ error_code: 171, error: 'No suitable edges near location' }, { status: 400 })
+    if (url.endsWith('/sources_to_targets')) {
+      const firstLat = request.targets[0]?.lat
+      if (firstLat === 14.84) return Response.json({ error: 'Too many requests' }, { status: 429 })
+      return Response.json({ sources_to_targets: [request.targets.map(() => ({ distance: 0.3, time: 90 }))] })
     }
-    if (end.lat === 14.84) {
-      return Response.json({ error: 'Service unavailable' }, { status: 503 })
-    }
-    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 180, length: 0.25 } } })
+    const [start, end] = request.locations
+    return Response.json({ trip: { legs: [{ shape: encodeShape([[start.lat, start.lon], [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 90, length: 0.3 } } })
   })
 
   const outOfRange = await findEvacuationRoute({ origin, centers: [veryFar], zones: [] })
@@ -253,84 +401,33 @@ test('edge cases: 250-500 m pedestrian fallback, 1-5 km expansion, out-of-range 
   assert.equal(outOfRange.fallbackCenter.id, 'very-far')
   assert.equal(calls, 0)
 
-  // Center at ~200 m where auto returns no-road (171) -> pedestrian fallback succeeds inside 250 m ring.
-  const walkable = makeCenter('walkable', { latitude: 14.8218, longitude: 120.96 })
-  const walkResult = await findEvacuationRoute({ origin, centers: [walkable], zones: [] })
-  assert.equal(walkResult.status, 'found')
-  assert.equal(walkResult.center.id, 'walkable')
-  assert.equal(walkResult.mode, 'pedestrian')
-  assert.equal(walkResult.searchRadiusM, 250)
+  // Routing API busy (429) -> routing-error with nearest confirmed fallback.
+  const busyCenter = makeCenter('busy', { latitude: 14.84, longitude: 120.96 })
+  const busyRes = await findEvacuationRoute({ origin, centers: [busyCenter], zones: [] })
+  assert.equal(busyRes.status, 'routing-error')
+  assert.equal(busyRes.fallbackCenter.id, 'busy')
+  assert.equal(busyRes.error.kind, 'busy')
 
-  // Center at ~2.2 km where routing service fails (503) -> returns routing-error with nearest confirmed fallback.
-  const failing = makeCenter('failing', { latitude: 14.84, longitude: 120.96 })
-  const failResult = await findEvacuationRoute({ origin, centers: [failing], zones: [] })
-  assert.equal(failResult.status, 'routing-error')
-  assert.equal(failResult.fallbackCenter.id, 'failing')
-  assert.equal(failResult.error.kind, 'service')
-})
-
-test('user location change aborts stale routing request and selects the new nearest center', async (t) => {
-  const origin1 = [14.81, 120.96]
-  const origin2 = [14.85, 120.98]
-  const southCenter = makeCenter('south', { latitude: 14.812, longitude: 120.96 })
-  const northCenter = makeCenter('north', { latitude: 14.852, longitude: 120.98 })
-
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const request = JSON.parse(options.body)
-    const [start, end] = request.locations
-    return Response.json({ trip: { legs: [{ shape: encodeShape([[start.lat, start.lon], [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 90, length: 0.25 } } })
-  })
-
-  // Aborted stale request never resolves with stale data.
+  // Aborted stale request rejects cleanly without returning stale data.
+  const nearbyCenter = makeCenter('near', { latitude: 14.822, longitude: 120.96 })
   await assert.rejects(
-    findEvacuationRoute({ origin: origin1, centers: [southCenter, northCenter], zones: [], signal: AbortSignal.abort() }),
+    findEvacuationRoute({ origin, centers: [nearbyCenter], zones: [], signal: AbortSignal.abort() }),
     { kind: 'cancelled' },
   )
 
-  // New location routes to the new closest center.
-  const first = await findEvacuationRoute({ origin: origin1, centers: [northCenter, southCenter], zones: [] })
-  assert.equal(first.center.id, 'south')
-  const second = await findEvacuationRoute({ origin: origin2, centers: [southCenter, northCenter], zones: [] })
-  assert.equal(second.center.id, 'north')
-})
+  // Caching: repeated call from same/tiny-jitter origin (< 25 m) reuses cached result (0 new calls);
+  // moving significantly (>= 30 m) bypasses cache and issues fresh routing calls.
+  calls = 0
+  const first = await findEvacuationRoute({ origin, centers: [nearbyCenter], zones: [] })
+  assert.equal(first.status, 'found')
+  const callsAfterFirst = calls
+  assert.ok(callsAfterFirst > 0)
 
-test('multiple nearby centers in the same ring and 1-5 km / 5-10 km progressive expansion', async (t) => {
-  const origin = [14.82, 120.96]
-  // Two centers inside the 250 m ring (~150 m and ~210 m) plus one at ~800 m.
-  const closeBlocked = makeCenter('close-blocked', { latitude: 14.82135, longitude: 120.96 })
-  const closeValid = makeCenter('close-valid', { latitude: 14.8219, longitude: 120.96 })
-  const farther = makeCenter('farther-800m', { latitude: 14.8272, longitude: 120.96 })
-  // Centers for 1-5 km (~3 km) and 5-10 km (~7.5 km) expansion tests.
-  const at3km = makeCenter('at-3km', { latitude: 14.847, longitude: 120.96 })
-  const at7500m = makeCenter('at-7500m', { latitude: 14.8875, longitude: 120.96 })
+  const cached = await findEvacuationRoute({ origin: [14.82005, 120.96], centers: [nearbyCenter], zones: [] })
+  assert.equal(cached.center.id, 'near')
+  assert.equal(calls, callsAfterFirst)
 
-  const asked = []
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const request = JSON.parse(options.body)
-    const [, end] = request.locations
-    asked.push(end.lat)
-    if (end.lat === closeBlocked.latitude) {
-      return Response.json({ error_code: 442, error: 'No path could be found' }, { status: 400 })
-    }
-    return Response.json({ trip: { legs: [{ shape: encodeShape([origin, [end.lat, end.lon]]), maneuvers: [] }], summary: { time: 120, length: 0.3 } } })
-  })
-
-  // Picks second center inside the 250 m ring without expanding to the 800 m center.
-  const multi = await findEvacuationRoute({ origin, centers: [farther, closeValid, closeBlocked], zones: [] })
-  assert.equal(multi.status, 'found')
-  assert.equal(multi.center.id, 'close-valid')
-  assert.equal(multi.searchRadiusM, 250)
-  assert.deepEqual(asked, [closeBlocked.latitude, closeValid.latitude])
-
-  // Expands progressively to 5 km ring when nearest center is ~3 km away (DB order reversed).
-  const midRange = await findEvacuationRoute({ origin, centers: [at7500m, at3km], zones: [] })
-  assert.equal(midRange.status, 'found')
-  assert.equal(midRange.center.id, 'at-3km')
-  assert.equal(midRange.searchRadiusM, 5000)
-
-  // Expands all the way to 10 km ring when user is outside all smaller radii (~7.5 km).
-  const outerRing = await findEvacuationRoute({ origin, centers: [at7500m], zones: [] })
-  assert.equal(outerRing.status, 'found')
-  assert.equal(outerRing.center.id, 'at-7500m')
-  assert.equal(outerRing.searchRadiusM, 10000)
+  const moved = await findEvacuationRoute({ origin: [14.8205, 120.96], centers: [nearbyCenter], zones: [] })
+  assert.equal(moved.status, 'found')
+  assert.ok(calls > callsAfterFirst)
 })

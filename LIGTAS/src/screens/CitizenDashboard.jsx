@@ -52,7 +52,7 @@ import {
 } from '../lib/ui.jsx'
 import { NavigationView } from '../components/NavigationView.jsx'
 import { isRoughFix } from '../lib/map.js'
-import { findEvacuationRoute, nearestCenters as rankNearestCenters, travelTimesToCenters } from '../lib/evacuation.js'
+import { findEvacuationRoute, nearestCenters as rankNearestCenters } from '../lib/evacuation.js'
 import { hazardZones } from '../lib/hazards.js'
 import { distanceM, formatMeters, formatMinutes } from '../lib/navigation.js'
 import { CitizenMap } from './citizen/CitizenMap.jsx'
@@ -220,6 +220,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const [hazardDataCurrent, setHazardDataCurrent] = useState(false)
   const [evacuationSize, setEvacuationSize] = useState(null)
   const [accessibleCenter, setAccessibleCenter] = useState(null)
+  const [evacuationMode, setEvacuationMode] = useState('auto')
   const routeRequestRef = useRef(null)
   const autoRouteAbortRef = useRef(null)
   const autoRouteReqIdRef = useRef(0)
@@ -526,16 +527,18 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       .filter((z) => z.kind !== 'caution')
       .map((z) => `${z.id}:${z.kind}:${z.lat},${z.lng}:${z.radiusM}`)
       .join('|')
-    return `${householdSize}:${needsAccessible ? 1 : 0}#${centerSig}#${zoneSig}`
-  }, [centers, activeZones, householdSize, needsAccessible])
+    return `${evacuationMode}:${householdSize}:${needsAccessible ? 1 : 0}#${centerSig}#${zoneSig}`
+  }, [centers, activeZones, evacuationMode, householdSize, needsAccessible])
 
   // Only confirmed, open centers can be recommended. When GPS is available,
-  // sort strictly by actual proximity (Haversine distance, hazard-aware) rather
-  // than database ordering; fall back to available space only before GPS arrives.
+  // compare candidates by actual road-network distance when known (with
+  // unreachable road targets pushed last), falling back to straight-line
+  // Haversine distance while road metrics load.
   const nearestCenters = useMemo(() => {
     if (userPosition) {
       const origin = [userPosition.latitude, userPosition.longitude]
       const ranked = rankNearestCenters(origin, centers, activeZones, { householdSize, needsAccessible })
+      const selectedId = (autoRoute?.status === 'found' || autoRoute?.status === 'nearby') ? autoRoute.center?.id : null
       return ranked
         .map((center) => ({
           ...center,
@@ -543,6 +546,20 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           road: travelTimes?.has(center.id) ? travelTimes.get(center.id) : undefined,
           available: center.occupancy_updated_at ? centerLoad(center).spaceLow ?? -1 : -1,
         }))
+        .sort((a, b) => {
+          if (a.tier !== b.tier) return a.tier - b.tier
+          if (selectedId && a.id === selectedId) return -1
+          if (selectedId && b.id === selectedId) return 1
+          const aUnreachable = a.road === null ? 1 : 0
+          const bUnreachable = b.road === null ? 1 : 0
+          if (aUnreachable !== bUnreachable) return aUnreachable - bUnreachable
+          if (a.road && b.road) {
+            return a.road.distanceM - b.road.distanceM || a.road.timeS - b.road.timeS || a.distanceM - b.distanceM
+          }
+          if (a.road) return -1
+          if (b.road) return 1
+          return a.distanceM - b.distanceM
+        })
         .slice(0, 3)
     }
     return openCenters
@@ -555,14 +572,14 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       }))
       .sort((a, b) => b.available - a.available)
       .slice(0, 3)
-  }, [userPosition, centers, openCenters, activeZones, householdSize, needsAccessible, travelTimes])
+  }, [userPosition, centers, openCenters, activeZones, householdSize, needsAccessible, travelTimes, autoRoute?.status, autoRoute?.center?.id])
 
   // Automatically locate the nearest confirmed evacuation center via progressive
-  // proximity search (100 m → 250 m → 500 m → 1 km → 2 km → 5 km → 10 km) and
-  // generate its route on the map as soon as GPS and confirmed centers are ready.
+  // geographical radius scanning (100 m → 10 km) and Valhalla road-network
+  // distance comparison as soon as GPS and confirmed centers are ready.
   // Uses already-loaded center/hazard data (zero extra DB queries) and only
-  // recalculates on significant movement (>= 30 m), accuracy refinement, or
-  // center/hazard/needs changes. Stale async responses are aborted/ignored.
+  // recalculates on significant movement (>= 30 m), accuracy refinement, travel
+  // mode change, or center/hazard/needs changes. Stale responses are aborted.
   useEffect(() => {
     if (!userPosition || !isOnline || centersLoading || centersLoadError || !centers.length || sosActive || navigationOpen) {
       return undefined
@@ -587,17 +604,14 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       origin,
       centers,
       zones: activeZones,
+      mode: evacuationMode,
       needs: { householdSize, needsAccessible },
       signal: controller.signal,
     }).then((result) => {
       if (controller.signal.aborted || autoRouteReqIdRef.current !== reqId) return
       setAutoRoute({ ...result, origin })
-      if ((result.status === 'found' || result.status === 'nearby') && result.center && result.route) {
-        setTravelTimes((current) => {
-          const next = new Map(current ?? [])
-          next.set(result.center.id, { distanceM: result.route.distanceM, timeS: result.route.timeS })
-          return next
-        })
+      if (result.roadMetrics?.size) {
+        setTravelTimes(new Map(result.roadMetrics))
       }
     }).catch((error) => {
       if (controller.signal.aborted || error?.kind === 'cancelled' || autoRouteReqIdRef.current !== reqId) return
@@ -609,7 +623,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       // Do not abort on unrelated re-renders; only abort when superseded above
       // or on unmount/offline cleanup.
     }
-  }, [userPosition, isOnline, centersLoading, centersLoadError, centers.length, sosActive, navigationOpen, autoRouteKey])
+  }, [userPosition, isOnline, centersLoading, centersLoadError, centers.length, sosActive, navigationOpen, autoRouteKey, evacuationMode])
 
   const navCenter = centers.find((center) => center.id === navTarget?.id)
 
@@ -653,9 +667,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         pushToast(t('evacuateCenterNowUnavailable'), 'urgent')
         return
       }
-      const matchesAuto = !precomputed && autoRoute?.center?.id === current.id && autoRoute?.route
+      const matchesAuto = !precomputed && autoRoute?.center?.id === current.id && autoRoute?.route && (autoRoute.mode ?? 'auto') === evacuationMode
       const initialRoute = precomputed?.route ?? (matchesAuto ? autoRoute.route : null)
-      const defaultMode = precomputed?.mode ?? (matchesAuto ? autoRoute.mode : 'auto')
+      const defaultMode = precomputed?.mode ?? (matchesAuto ? autoRoute.mode : evacuationMode)
       setNavTarget({ ...current, notice: precomputed?.notice ?? t(centerAvailabilityKey(current)), initialRoute, defaultMode })
     } catch {
       pushToast(t('evacuateUnavailable', { rescueNumber: rescueHotline.display }), 'urgent')
@@ -708,11 +722,12 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         if (!centers.length) throw new Error('no-data')
         data = { centers, zones: activeZones }
       }
-      const search = { ...data, origin, needs: { householdSize, needsAccessible }, signal: controller.signal }
+      const search = { ...data, origin, mode: evacuationMode, needs: { householdSize, needsAccessible }, signal: controller.signal }
       const result = await findEvacuationRoute(search)
       if (controller.signal.aborted) return
       setAutoRoute({ ...result, origin })
       autoRouteMetaRef.current = { origin, accuracy: userPosition.accuracy ?? null, key: autoRouteKey }
+      if (result.roadMetrics?.size) setTravelTimes(new Map(result.roadMetrics))
 
       if (result.status === 'out-of-range') {
         const nearest = result.fallbackCenter
@@ -736,9 +751,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       const summary = alreadyNearby
         ? t('evacuateNearby', { name: centerTitle(center), distance: formatMeters(center.distanceM) })
         : t('evacuateChosen', { name: centerTitle(center), distance: formatMeters(route.distanceM), time: formatMinutes(route.timeS) })
-      setNavTarget({ ...center, notice: [summary, t(centerAvailabilityKey(center))].join(' · '), initialRoute: route, defaultMode: mode || 'auto' })
-      // Road times for the directory list; not needed for the choice above.
-      travelTimesToCenters(search).then((times) => { if (!controller.signal.aborted) setTravelTimes(times) }, () => {})
+      setNavTarget({ ...center, notice: [summary, t(centerAvailabilityKey(center))].join(' · '), initialRoute: route, defaultMode: mode || evacuationMode })
     } catch {
       if (!controller.signal.aborted) pushToast(t('evacuateUnavailable', { rescueNumber: rescueHotline.display }), 'urgent')
     } finally {
@@ -1039,6 +1052,13 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           </button>
           <details class="center-entry-details evac-criteria">
             <summary>{t('evacuationNeeds')}</summary>
+            <label>{t('evacuationTravelMode')} <select value={evacuationMode} onChange={(event) => {
+              setEvacuationMode(event.currentTarget.value === 'pedestrian' ? 'pedestrian' : 'auto')
+              setTravelTimes(null)
+            }}>
+              <option value="auto">{t('evacuationDrive')}</option>
+              <option value="pedestrian">{t('evacuationWalk')}</option>
+            </select></label>
             <label>{t('evacuationGroupSize')} <input type="number" min="1" max={OCCUPANT_LIMIT} value={householdSize} onChange={(event) => {
               const count = event.currentTarget.valueAsNumber
               setEvacuationSize(Number.isInteger(count) && count >= 1 && count <= OCCUPANT_LIMIT ? count : null)
@@ -1068,7 +1088,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
                 const isUnknown = load.status === 'unverified'
                 const travel = center.road
                   ? t('byRoadEstimate', { time: formatMinutes(center.road.timeS), distance: formatMeters(center.road.distanceM) })
-                  : center.distance != null ? t('away', { distance: formatDistance(center.distance) }) : ''
+                  : center.road === null
+                    ? t('noSafeRoad')
+                    : center.distance != null ? t('away', { distance: formatDistance(center.distance) }) : ''
                 // A bar only when the capacity is known (or estimated) and someone is there.
                 const showMeter = !isUnknown && load.percent != null && center.occupants > 0
                 return <article class="citizen-evac-card" key={center.id}>
