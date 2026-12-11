@@ -40,6 +40,9 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
   const [inDanger, setInDanger] = useState(false)
   const [notes, setNotes] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const submittingRef = useRef(false)
+  const requestKeyRef = useRef(null)
+  const locationRequestRef = useRef(null)
   const [error, setError] = useState('')
   // Set for a few seconds after a tap outside Santa Maria on the pin map.
   const [pinOutside, setPinOutside] = useState(0)
@@ -62,6 +65,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     const current = locationRef.current.trim()
     if (current && current !== autoFilledRef.current) return false
     autoFilledRef.current = label
+    locationRef.current = label
     setLocation(label)
     return true
   }
@@ -83,10 +87,12 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     }
     const controller = new AbortController()
     setLookup({ status: 'looking', label: '', filled: false })
-    const show = (result, isFinal) => setLookup({ status: isFinal ? 'done' : 'looking', label: result.label, filled: fillLocation(result.label) })
+    const show = (result, isFinal) => {
+      if (!controller.signal.aborted) setLookup({ status: isFinal ? 'done' : 'looking', label: result.label, filled: fillLocation(result.label) })
+    }
     describeLocation(position.latitude, position.longitude, { signal: controller.signal, onPartial: (result) => show(result, false) })
       .then((result) => show(result, true))
-      .catch((lookupError) => { if (lookupError.name !== 'AbortError') fallback() })
+      .catch((lookupError) => { if (!controller.signal.aborted && lookupError.name !== 'AbortError') fallback() })
     return () => controller.abort()
   }, [position])
 
@@ -97,6 +103,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
   }
 
   useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview) }, [photoPreview])
+  useEffect(() => () => { locationRequestRef.current = null }, [])
 
   useEffect(() => {
     const closeOnEscape = (event) => { if (event.key === 'Escape' && !isSubmitting) onClose() }
@@ -110,25 +117,48 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
   }, [isSubmitting])
 
   const locate = async () => {
+    if (locationRequestRef.current) return
+    const request = {}
+    locationRequestRef.current = request
     setIsLocating(true)
     setError('')
     setLocateStatus({ state: 'finding', message: t('locateFinding') })
     try {
       const here = await getCurrentPosition()
+      if (locationRequestRef.current !== request) return
       // The database refuses GPS positions outside Santa Maria, so say so now.
       if (!isInsideSantaMaria(here.latitude, here.longitude)) {
         setLocateStatus({ state: 'failed', message: t('outsideAreaReport') })
         return
       }
+      fillLocation(coordinatesLabel(here.latitude, here.longitude))
       setPosition({ ...here, source: 'gps' })
       const distance = formatDistance((here.accuracy ?? 0) / 1000)
       setLocateStatus(isRoughFix(here.accuracy)
         ? { state: 'rough', message: t('locateRough', { distance }) }
         : { state: 'found', message: t('locateFound', { distance }) })
     } catch (locateError) {
-      setLocateStatus({ state: 'failed', message: `${locateError.message} ${t('locatePinInstead')}` })
+      if (locationRequestRef.current === request) {
+        setLocateStatus({ state: 'failed', message: `${locateError.message} ${t('locatePinInstead')}` })
+      }
     } finally {
-      setIsLocating(false)
+      if (locationRequestRef.current === request) {
+        locationRequestRef.current = null
+        setIsLocating(false)
+      }
+    }
+  }
+
+  const choosePin = (pin) => {
+    locationRequestRef.current = null
+    setIsLocating(false)
+    setPinOutside(0)
+    setLocateStatus({ state: 'idle', message: '' })
+    if (pin) {
+      fillLocation(coordinatesLabel(pin.latitude, pin.longitude))
+      setPosition({ ...pin, source: 'pin' })
+    } else {
+      setPosition(null)
     }
   }
 
@@ -166,19 +196,31 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
 
   const submit = async (event) => {
     event.preventDefault()
+    if (submittingRef.current) return
     const otherText = otherType.replace(/\s+/g, ' ').trim()
     if (reportType === 'Other' && otherText.length < 2) {
       setOtherError(true)
       otherRef.current?.focus()
       return
     }
+    const place = location.trim()
+    const details = notes.trim()
+    if (place.length < 2 || !details) {
+      const needsPlace = place.length < 2
+      setError(t(needsPlace ? 'reportLocationRequired' : 'reportNotesRequired'))
+      event.currentTarget.elements.namedItem(needsPlace ? 'location' : 'notes')?.focus()
+      return
+    }
+    requestKeyRef.current ??= crypto.randomUUID()
+    submittingRef.current = true
     setIsSubmitting(true)
     setError('')
     const report = {
       reportType,
+      requestKey: requestKeyRef.current,
       reportTypeOther: reportType === 'Other' ? otherText : null,
-      location: location.trim(),
-      notes: notes.trim(),
+      location: place,
+      notes: details,
       latitude: position?.latitude ?? null,
       longitude: position?.longitude ?? null,
       locationSource: position?.source ?? null,
@@ -200,15 +242,16 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     }
     try {
       if (!navigator.onLine) return saveForLater()
-      await submitIncidentReport(report)
+      await submitIncidentReport({ ...report, expectedOwner: ownerId })
       onDone('sent')
     } catch (submitError) {
-      if (isNetworkError(submitError)) return saveForLater()
+      if (isNetworkError(submitError) || [502, 503, 504].includes(submitError?.status)) return saveForLater()
       // Signed out elsewhere: keep the report, which is sent after signing in
       // again (the app is already returning to the sign-in screen).
       if (submitError?.code === SESSION_ENDED) return saveForLater()
       setError(submitError instanceof Error ? submitError.message : 'Could not submit incident report.')
     } finally {
+      submittingRef.current = false
       setIsSubmitting(false)
     }
   }
@@ -297,12 +340,12 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
             : <><Icon name="pin" size={14} /> <span>{t('addressSuggest', { address: lookup.label })}</span> <button type="button" onClick={useSuggestedAddress}>{t('addressUse')}</button></>)}
         </p>}
         <div class="pin-picker-wrap">
-          <PinPicker position={position} onChange={(next) => { setPinOutside(0); setLocateStatus({ state: 'idle', message: '' }); setPosition({ ...next, source: 'pin' }) }} onOutside={() => setPinOutside((count) => count + 1)} />
+          <PinPicker t={t} position={position} onChange={choosePin} onOutside={() => setPinOutside((count) => count + 1)} />
           <div class="pin-picker-caption">
             {pinOutside
               ? <span class="pin-outside" role="status"><Icon name="alert" size={14} /> {t('pinOutside')}</span>
               : position
-              ? <><span class="pin-attached"><Icon name="check" size={14} /> {position.source === 'gps' ? t('locationAttached') : t('pinAttached')}</span><button type="button" onClick={() => setPosition(null)}>{t('removePin')}</button></>
+              ? <><span class="pin-attached"><Icon name="check" size={14} /> {position.source === 'gps' ? t('locationAttached') : t('pinAttached')}</span><button type="button" onClick={() => choosePin(null)}>{t('removePin')}</button></>
               : <span>{t('pinOnMap')}</span>}
           </div>
         </div>

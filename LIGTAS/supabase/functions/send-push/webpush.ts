@@ -18,7 +18,7 @@ const encoder = new TextEncoder()
 const RECORD_SIZE = 4096
 export const MAX_PAYLOAD_BYTES = 3000
 
-export function base64UrlToBytes(value: string): Uint8Array {
+export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '')
   const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4))
   const bytes = new Uint8Array(binary.length)
@@ -32,7 +32,7 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-function concat(...parts: Uint8Array[]): Uint8Array {
+function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0))
   let offset = 0
   for (const part of parts) {
@@ -42,7 +42,12 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out
 }
 
-async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
+async function hkdf(
+  salt: Uint8Array<ArrayBuffer>,
+  ikm: Uint8Array<ArrayBuffer>,
+  info: Uint8Array<ArrayBuffer>,
+  length: number,
+): Promise<Uint8Array<ArrayBuffer>> {
   const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits'])
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, length * 8))
 }
@@ -85,7 +90,7 @@ export async function vapidToken(audience: string, vapid: Vapid): Promise<string
   return token
 }
 
-export async function encryptPayload(target: PushTarget, payload: Uint8Array): Promise<Uint8Array> {
+export async function encryptPayload(target: PushTarget, payload: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   const phoneKey = base64UrlToBytes(target.p256dh)
   const authSecret = base64UrlToBytes(target.auth)
   if (phoneKey.length !== 65 || phoneKey[0] !== 4 || authSecret.length !== 16) throw new Error('The subscription keys are invalid.')

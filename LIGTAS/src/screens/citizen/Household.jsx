@@ -349,7 +349,7 @@ function HomeLocation({ t, household, onSaved, onToast }) {
     </>}
     {isEditing && <div class="hh-home-edit" ref={editRef}>
       <p class="prepare-note">{t('hhHomeTap')}</p>
-      <PinPicker position={position} onChange={(next) => { setPosition(next); setNote('') }} onOutside={() => setNote(t('hhHomeOutside'))} />
+      <PinPicker t={t} position={position} onChange={(next) => { setPosition(next); setNote('') }} onOutside={() => setNote(t('hhHomeOutside'))} />
       <button type="button" class="hh-inline-link" onClick={useHere} disabled={isLocating}>
         {isLocating ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="locate" size={14} />} {t('hhHomeUseHere')}
       </button>

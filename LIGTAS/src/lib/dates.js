@@ -17,7 +17,7 @@ export function parseDateInput(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')
   if (!match) return null
   const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) - MANILA_OFFSET_MS
-  return Number.isNaN(ms) ? null : ms
+  return dateInputValue(ms) === value ? ms : null
 }
 
 // A chosen { from, to } as [start, end): both whole days included.

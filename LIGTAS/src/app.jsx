@@ -10,7 +10,7 @@ import {
   isGuestUser,
   isNetworkError,
   offlineSignInUserId,
-  savedSignInUserId,
+  savedSignInUser,
   isSessionEnded,
   SESSION_ENDED_EVENT,
   signInWithGoogleToken,
@@ -189,6 +189,8 @@ export function App() {
   // hasSession } or null. hasSession: this phone has a guest sign-in from an SOS.
   const [guest, setGuest] = useState(guestAt)
   const hasGuestSessionRef = useRef(false)
+  const accountRef = useRef(null)
+  const sessionVersion = useRef(0)
   const [authMessage, setAuthMessage] = useState(returnError?.expired ? null : returnError)
   // Back from an expired confirmation link: the sign-in opens on "This link has expired" once.
   const [expiredLink, setExpiredLink] = useState(Boolean(returnError?.expired))
@@ -216,9 +218,12 @@ export function App() {
   }, [legalDoc])
 
   // Admins only reach their dashboard after the authenticator code step.
-  const completeSignIn = async (role) => {
+  const completeSignIn = async (role, userId) => {
+    const version = sessionVersion.current
+    accountRef.current = userId
     if (role === 'admin') {
       const status = await getTwoStepStatus()
+      if (version !== sessionVersion.current) return
       if (status !== 'verified') {
         setTwoStep(status)
         return
@@ -235,6 +240,7 @@ export function App() {
       throw new Error('Supabase is not configured. Add the project URL and publishable key to LIGTAS/.env.local, then restart the app.')
     }
 
+    accountRef.current = null
     let user
     if (mode === 'signup') {
       if (roleId !== 'citizen') {
@@ -293,7 +299,7 @@ export function App() {
     }
 
     try {
-      await completeSignIn(actualRole)
+      await completeSignIn(actualRole, user.id)
     } catch (twoStepError) {
       await supabase.auth.signOut({ scope: 'local' })
       throw twoStepError
@@ -308,6 +314,7 @@ export function App() {
   // sign-in on this page, with no trip through the Supabase address.
   const handleGoogleCredential = async (token, nonce) => {
     if (!supabase) throw new Error('Supabase is not configured.')
+    accountRef.current = null
     const user = await signInWithGoogleToken(token, nonce)
     let role
     try {
@@ -323,7 +330,7 @@ export function App() {
       setIsStaffAccess(true)
       throw keyedError('errGoogleCitizensOnly')
     }
-    await completeSignIn(role)
+    await completeSignIn(role, user.id)
     setAuthMessage('')
     setShowAuth(false)
   }
@@ -331,115 +338,110 @@ export function App() {
   const handleSignOut = async () => {
     const { error } = await supabase.auth.signOut({ scope: 'local' })
     if (error) {
-      setAuthMessage(message('errSignOut', { message: error.message }))
-      return
+      if (savedSignInUser()) throw new Error(t('errSignOut', { message: error.message }))
+      setAuthMessage(message('errSignOutLocal'))
+      setShowAuth(true)
+      return false
     }
-    clearCachedData()
-    setIsAuthenticated(false)
-    setUserRole(null)
     setAuthMessage(null)
+    return true
+  }
+
+  const cancelAuthStep = async () => {
+    if (await handleSignOut()) {
+      twoStepRef.current = null
+      goTo('')
+    }
   }
 
   useEffect(() => {
     if (!supabase) return undefined
 
     let isMounted = true
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return
       if (event === 'PASSWORD_RECOVERY') setIsRecoveringPassword(true)
-      if (event === 'SIGNED_OUT') {
+      // Supabase shares its session across tabs. Drop the old account's UI and
+      // restore the replacement through the same role and two-step checks.
+      const accountChanged = accountRef.current && session?.user.id && accountRef.current !== session.user.id
+      if (event === 'SIGNED_OUT' || accountChanged) {
+        sessionVersion.current += 1
+        accountRef.current = null
+        hasGuestSessionRef.current = false
         clearCachedData()
         setIsAuthenticated(false)
         setUserRole(null)
-        setIsRecoveringPassword(false)
+        setGuest((current) => current ? { ...current, hasSession: false } : null)
+        if (event !== 'PASSWORD_RECOVERY') setIsRecoveringPassword(false)
         setTwoStep(null)
       }
+      if (accountChanged) window.location.reload()
     })
 
     // Without a connection, the saved sign-in is used at once instead of waiting
     // for an expired sign-in pass to fail to renew.
     const offlineUserId = offlineSignInUserId()
+    const version = sessionVersion.current
+    const isCurrent = () => isMounted && version === sessionVersion.current
+    const showRestoreError = (detail, role = null) => {
+      if (!isMounted) return
+      setAuthMessage(detail)
+      if (role) setAuthRole(role)
+      setShowAuth(true)
+    }
     const restoring = offlineUserId ? Promise.resolve({ data: { session: null }, error: null }) : supabase.auth.getSession()
     restoring.then(async ({ data, error }) => {
-      if (!isMounted) return
+      if (!isCurrent()) return
       // Opened without signal after the sign-in pass expired: keep the person
       // signed in with what this phone saved, so their saved alerts, centers,
       // hotlines and offline reports stay usable. Admins need a connection.
-      let userId = data?.session?.user.id ?? offlineUserId
-      if (error) {
-        userId = isNetworkError(error) ? savedSignInUserId() : null
-        if (!userId) {
-          setAuthMessage(message('errRestoreSession', { message: error.message }))
-          return
-        }
+      const user = data?.session?.user ?? (offlineUserId || isNetworkError(error) ? savedSignInUser() : null)
+      if (!user) {
+        if (error) showRestoreError(message('errRestoreSession', { message: error.message }))
+        return
       }
-      if (!userId) return
-
       // A guest sign-in (from an SOS without an account) reopens the public
       // map, which follows that SOS: a refresh or reopening keeps tracking.
-      if (data?.session && isGuestUser(data.session.user)) {
-        if (isMounted) {
-          hasGuestSessionRef.current = true
-          setGuest((current) => ({ ...(current ?? { startTab: 'home', startSos: false }), hasSession: true }))
-          if (!guestAt()) window.history.replaceState(null, '', '#map')
-        }
+      if (isGuestUser(user)) {
+        hasGuestSessionRef.current = true
+        setGuest((current) => ({ ...(current ?? { startTab: 'home', startSos: false }), hasSession: true }))
+        if (!authAt() && !legalAt() && !isEmergencyAddress() && !guestAt()) window.history.replaceState(null, '', '#map')
         return
       }
 
       // A saved session for an address Supabase has not confirmed never opens
       // a dashboard (Supabase does not hand these out while Confirm email is on).
-      if (data?.session && !hasConfirmedEmail(data.session.user)) {
-        await supabase.auth.signOut({ scope: 'local' })
-        if (isMounted) {
-          setAuthMessage(message('errEmailNotConfirmed'))
-          setAuthRole('citizen')
-          setShowAuth(true)
-        }
+      if (!hasConfirmedEmail(user)) {
+        if (data?.session) await supabase.auth.signOut({ scope: 'local' })
+        showRestoreError(message('errEmailNotConfirmed'), 'citizen')
         return
       }
 
       try {
-        const role = await getProfileRole(userId)
-        // Offline with a guest sign-in saved: the public map, from what this phone saved.
-        if (role === 'guest') {
-          if (isMounted) {
-            hasGuestSessionRef.current = true
-            setGuest((current) => ({ ...(current ?? { startTab: 'home', startSos: false }), hasSession: true }))
-            if (!guestAt()) window.history.replaceState(null, '', '#map')
-          }
-          return
-        }
+        const role = await getProfileRole(user.id)
+        if (!isCurrent()) return
         if (!data?.session && role === 'admin') {
-          if (isMounted) setAuthMessage(message('errAdminOffline'))
+          showRestoreError(message('errAdminOffline'), 'admin')
+          setIsStaffAccess(true)
           return
         }
         // Rescuer and admin accounts must use their email and password, even
         // when Google is linked to the same email address.
         if (role !== 'citizen' && data?.session && isGoogleSession(data.session)) {
           await supabase.auth.signOut({ scope: 'local' })
-          if (isMounted) {
-            setAuthMessage(message('errGoogleCitizensOnly'))
-            setShowAuth(true)
-          }
+          showRestoreError(message('errGoogleCitizensOnly'))
           return
         }
-        if (isMounted) {
-          await completeSignIn(role)
-          // Someone already signed in who opens the staff link goes straight to their screen.
-          setShowAuth(false)
-        }
+        await completeSignIn(role, user.id)
+        if (isCurrent()) setShowAuth(false)
       } catch (profileError) {
+        if (!isCurrent()) return
         // Never sign someone out just because the phone is offline.
         if (!isNetworkError(profileError)) await supabase.auth.signOut({ scope: 'local' })
-        if (isMounted) {
-          setAuthMessage(isNetworkError(profileError)
-            ? message('errNeverOpenedOffline')
-            : profileError.message)
-          setShowAuth(true)
-        }
+        showRestoreError(isNetworkError(profileError) ? message('errNeverOpenedOffline') : profileError.message)
       }
     }).catch((sessionError) => {
-      if (isMounted) setAuthMessage(message('errRestoreSession', { message: sessionError.message }))
+      if (isCurrent()) showRestoreError(message('errRestoreSession', { message: sessionError.message }))
     }).finally(() => {
       if (isMounted) setIsRestoring(false)
     })
@@ -457,10 +459,14 @@ export function App() {
   useEffect(() => {
     if (!isAuthenticated || !userRole) return undefined
     let isEnding = false
+    let active = true
     const endHere = async () => {
-      if (isEnding) return
+      if (!active || isEnding) return
       isEnding = true
-      await supabase.auth.signOut({ scope: 'local' })
+      clearCachedData()
+      setIsAuthenticated(false)
+      setUserRole(null)
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
       setAuthMessage(userRole === 'citizen'
         ? message('signedOutCitizen', { name: rescueHotline.name, number: rescueHotline.display })
         : message('signedOutStaff'))
@@ -480,6 +486,7 @@ export function App() {
     window.addEventListener('online', check)
     window.addEventListener(SESSION_ENDED_EVENT, endHere)
     return () => {
+      active = false
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', check)
@@ -494,16 +501,14 @@ export function App() {
       setStaffTerms('accepted')
       return
     }
+    let active = true
     getMyTermsVersion()
-      .then((version) => setStaffTerms(version === undefined || version === LEGAL_VERSION ? 'accepted' : version ? 'update' : 'needed'))
+      .then((version) => {
+        if (active) setStaffTerms(version === undefined || version === LEGAL_VERSION ? 'accepted' : version ? 'update' : 'needed')
+      })
       .catch(() => {})
+    return () => { active = false }
   }, [isAuthenticated, userRole])
-
-  // Restarts on every slide change so the progress bar fill stays in sync with the timer.
-  useEffect(() => {
-    const timer = setTimeout(() => setActive(current => (current + 1) % slides.length), 4000)
-    return () => clearTimeout(timer)
-  }, [active])
 
   // The page shown follows the address (About at #about-us, the Terms and
   // Privacy pages, the sign-in screens), so links and the browser's Back and
@@ -527,6 +532,9 @@ export function App() {
     const guestView = guestAt()
     if (guestView) setGuest({ ...guestView, hasSession: hasGuestSessionRef.current })
     else if (!auth) setGuest(null)
+    if (twoStepRef.current && !isEmergencyAddress() && !isAboutAddress() && !guestView) {
+      supabase?.auth.signOut({ scope: 'local' }).catch(() => {})
+    }
     if (!auth) {
       setShowAuth(false)
       setExpiredLink(false)
@@ -535,10 +543,6 @@ export function App() {
     if (signedInRef.current) {
       window.history.replaceState(null, '', homeAddress())
       return
-    }
-    if (twoStepRef.current) {
-      setTwoStep(null)
-      supabase?.auth.signOut({ scope: 'local' })
     }
     if (auth.staff) setIsStaffAccess(true)
     setAuthRole(auth.role)
@@ -570,7 +574,7 @@ export function App() {
     const signedIn = Boolean(isAuthenticated && userRole)
     const want = showAuth && !signedIn && !twoStep ? authAddress(shownRole, authMode, isStaffAccess) : null
     if (want && hash !== want) window.history.replaceState(null, '', want)
-    else if (!want && authAt(hash)) window.history.replaceState(null, '', homeAddress())
+    else if (!want && !twoStep && authAt(hash)) window.history.replaceState(null, '', homeAddress())
   }, [showAuth, shownRole, authMode, isStaffAccess, isAuthenticated, userRole, twoStep])
 
   // The SOS form opens once: the citizen screen reads startSos when it opens.
@@ -623,8 +627,8 @@ export function App() {
     window.history.replaceState(null, '', window.location.pathname)
     setLegalDoc(null)
   }
-  if (isRecoveringPassword) return <main class="site auth-site"><ResetPasswordScreen lang={lang} setLang={setLang} t={t} onDone={() => setIsRecoveringPassword(false)} onCancel={() => { setIsRecoveringPassword(false); handleSignOut() }} /></main>
-  if (twoStep) return <main class="site auth-site"><TwoStepScreen lang={lang} setLang={setLang} t={t} mode={twoStep} onVerified={() => completeSignIn('admin')} onCancel={() => { setTwoStep(null); handleSignOut() }} /></main>
+  if (isRecoveringPassword) return <main class="site auth-site"><ResetPasswordScreen lang={lang} setLang={setLang} t={t} onDone={() => setIsRecoveringPassword(false)} onCancel={cancelAuthStep} /></main>
+  if (twoStep) return <main class="site auth-site"><TwoStepScreen lang={lang} setLang={setLang} t={t} mode={twoStep} onVerified={() => completeSignIn('admin', accountRef.current)} onCancel={cancelAuthStep} /></main>
   if (legalDoc) {
     if (legalPage.Page) return <main class="site legal-site"><legalPage.Page doc={legalDoc} onBack={leaveLegal} /></main>
     return <main class="app-splash" aria-busy={!legalPage.error} aria-label={t('loadingApp')}>
@@ -659,7 +663,7 @@ export function App() {
   if (isAuthenticated && userRole) {
     if (dashboard.Dashboard) return <>
       <dashboard.Dashboard onSignOut={handleSignOut} canStartTour={staffTerms === 'accepted'} notice={confirmedNotice ? 'emailConfirmedToast' : null} onNoticeShown={() => setConfirmedNotice(false)} startSos={sosOnOpen} />
-      {staffTerms !== 'accepted' && <TermsGate isStaff isUpdate={staffTerms === 'update'} onAccepted={() => setStaffTerms('accepted')} onSignOut={handleSignOut} />}
+      {staffTerms !== 'accepted' && <TermsGate lang={lang} onToggleLang={toggleLang} isStaff isUpdate={staffTerms === 'update'} onAccepted={() => setStaffTerms('accepted')} onSignOut={handleSignOut} />}
     </>
     return <main class="app-splash" aria-busy={!dashboard.error} aria-label={t('loadingApp')}>
       <Logo />
@@ -702,9 +706,9 @@ export function App() {
       {/* Phones: the top bar's own Log in (the links above are in the menu). */}
       <button type="button" class="topbar-login" onClick={openAuth}>{t('navLogin')}</button>
       <button type="button" class="lang-toggle topbar-lang" onClick={toggleLang} aria-label={t('langToggleLabel')}><Icon name="globe" size={16} /><span>{t('langToggle')}</span></button>
-      <button class="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label={t('navMenu')} aria-expanded={menuOpen}><span/><span/></button>
+      <button type="button" class="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label={t('navMenu')} aria-expanded={menuOpen} aria-controls="public-mobile-navigation"><span/><span/></button>
     </nav>
-    {menuOpen && <div class="mobile-nav"><a href="#how-it-works" onClick={() => setMenuOpen(false)}>{t('navHow')}</a><a href="#features" onClick={() => setMenuOpen(false)}>{t('navFeatures')}</a><a href="#about-us" onClick={() => setMenuOpen(false)}>{t('navAbout')}</a><a href={termsUrl} onClick={() => setMenuOpen(false)}>{t('navTerms')}</a><a href={privacyUrl} onClick={() => setMenuOpen(false)}>{t('navPrivacy')}</a><InstallButton class="mobile-install" lang={lang} /><button onClick={openAuth}>{t('navLogin')} <b>→</b></button></div>}
+    <div class="mobile-nav" id="public-mobile-navigation" hidden={!menuOpen}>{menuOpen && <><a href="#how-it-works" onClick={() => setMenuOpen(false)}>{t('navHow')}</a><a href="#features" onClick={() => setMenuOpen(false)}>{t('navFeatures')}</a><a href="#about-us" onClick={() => setMenuOpen(false)}>{t('navAbout')}</a><a href={termsUrl} onClick={() => setMenuOpen(false)}>{t('navTerms')}</a><a href={privacyUrl} onClick={() => setMenuOpen(false)}>{t('navPrivacy')}</a><InstallButton class="mobile-install" lang={lang} /><button type="button" onClick={openAuth}>{t('navLogin')} <b>→</b></button></>}</div>
   </>
   const footer = <footer class="site-footer">
     <span>© {new Date().getFullYear()} LIGTAS · Santa Maria, Bulacan</span>
@@ -753,7 +757,7 @@ export function App() {
           </div>
           <button type="button" class="hub-hotlines" onClick={() => openGuest('hotlines')}><Icon name="phone" size={18} /> {t('hubHotlines')}</button>
         </nav>
-        <div class="progress" aria-label={t('slideOf', { n: active + 1, total: slides.length })}>{slides.map((_, index) => <button key={index} class={index === active ? 'active' : ''} onClick={() => setActive(index)} aria-label={t('goToSlide', { n: index + 1 })} />)}</div>
+        <div class="progress" role="group" aria-label={t('slideOf', { n: active + 1, total: slides.length })}>{slides.map((_, index) => <button type="button" key={index} class={index === active ? 'active' : ''} onClick={() => setActive(index)} aria-current={active === index ? 'true' : undefined} aria-label={t('goToSlide', { n: index + 1 })} />)}</div>
       </div>
       <div class="hero-art">
         <div class="glow" />

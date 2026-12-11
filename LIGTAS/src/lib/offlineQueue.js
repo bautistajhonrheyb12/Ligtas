@@ -3,6 +3,7 @@ import { isNetworkError } from './connection.js'
 const QUEUE_KEY = 'ligtas-report-queue'
 const activeFlushes = new Map()
 const confirmedLocally = new Set()
+const hasUuid = (value) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value ?? '')
 
 function readQueue() {
   const queue = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '[]')
@@ -35,11 +36,13 @@ export function queueReport(report, ownerId) {
   const locationSource = rest.locationSource === 'gps' ? 'saved' : rest.locationSource
   const queue = readQueue()
   if (rest.requestKey && queue.some((item) => item.ownerId === ownerId && item.requestKey === rest.requestKey)) return
-  saveQueue([...queue, { ...rest, locationSource, queueId: crypto.randomUUID(), ownerId, queuedAt: new Date().toISOString() }])
+  const queueId = crypto.randomUUID()
+  const requestKey = rest.requestKey ?? (rest.reportType === 'SOS' ? null : queueId)
+  saveQueue([...queue, { ...rest, requestKey, locationSource, queueId, ownerId, queuedAt: new Date().toISOString() }])
 }
 
 export function reportRetryable(error) {
-  return isNetworkError(error) || error?.status === 429 || error?.code === 'PT429' || /several reports|\d+ reports (in the last|waiting for review)|SOS limit|already have 3 open SOS/i.test(error?.message ?? '')
+  return isNetworkError(error) || [429, 502, 503, 504].includes(error?.status) || error?.code === 'PT429' || /several reports|\d+ reports (in the last|waiting for review)|SOS limit|already have 3 open SOS/i.test(error?.message ?? '')
 }
 
 function updateQueuedReport(id, ownerId, next) {
@@ -64,15 +67,27 @@ async function deliverQueuedReports(submit, ownerId, only) {
     // The queue can change while a previous report is sending.
     if (!readQueue().some((item) => queuedReportId(item) === id && belongsTo(ownerId)(item))) continue
     if (!confirmedLocally.has(confirmationKey)) {
+      const { queuedAt: _time, queueId: _id, ownerId: _owner, needsReview: _review, ...payload } = report
+      if (payload.reportType !== 'SOS' && !payload.requestKey) {
+        // Older reports used a UUID for the local entry alone, or only a timestamp.
+        payload.requestKey = hasUuid(id) ? id : crypto.randomUUID()
+        if (payload.requestKey !== id) {
+          try {
+            updateQueuedReport(id, ownerId, { ...report, requestKey: payload.requestKey })
+          } catch {
+            result.storageFailed = true
+            continue
+          }
+        }
+      }
       try {
-        const { queuedAt: _time, queueId: _id, ownerId: _owner, needsReview: _review, ...payload } = report
         await submit(payload)
         confirmedLocally.add(confirmationKey)
         result.sent += 1
       } catch (error) {
         if (!reportRetryable(error)) {
           result.failed.push({ report, message: error?.message ?? String(error) })
-          try { updateQueuedReport(id, ownerId, { ...report, needsReview: true }) } catch { result.storageFailed = true }
+          try { updateQueuedReport(id, ownerId, { ...report, requestKey: payload.requestKey, needsReview: true }) } catch { result.storageFailed = true }
         }
         continue
       }

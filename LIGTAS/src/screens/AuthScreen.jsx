@@ -310,7 +310,7 @@ export function AuthScreen({
 
         </div>
 
-        {authMessage && <div class="form-error">{say(authMessage)}</div>}
+        {authMessage && <div class="form-error" role="alert">{say(authMessage)}</div>}
 
         <div class={`role-list role-list--${visibleRoles.length}`}>
 
@@ -377,7 +377,7 @@ export function AuthScreen({
 <form onSubmit={handleSubmit}>
 
 {error && <div class="form-error" role="alert" key={say(error)} ref={errorRef}>{say(error)}</div>}
-{authMessage && <div class="form-error" key={say(authMessage)}>{say(authMessage)}</div>}
+{authMessage && <div class="form-error" role="alert" key={say(authMessage)}>{say(authMessage)}</div>}
 {notice && <div class="form-notice" role="status">{say(notice)}</div>}
 
 {mode === 'signup' && <div class="signup-details field-reveal">

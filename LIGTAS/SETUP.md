@@ -959,20 +959,14 @@ commit it or share the private key. (To make new keys, see the comment in
 `src/lib/push.js` or `VITE_VAPID_PUBLIC_KEY`.)
 
 ```bash
-npx supabase db query --remote -f supabase/migrations/20261119090000_push_notifications.sql
 npx supabase secrets set --env-file supabase/.env.local
 npx supabase functions deploy send-push --no-verify-jwt --use-api
 ```
 
-The first line runs the migration (or paste the file into the *SQL Editor*);
-`--use-api` deploys without Docker. `--no-verify-jwt` is needed because the
-database calls the function without a
-user's token. It is safe: the function only reads real alerts and reports from
-the database, only events from the last 15 minutes, sends each once, and only to
-the push services of the major browsers. Only *Send a test* needs a signed-in user.
-
-If the project moves to a different Supabase project, change the address in
-`public.push_function_url()`.
+Apply the database migrations and configure the [notification workers](#25-notification-worker-authorization)
+before deploying this function. `--use-api` deploys without Docker. With `--no-verify-jwt`,
+the function authenticates database calls with a single-use ticket and checks for an
+active session and permission to access the event on browser calls.
 
 **Phones.**
 
@@ -1445,8 +1439,8 @@ Logs*; `select status, count(*) from public.sms_outbox group by 1;`.
 
 **Not built (yet).** Barangay alert texts (the brief marks them optional; they
 stay off), the barangay name in the text (LIGTAS has no barangay boundaries),
-and replies from contacts. If the project moves, change the
-address in `public.sms_function_url()`.
+and replies from contacts. Configure the [notification workers](#25-notification-worker-authorization)
+before deploying `send-sms`.
 
 ## 24. Audit remediation (11 Dec 2026)
 
@@ -1531,6 +1525,33 @@ What changes for the people running LIGTAS (details in
   and its texts go only to the mock SMS provider. To use it, switch it on in the
   SQL Editor: `update ligtas_drill.configuration set enabled = true;`
   (`false` turns it off again).
+
+## 25. Notification worker authorization
+
+Apply `20261211210000_notification_worker_authorization.sql` before deploying the
+updated `send-push` and `send-sms` Edge Functions. Use the SQL Editor in the same
+Supabase project to set its HTTPS project origin, with no path or trailing slash.
+
+```sql
+update public.notification_workers
+set project_url = 'https://YOUR-PROJECT-REF.supabase.co';
+```
+
+The database issues a single-use ticket for each worker request. The ticket expires
+after five minutes and is valid for that worker and request body. A fresh database
+queues automatic notifications only after its origin is configured. On a running
+project, apply the origin update in the same transaction as the migration, before
+its final `commit`, to avoid an interruption. Then redeploy the two Edge Functions
+with `--no-verify-jwt` using the commands above. The `send-sms` callback still
+verifies Twilio's signature.
+
+The SMS worker claims only rows queued in the current mode. Changing modes leaves
+other rows queued until their mode is enabled or the rows expire after an hour.
+Texts already claimed by a worker can finish after a mode change.
+
+Verify the configuration with `select worker, project_url from public.notification_workers;`.
+Use an isolated project and mock SMS mode for an end-to-end check of the database
+notifications, the authenticated browser fallback, and SMS worker processing.
 
 ## Working without signal
 

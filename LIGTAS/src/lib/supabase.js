@@ -91,12 +91,16 @@ export async function currentUserId() {
 
 // The person signed in on this phone, read from the saved sign-in. Used only
 // while offline, when the sign-in pass has expired and cannot be renewed yet.
-export function savedSignInUserId() {
+export function savedSignInUser() {
   try {
-    return JSON.parse(localStorage.getItem(requireClient().auth.storageKey))?.user?.id ?? null
+    return JSON.parse(localStorage.getItem(requireClient().auth.storageKey))?.user ?? null
   } catch {
     return null
   }
+}
+
+export function savedSignInUserId() {
+  return savedSignInUser()?.id ?? null
 }
 
 // True when the phone reports no connection at all.
@@ -112,6 +116,7 @@ export function offlineSignInUserId() {
 // Last successful responses are kept on the device so key safety information
 // still shows when the connection drops.
 const CACHE_PREFIX = 'ligtas-cache:'
+let cacheGeneration = 0
 
 // Remove operational records and account caches written by earlier clients.
 try {
@@ -140,6 +145,7 @@ function writeCache(key, data) {
 
 // Saved responses belong to whoever was signed in, so they are cleared on sign-out.
 export function clearCachedData() {
+  cacheGeneration += 1
   try {
     Object.keys(localStorage).filter((key) => key.startsWith(CACHE_PREFIX)).forEach((key) => localStorage.removeItem(key))
   } catch {
@@ -151,6 +157,7 @@ export function clearCachedData() {
 // A saved copy is noted (lib/savedCopy.js) so the screen can say it is one,
 // and from when; a fresh answer clears the note.
 async function withOfflineCache(key, load) {
+  const generation = cacheGeneration
   // No connection: show what was saved at once. Each request would otherwise
   // be retried for several seconds before failing.
   if (isOffline()) {
@@ -162,11 +169,13 @@ async function withOfflineCache(key, load) {
   }
   try {
     const data = await load()
-    writeCache(key, data)
-    noteSavedCopy(key, null)
+    if (generation === cacheGeneration) {
+      writeCache(key, data)
+      noteSavedCopy(key, null)
+    }
     return data
   } catch (error) {
-    const cached = readCache(key)
+    const cached = generation === cacheGeneration ? readCache(key) : null
     if (cached && isNetworkError(error)) {
       noteSavedCopy(key, cached.savedAt)
       return cached.data
@@ -648,6 +657,7 @@ async function uploadReportPhoto(userId, original) {
 
 export async function submitIncidentReport({
   reportType,
+  requestKey = null,
   reportTypeOther = null,
   location,
   notes,
@@ -670,6 +680,7 @@ export async function submitIncidentReport({
   const photoPath = photoFile ? await uploadReportPhoto(userId, photoFile) : null
 
   const row = {
+    ...(requestKey && { id: requestKey }),
     reporter_id: userId,
     report_type: reportType,
     location,
@@ -691,7 +702,7 @@ export async function submitIncidentReport({
     row.photo_source = photoSource
     if (photoTakenAt) row.photo_taken_at = photoTakenAt
   }
-  let { data, error } = await client.from('incident_reports').insert(row).select('id')
+  let { data, error, status } = await client.from('incident_reports').insert(row).select('id')
   // Before the trust migration the device code is not kept, and before the
   // report checks migration neither is the photo's source: only the column the
   // database does not have yet is left out.
@@ -702,18 +713,29 @@ export async function submitIncidentReport({
       delete row.photo_source
       delete row.photo_taken_at
     } else break
-    ;({ data, error } = await client.from('incident_reports').insert(row).select('id'))
+    ;({ data, error, status } = await client.from('incident_reports').insert(row).select('id'))
   }
   // Before the report categories migration, what an "Others" report is about
   // goes at the start of the notes instead, so it is not lost.
   if (isMissingColumn(error) && row.report_type_other) {
     row.notes = `${row.report_type_other}: ${row.notes}`.slice(0, 1000)
     delete row.report_type_other
-    ;({ data, error } = await client.from('incident_reports').insert(row).select('id'))
+    ;({ data, error, status } = await client.from('incident_reports').insert(row).select('id'))
   }
   if (isMissingColumn(error)) {
     delete row.location_accuracy
-    ;({ data, error } = await client.from('incident_reports').insert(row).select('id'))
+    ;({ data, error, status } = await client.from('incident_reports').insert(row).select('id'))
+  }
+  // An earlier attempt may have committed even if the phone missed the reply.
+  // RLS and the owner filter keep recovery limited to the caller's own report.
+  if (requestKey && (error || !data?.length) && !isNetworkError(error) && ![502, 503, 504].includes(status)) {
+    const { data: existing } = await client.from('incident_reports').select('id')
+      .eq('id', requestKey).eq('reporter_id', userId).neq('report_type', 'SOS').maybeSingle()
+    if (existing) {
+      signReport(existing.id)
+      requestPush('report', existing.id)
+      return existing.id
+    }
   }
   // The new categories need the report categories migration.
   if (error?.code === '23514' && /report_type/.test(error.message)) {
@@ -722,7 +744,7 @@ export async function submitIncidentReport({
 
   if (error) {
     await failIfSessionEnded(error)
-    throw Object.assign(localError('failSubmitReport', error.message), { code: error.code })
+    throw Object.assign(localError('failSubmitReport', error.message), { code: error.code, status })
   }
   // The location check drops reports with an impossible position without an
   // error (so it can still record the problem), which leaves nothing returned.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { Icon, useDialogFocus } from '../lib/ui.jsx'
 import { Portal } from './Portal.jsx'
 
@@ -13,29 +13,28 @@ function ConfirmDialog({ title, message, details, confirmLabel = 'Confirm', canc
   const [isArmed, setIsArmed] = useState(false)
   const [reason, setReason] = useState(reasons?.[0] ?? '')
   const [other, setOther] = useState('')
+  const id = useId()
+  const titleId = `${id}-title`
+  const messageId = `${id}-message`
+  const detailsId = `${id}-details`
   const cancelRef = useRef(null)
+  const dialogRef = useRef(null)
   const chosen = reason === OTHER ? other.trim() : reason
   const canConfirm = isArmed && (!reasons || chosen.length >= 3)
+  const descriptions = [message && messageId, details && detailsId].filter(Boolean).join(' ')
+  useDialogFocus(dialogRef, true, { initialFocus: cancelRef, onEscape: onCancel })
 
   useEffect(() => {
-    cancelRef.current?.focus()
     const timer = setTimeout(() => setIsArmed(true), ARMING_MS)
-    const onKey = (event) => { if (event.key === 'Escape') onCancel() }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('keydown', onKey)
-    }
+    return () => clearTimeout(timer)
   }, [])
 
-  const dialogRef = useRef(null)
-  useDialogFocus(dialogRef)
   return <Portal><div class="alert-modal-backdrop confirm-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onCancel() }}>
-    <section ref={dialogRef} class={`alert-modal confirm-dialog confirm-dialog--${tone}`} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <section ref={dialogRef} class={`alert-modal confirm-dialog confirm-dialog--${tone}`} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptions || undefined}>
       <span class="confirm-icon" aria-hidden="true"><Icon name={icon ?? (tone === 'danger' ? 'alert' : 'check')} size={22} /></span>
-      <h2 id="confirm-title">{title}</h2>
-      {message && <p id="confirm-message">{message}</p>}
-      {details && <p class="confirm-details">{details}</p>}
+      <h2 id={titleId}>{title}</h2>
+      {message && <p id={messageId}>{message}</p>}
+      {details && <p id={detailsId} class="confirm-details">{details}</p>}
       {reasons && <div class="confirm-reason">
         <label>
           <span>{reasonLabel}</span>
@@ -60,10 +59,25 @@ function ConfirmDialog({ title, message, details, confirmLabel = 'Confirm', canc
 // when `reasons` is given. Render {confirmDialog} somewhere in the screen.
 export function useConfirm() {
   const [request, setRequest] = useState(null)
-  const confirm = (options) => new Promise((resolve) => setRequest({ ...options, resolve }))
+  const pending = useRef(null)
+  useEffect(() => () => {
+    pending.current?.(false)
+    pending.current = null
+  }, [])
+  const confirm = (options) => new Promise((resolve) => {
+    if (pending.current) {
+      resolve(false)
+      return
+    }
+    pending.current = resolve
+    setRequest(options)
+  })
   const finish = (answer) => {
-    request?.resolve(answer)
+    const resolve = pending.current
+    if (!resolve) return
+    pending.current = null
     setRequest(null)
+    resolve(answer)
   }
   const dialog = request && <ConfirmDialog {...request} onCancel={() => finish(false)} onConfirm={finish} />
   return [confirm, dialog]

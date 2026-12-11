@@ -156,7 +156,7 @@ function periodText(range, start, end, lang) {
 // Everything is worked out from the stored records for the chosen period
 // (lib/supabase.js getAnalyticsData), read again shortly after any report
 // changes so the figures stay live. Nothing is estimated or filled in.
-export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
+export function AnalyticsPanel({ reports, checkins, checkinsError, onRetryCheckins, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const todayStart = manilaDayStart(Date.now())
   const [range, setRange] = useState(14)
@@ -175,6 +175,7 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
   useEffect(() => {
     if (!period) return undefined
     const request = ++requestRef.current
+    setLoadError('')
     // A new period loads at once; a report change waits a moment, so a burst
     // of changes is read once.
     const delay = loadedKeyRef.current === periodKey ? 800 : 0
@@ -188,7 +189,10 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
         })
         .catch((error) => { if (request === requestRef.current) setLoadError(error) })
     }, delay)
-    return () => clearTimeout(timer)
+    return () => {
+      clearTimeout(timer)
+      requestRef.current += 1
+    }
   }, [periodKey, reports, retry])
 
   const isCurrent = data?.key === periodKey
@@ -204,7 +208,7 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
     if (bucket) bucket.value += 1
   })
   // Only each person's latest check-in is stored, so older ones cannot be counted.
-  const periodCheckins = checkins.filter((checkin) => {
+  const periodCheckins = (checkins ?? []).filter((checkin) => {
     const time = new Date(checkin.updated_at).getTime()
     return time >= start && time < end
   })
@@ -214,15 +218,16 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
     .map(([type, value]) => ({ label: reportTypeLabel(type, lang), value, detail: t('adPercentOfReports', { n: Math.round(value / inRange.length * 100) }) }))
     .sort((a, b) => b.value - a.value)
 
-  const locationCounts = inRange.reduce((counts, report) => {
-    const key = (report.location ?? '').trim().replace(/\s+/g, ' ')
-    if (!key || /^GPS /.test(key)) return counts
-    const normalized = key.toLowerCase()
-    counts[normalized] = counts[normalized] ?? { label: key, value: 0 }
-    counts[normalized].value += 1
-    return counts
-  }, {})
-  const busiest = Object.values(locationCounts).sort((a, b) => b.value - a.value).slice(0, 5)
+  const locationCounts = new Map()
+  for (const report of inRange) {
+    const label = (report.location ?? '').trim().replace(/\s+/g, ' ')
+    if (!label || /^GPS /i.test(label)) continue
+    const key = label.toLowerCase()
+    const previous = locationCounts.get(key)
+    if (previous) previous.value += 1
+    else locationCounts.set(key, { label, value: 1 })
+  }
+  const busiest = [...locationCounts.values()].sort((a, b) => b.value - a.value).slice(0, 5)
     .map((item) => ({ ...item, detail: t('adFromThisLocation') }))
 
   // Events come oldest first, so the first one kept per report is its first verification.
@@ -263,8 +268,9 @@ export function AnalyticsPanel({ reports, checkins, lang = 'en' }) {
         <article class="stat-tile"><span>{t('adReports')}</span><strong>{inRange.length.toLocaleString()}</strong><small>{t('adTileReportsSub', { resolved, sos: inRange.filter((report) => report.report_type === 'SOS').length })}</small></article>
         <article class="stat-tile"><span>{t('adAvgVerify')}</span><strong>{formatDuration(average(verifyMinutes), lang)}</strong><small>{t('adAvgVerifySub')}</small></article>
         <article class="stat-tile"><span>{t('adAvgResolve')}</span><strong>{formatDuration(average(resolveMinutes), lang)}</strong><small>{t('adAvgResolveSub')}</small></article>
-        <article class="stat-tile"><span>{t('adCheckins')}</span><strong>{t('adSafeCount', { n: safe.toLocaleString() })}</strong><small class={needHelp ? 'is-warning' : ''}>{needHelp ? <><Icon name="alert" size={12} /> {t('adNeedHelp', { n: needHelp })}</> : t('adNoNeedHelp')}</small><small>{t('adCheckinsSub')}</small></article>
+        <article class="stat-tile"><span>{t('adCheckins')}</span><strong>{checkins === null ? '–' : t('adSafeCount', { n: safe.toLocaleString() })}</strong>{checkins !== null && <small class={needHelp ? 'is-warning' : ''}>{needHelp ? <><Icon name="alert" size={12} /> {t('adNeedHelp', { n: needHelp })}</> : t('adNoNeedHelp')}</small>}<small>{t('adCheckinsSub')}</small></article>
       </div>
+      <LoadError error={checkinsError} onRetry={onRetryCheckins} text={t} />
 
       <div class="analytics-grid">
         <ColumnChart title={t('adReportsPer')[buckets.unit]} subtitle={t('adChartSubtitle', { n: inRange.length.toLocaleString(), period: periodText(range, start, end, lang) })} items={perBucket} unitLabel={t('adUnits')[buckets.unit]} lang={lang} />

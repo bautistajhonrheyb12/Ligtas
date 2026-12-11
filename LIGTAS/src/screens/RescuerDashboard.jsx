@@ -715,7 +715,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
     watchIdRef.current = null
     if (isSharingLocation) await stopSharingRescuerLocation().catch(() => {})
-    onSignOut()
+    return onSignOut()
   }
 
   const refresh = async () => {

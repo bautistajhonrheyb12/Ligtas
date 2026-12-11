@@ -11,10 +11,9 @@
 //                                 the database; id is the history row)
 //   { type: 'test' }              a test notification to the caller's own phones
 //
-// Deployed without the JWT check, because the database calls it without a
-// user token. That is safe: it only reads the real alert or report from the
-// database, only for events from the last 15 minutes, and sends each event
-// once (push_claim), so calling it again or with made-up IDs sends nothing.
+// The database calls this function with a single-use ticket. Browser retries
+// require an active session and permission to access the event. Each event
+// from the last 15 minutes is claimed at most once (push_claim).
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { alertNotices, evacuationNotices, familyCheckinNotice, familySosNotice, reportNotices, testNotice, type AlertRow, type EvacuationEventRow, type EventRow, type Lang, type Notice, type ReportRow } from './messages.ts'
 import { sendWebPush, type Vapid } from './webpush.ts'
@@ -78,10 +77,13 @@ Deno.serve(async (req) => {
   if (!url || !anonKey || !serviceKey) return json({ error: 'Server is not configured.' }, 500)
   if (!vapid.publicKey || !vapid.privateKey) return json({ error: 'Push notifications are not configured.' }, 500)
 
-  let payload: { type?: unknown; id?: unknown }
+  let payload: { type?: unknown; id?: unknown } | null
   try {
     payload = await req.json()
   } catch {
+    return json({ error: 'Invalid request body.' }, 400)
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return json({ error: 'Invalid request body.' }, 400)
   }
 
@@ -182,6 +184,36 @@ Deno.serve(async (req) => {
 
   try {
     const { type, id } = payload
+    const workerTicket = req.headers.get('X-Ligtas-Worker-Ticket')
+    let testUserId: string | null = null
+    if (workerTicket) {
+      const { data: authorized, error } = await admin.rpc('notification_worker_authorized', {
+        worker_name: 'send-push', supplied_ticket: workerTicket, request_body: payload,
+      })
+      if (error) throw error
+      if (!authorized) return json({ error: 'Forbidden.' }, 403)
+    } else {
+      const authorization = req.headers.get('Authorization')
+      if (!authorization) return json({ error: 'Sign in first.' }, 401)
+      if (type !== 'test' && type !== 'report' && type !== 'alert' && type !== 'checkin') {
+        return json({ error: 'Forbidden.' }, 403)
+      }
+      const caller = createClient(url, anonKey, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } })
+      const { data: { user } } = await caller.auth.getUser()
+      if (!user) return json({ error: 'Sign in first.' }, 401)
+      const { data: role, error: roleError } = await caller.rpc('current_user_role')
+      if (roleError) throw roleError
+      if (!['admin', 'rescuer', 'citizen', 'guest'].includes(role)) return json({ error: 'Sign in again.' }, 403)
+      if (type === 'test') {
+        testUserId = user.id
+      } else {
+        if (typeof id !== 'string' || !UUID.test(id)) return json({ error: 'Invalid event.' }, 400)
+        const { data: allowed, error } = await caller.rpc('can_retry_push', { event_type: type, event_id: id })
+        if (error) throw error
+        if (!allowed) return json({ error: 'Forbidden.' }, 403)
+      }
+    }
+
     if (type === 'alert' && typeof id === 'string' && UUID.test(id)) {
       let { data: alert, error } = await admin.from('alerts').select(ALERT_COLUMNS).eq('id', id).maybeSingle()
       if (error && (error.code === '42703' || error.code === 'PGRST204')) {
@@ -217,13 +249,9 @@ Deno.serve(async (req) => {
         if (previousError) throw previousError
         await deliver(`evacuation:${event.id}`, evacuationNotices(event as EvacuationEventRow, previous?.assigned_to ?? null))
       }
-    } else if (type === 'test') {
-      const authorization = req.headers.get('Authorization') ?? ''
-      const caller = createClient(url, anonKey, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } })
-      const { data: { user } } = await caller.auth.getUser()
-      if (!user) return json({ error: 'Sign in first.' }, 401)
+    } else if (type === 'test' && testUserId) {
       // At most one test a minute per person.
-      await deliver(`test:${user.id}:${Math.floor(Date.now() / 60000)}`, [testNotice(user.id)])
+      await deliver(`test:${testUserId}:${Math.floor(Date.now() / 60000)}`, [testNotice(testUserId)])
       return json({ ok: true, sent: tally.sent })
     } else {
       return json({ error: 'Unknown request.' }, 400)

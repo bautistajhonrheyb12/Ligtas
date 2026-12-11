@@ -2,11 +2,10 @@
 // (9XX XXX XXXX). People can type, paste or autofill 0917…, 63917… or
 // +63 917…; the country code and the leading 0 are removed automatically.
 export function toLocalDigits(value) {
-  return String(value ?? '')
-    .replace(/\D/g, '')
-    .replace(/^63(?=9)/, '')
-    .replace(/^0+/, '')
-    .slice(0, 10)
+  const phone = String(value ?? '').trim()
+  const digits = phone.replace(/\D/g, '')
+  const local = /^\+\s*63/.test(phone) ? digits.slice(2) : digits.replace(/^63(?=9)/, '')
+  return local.replace(/^0+/, '').slice(0, 10)
 }
 
 // The 10 digits grouped for reading, like the placeholder: 917 123 4567.

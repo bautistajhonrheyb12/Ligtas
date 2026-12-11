@@ -64,6 +64,13 @@ for (const file of fs.readdirSync(dir).filter((name) => name.endsWith('.sql')).s
 }
 console.log(`applied ${applied} migrations`)
 
+// pg_net is stubbed above. Check that a new project has to choose its own
+// destination, then point the configured workers at a synthetic origin.
+await db.exec(`select public.request_push('report_event', '1'); select public.request_sms_send();`)
+const unconfiguredWorkerCalls = (await db.query('select count(*)::int as n from net.calls')).rows[0].n
+const notificationOrigin = 'https://notifications.example.test'
+await db.query('update public.notification_workers set project_url = $1', [notificationOrigin])
+
 let failures = 0
 const sections = []
 function startSection(name) {
@@ -2576,6 +2583,17 @@ if (process.env.ONLY !== 'old') {
   await attempt('admin', `update public.sms_settings set mode = 'off' where id = 1`)
   check('off: the sender is handed nothing', (await service('select id from public.sms_claim(10)')).length === 0)
   check('turning live on records who approved it', (await attempt('admin', `update public.sms_settings set mode = 'live' where id = 1 returning live_approved_by`))[0]?.live_approved_by === ids.admin)
+  const modeFixture = (await db.query(`insert into public.sms_outbox (idempotency_key, recipient, recipient_kind, kind, body, mode)
+    values ('mode-fixture', '+639171112222', 'contact', 'sos_created', 'Synthetic mode switch check', 'live') returning id`)).rows[0]
+  await attempt('admin', `update public.sms_settings set mode = 'mock' where id = 1`)
+  const mockClaims = await service('select id, mode from public.sms_claim(50)')
+  check('test mode leaves queued live texts untouched', Array.isArray(mockClaims) && mockClaims.some((m) => m.mode === 'mock')
+    && mockClaims.every((m) => m.mode === 'mock')
+    && (await one(`select status from public.sms_outbox where id = ${modeFixture.id}`)).status === 'queued')
+  await attempt('admin', `update public.sms_settings set mode = 'live' where id = 1`)
+  const liveClaims = await service('select id, mode from public.sms_claim(50)')
+  check('live mode claims the pending live text without claiming mocks', Array.isArray(liveClaims)
+    && liveClaims.some((m) => m.id === modeFixture.id) && liveClaims.every((m) => m.mode === 'live'))
   await attempt('admin', `update public.sms_settings set mode = 'off' where id = 1`)
   check('and off clears it', (await one('select live_approved_by from public.sms_settings')).live_approved_by === null)
 }
@@ -3209,6 +3227,46 @@ if (process.env.ONLY !== 'old') {
   const first = await snapshot()
   await db.exec(text)
   check('running it again changes nothing', (await snapshot()) === first)
+}
+{
+  startSection('Notification worker authorization')
+  check('new projects have no default worker destination', unconfiguredWorkerCalls === 0)
+  await db.exec(`select public.request_push('report_event', '1'); select public.request_sms_send();`)
+  const queued = (await db.query(`
+    select w.worker, c.body, c.headers->>'X-Ligtas-Worker-Ticket' as ticket
+    from (select * from net.calls order by id desc limit 2) c
+    join public.notification_workers w on c.url = $1 || '/functions/v1/' || w.worker
+  `, [notificationOrigin])).rows
+  const smsJob = queued.find((row) => row.worker === 'send-sms')
+  const pushJob = queued.find((row) => row.worker === 'send-push')
+  check('each job gets the configured URL and a ticket', smsJob?.body.type === 'process' && !!smsJob.ticket
+    && pushJob?.body.type === 'report_event' && pushJob.body.id === '1' && !!pushJob.ticket)
+  const authorize = async (worker, ticket, body) => (await db.query(
+    'select public.notification_worker_authorized($1, $2, $3::jsonb) as ok', [worker, ticket, JSON.stringify(body)],
+  )).rows[0].ok
+  check('tickets are restricted to their worker and original event',
+    await authorize('send-sms', pushJob.ticket, pushJob.body) === false
+    && await authorize('send-push', pushJob.ticket, { ...pushJob.body, id: '2' }) === false
+    && await authorize('send-push', pushJob.ticket, pushJob.body) === true
+    && await authorize('send-push', pushJob.ticket, pushJob.body) === false)
+  await db.query(`update public.notification_worker_tickets set expires_at = now() - interval '1 minute' where worker = 'send-sms'`)
+  check('an expired ticket cannot authorize a request', await authorize('send-sms', smsJob.ticket, smsJob.body) === false)
+  const grants = await one(`select
+    not has_table_privilege('authenticated', 'public.notification_workers', 'select') as private_from_users,
+    not has_table_privilege('service_role', 'public.notification_worker_tickets', 'select') as private_from_functions,
+    not has_function_privilege('authenticated', 'public.notification_worker_authorized(text, text, jsonb)', 'execute') as cannot_verify,
+    has_function_privilege('service_role', 'public.notification_worker_authorized(text, text, jsonb)', 'execute') as can_verify,
+    not has_function_privilege('authenticated', 'public.request_notification_worker(text, jsonb)', 'execute') as cannot_queue`)
+  check('the ticket check is service-only and its backing table stays private', Object.values(grants).every(Boolean))
+  check('the worker needs a ticket', await authorize('send-sms', null, smsJob.body) === false)
+
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  const fallbackReport = (await db.query(`insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority)
+    values ($1, 'Flooding', 'Poblacion', 'Standing water near the bridge', 'Pending', 'Normal') returning id`, [ids.c1])).rows[0]
+  const retry = async (who, type, id) => (await as(who, 'select public.can_retry_push($1, $2) as ok', [type, id])).rows[0].ok
+  check('the report owner can retry push delivery', await retry('c1', 'report', fallbackReport.id) === true)
+  check('other residents and expired sessions lack report retry access', await retry('c2', 'report', fallbackReport.id) === false
+    && await retry('c1:old-session', 'report', fallbackReport.id) === false)
 }
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)

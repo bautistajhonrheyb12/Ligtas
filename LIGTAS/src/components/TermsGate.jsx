@@ -53,6 +53,7 @@ export function TermsGate({ lang = 'en', onToggleLang, isUpdate = false, isStaff
   const text = TEXT[lang] ?? TEXT.en
   const [agreed, setAgreed] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [isSigningOut, setIsSigningOut] = useState(false)
   const [error, setError] = useState('')
 
   const accept = async () => {
@@ -69,12 +70,23 @@ export function TermsGate({ lang = 'en', onToggleLang, isUpdate = false, isStaff
 
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
+  const signOut = async () => {
+    setError('')
+    setIsSigningOut(true)
+    try {
+      await onSignOut()
+    } catch (signOutError) {
+      setError(signOutError.message)
+    } finally {
+      setIsSigningOut(false)
+    }
+  }
   return <div ref={dialogRef} class="app-gate terms-gate" role="dialog" aria-modal="true" aria-labelledby="terms-gate-title">
     <header class="app-gate-bar">
       <span class="app-gate-brand"><Logo small /> LIGTAS</span>
       <div>
         {onToggleLang && <button type="button" class="app-gate-tool" onClick={onToggleLang}><Icon name="globe" size={15} /> {text.language}</button>}
-        <button type="button" class="app-gate-tool" onClick={onSignOut}>{text.signOut}</button>
+        <button type="button" class="app-gate-tool" onClick={signOut} disabled={isSaving || isSigningOut}>{text.signOut}</button>
       </div>
     </header>
     <div class="app-gate-scroll">
@@ -102,7 +114,7 @@ export function TermsGate({ lang = 'en', onToggleLang, isUpdate = false, isStaff
           <span>{text.check}</span>
         </label>
         {error && <p class="form-error" role="alert">{error}</p>}
-        <button type="button" class="priority-primary" disabled={!agreed || isSaving} onClick={accept}>
+        <button type="button" class="priority-primary" disabled={!agreed || isSaving || isSigningOut} onClick={accept}>
           {isSaving && <span class="btn-spinner" aria-hidden="true" />}
           {text.accept}
         </button>

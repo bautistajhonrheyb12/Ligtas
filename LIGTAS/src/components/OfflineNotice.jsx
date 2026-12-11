@@ -187,6 +187,8 @@ export function OfflineNotice() {
 
   if (!problem) {
     if (!backOnline) return null
+    // Admin pages already show connection status beside the page title.
+    if (who === 'admin') return <span class="sr-only" role="status">{t('offlineNoticeBack')}</span>
     return <div ref={boxRef} class="offline-notice is-back" role="status" style={placement}>
       <Icon name="check" size={16} /> <strong>{t('offlineNoticeBack')}</strong>
     </div>

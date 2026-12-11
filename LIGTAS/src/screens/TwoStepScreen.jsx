@@ -18,6 +18,7 @@ export function TwoStepScreen({ mode, onVerified, onCancel, lang, setLang, t }) 
   const [code, setCode] = useState('')
   const [error, setError] = useState(null)
   const [isVerifying, setIsVerifying] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [copied, setCopied] = useState(false)
   const say = (message) => !message ? '' : message.key ? t(message.key) : message.text
@@ -31,6 +32,7 @@ export function TwoStepScreen({ mode, onVerified, onCancel, lang, setLang, t }) 
 
   const submit = async (event) => {
     event.preventDefault()
+    if (isVerifying || isCancelling) return
     setError(null)
     if (!/^\d{6}$/.test(code)) {
       setError({ key: 'twoStepCodeNeeded' })
@@ -45,6 +47,18 @@ export function TwoStepScreen({ mode, onVerified, onCancel, lang, setLang, t }) 
       setCode('')
     } finally {
       setIsVerifying(false)
+    }
+  }
+
+  const cancel = async () => {
+    setIsCancelling(true)
+    setError(null)
+    try {
+      await onCancel()
+    } catch (cancelError) {
+      setError(messageFor(cancelError))
+    } finally {
+      setIsCancelling(false)
     }
   }
 
@@ -79,7 +93,7 @@ export function TwoStepScreen({ mode, onVerified, onCancel, lang, setLang, t }) 
         />
       </div>
     </label>
-    <button type="submit" class="login-button" disabled={isVerifying || (isEnroll && !setup)}>
+    <button type="submit" class="login-button" disabled={isVerifying || isCancelling || (isEnroll && !setup)}>
       {isVerifying && <span class="btn-spinner" aria-hidden="true" />}
       {isVerifying ? t('checking') : isEnroll ? t('twoStepTurnOn') : t('twoStepConfirm')}
     </button>
@@ -115,7 +129,7 @@ export function TwoStepScreen({ mode, onVerified, onCancel, lang, setLang, t }) 
 
         <p class="two-step-help">{isEnroll ? t('twoStepSetupHelp') : t('twoStepHelp')}</p>
         <nav class="auth-switch" aria-label={t('leave')}>
-          <button type="button" onClick={onCancel}>{t('cancelSignOut')}</button>
+          <button type="button" onClick={cancel} disabled={isVerifying || isCancelling}>{t('cancelSignOut')}</button>
           <button type="button" class="auth-lang" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={15} /> {t('langToggle')}</button>
         </nav>
       </div>

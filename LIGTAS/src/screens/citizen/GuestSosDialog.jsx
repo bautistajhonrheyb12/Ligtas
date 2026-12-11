@@ -283,8 +283,8 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
             {pin && <button type="button" class="guest-small-button" onClick={() => { setPin(null); setIsPinning(false) }}><Icon name="locate" size={14} /> {t('guestUseGps')}</button>}
           </div>
           {isPinning && <div class="guest-pin-map">
-            <PinPicker position={pickerPosition}onChange={(position) => { setPin(position); setPinOutside(false) }} onOutside={() => setPinOutside(true)} />
-            <p class="section-hint">{pinOutside ? t('guestPinOutside') : t('guestPinHint')}</p>
+            <PinPicker t={t} position={pickerPosition} onChange={(position) => { setPin(position); setPinOutside(false) }} onOutside={() => setPinOutside(true)} />
+            <p class="section-hint" role={pinOutside ? 'alert' : undefined}>{pinOutside ? t('guestPinOutside') : t('guestPinHint')}</p>
           </div>}
           <label class="guest-label">
             {gpsState === 'failed' && !pin ? <>{t('guestLandmarkNeeded')} <b aria-hidden="true">*</b></> : t('guestLandmarkLabel')}

@@ -112,7 +112,7 @@ function BackupTeams({ report, rows, rescuers, teamLabel, staffName, confirm, on
 // Where the top of the page content starts: below the header while it shows.
 const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getBoundingClientRect().bottom ?? 0)
 
-export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportId, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
+export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportIds, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
   // Reports of the same incident by different people (lib/clusters.js).
   const groups = incidentGroups(reports)
   // One verification label per report (lib/verification.js).
@@ -276,7 +276,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
   const reportCard = (report) => {
     const type = reportTypeStyle(report.report_type)
     const typeName = reportTypeLabel(report, lang)
-    const isBusy = updatingReportId === report.id
+    const isBusy = updatingReportIds.has(report.id)
     // A team as the Assigned team menu names it: name, availability, active calls.
     const teamLabel = (person) => {
       const availability = availabilityOf(statuses, person.id)?.availability

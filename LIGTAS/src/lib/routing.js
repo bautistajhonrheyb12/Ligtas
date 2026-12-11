@@ -37,6 +37,9 @@ export function decodePolyline(encoded, precision = 6) {
       let byte
       do {
         byte = encoded.charCodeAt(index++) - 63
+        if (!Number.isInteger(byte) || byte < 0 || byte > 63 || shift > 25) {
+          throw new RoutingError('service', 'The routing service returned an invalid road shape.')
+        }
         result |= (byte & 0x1f) << shift
         shift += 5
       } while (byte >= 0x20)
@@ -50,8 +53,15 @@ export function decodePolyline(encoded, precision = 6) {
 }
 
 function parseTrip(trip) {
-  const leg = trip.legs[0]
+  const leg = trip?.legs?.[0]
+  if (typeof leg?.shape !== 'string' || !Array.isArray(leg.maneuvers)
+    || !Number.isFinite(trip.summary?.length) || !Number.isFinite(trip.summary?.time)) {
+    throw new RoutingError('service', 'The routing service returned an incomplete route.')
+  }
   const coords = decodePolyline(leg.shape)
+  if (coords.length < 2 || coords.some(([lat, lng]) => Math.abs(lat) > 90 || Math.abs(lng) > 180)) {
+    throw new RoutingError('service', 'The routing service returned an invalid road shape.')
+  }
   const maneuvers = leg.maneuvers.map((maneuver) => ({
     type: maneuver.type,
     instruction: maneuver.instruction,
@@ -78,12 +88,57 @@ function errorFor(status, body) {
 }
 
 // Waits so requests to the public server stay spaced out.
-async function takeTurn() {
+async function takeTurn(signal) {
+  if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
   const now = Date.now()
   const next = Math.max(now, lastRequestAt + MIN_GAP_MS)
   const wait = next - now
   lastRequestAt = next
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+  if (wait <= 0) return
+  await new Promise((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer)
+      reject(new RoutingError('cancelled', 'Cancelled.'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel)
+      resolve()
+    }, wait)
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+async function routingRequest(endpoint, body, signal) {
+  await takeTurn(signal)
+  if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  const timer = setTimeout(cancel, TIMEOUT_MS)
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    const response = await fetch(`${ROUTING_URL}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+    const json = await response.json().catch((error) => {
+      if (controller.signal.aborted) throw error
+      return null
+    })
+    if (controller.signal.aborted) throw controller.signal.reason
+    if (!response.ok || json == null) throw errorFor(response.status, json)
+    return json
+  } catch (error) {
+    if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
+    if (error instanceof RoutingError) throw error
+    throw new RoutingError('offline', controller.signal.aborted
+      ? 'The routing service took too long to answer. Check your connection and try again.'
+      : 'Cannot reach the routing service. Check your connection and try again.')
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
+  }
 }
 
 // Named roads near a spot, nearest first: [{ name, distanceM }]. Many small
@@ -93,30 +148,15 @@ async function takeTurn() {
 const NEARBY_RINGS_M = [80, 160, 260]
 
 export async function requestNearbyRoads({ latitude, longitude, signal }) {
-  await takeTurn()
   const spot = [latitude, longitude]
   const samples = [spot]
   NEARBY_RINGS_M.forEach((radius) => {
     for (let heading = 0; heading < 360; heading += 45) samples.push(offsetPoint(spot, heading, radius))
   })
-  const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS)
-  signal?.addEventListener('abort', () => timeout.abort())
-  let response
-  try {
-    response = await fetch(`${ROUTING_URL}/locate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ locations: samples.map(([lat, lon]) => ({ lat, lon })), costing: 'auto', verbose: true }),
-      signal: timeout.signal,
-    })
-  } catch {
-    throw new RoutingError(signal?.aborted ? 'cancelled' : 'offline', 'Cannot reach the routing service.')
-  } finally {
-    clearTimeout(timer)
-  }
-  const json = await response.json().catch(() => null)
-  if (!response.ok || !Array.isArray(json)) throw errorFor(response.status, json)
+  const json = await routingRequest('locate', {
+    locations: samples.map(([lat, lon]) => ({ lat, lon })), costing: 'auto', verbose: true,
+  }, signal)
+  if (!Array.isArray(json)) throw errorFor(200, json)
 
   const nearest = new Map()
   json.forEach((found) => (found?.edges ?? []).forEach((edge) => {
@@ -136,35 +176,18 @@ export async function requestNearbyRoads({ latitude, longitude, signal }) {
 // request, avoiding the `avoid` polygons. Returns one entry per target:
 // { distanceM, timeS }, or null when no road route reaches it.
 export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid = [], signal }) {
-  await takeTurn()
-  if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
   const body = {
     sources: [{ lat: origin[0], lon: origin[1] }],
     targets: targets.map(([lat, lon]) => ({ lat, lon, search_cutoff: 500 })),
     costing: mode === 'pedestrian' ? 'pedestrian' : 'auto',
   }
   if (avoid.length) body.exclude_polygons = avoid
-  const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS)
-  const cancel = () => timeout.abort()
-  signal?.addEventListener('abort', cancel)
-  let response
-  try {
-    response = await fetch(`${ROUTING_URL}/sources_to_targets`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: timeout.signal,
-    })
-  } catch {
-    throw new RoutingError(signal?.aborted ? 'cancelled' : 'offline', 'Cannot reach the routing service. Check your connection and try again.')
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', cancel)
-  }
-  const json = await response.json().catch(() => null)
-  if (!response.ok || !json?.sources_to_targets) throw errorFor(response.status, json)
-  return json.sources_to_targets[0].map((cell) => (cell.time == null ? null : { distanceM: cell.distance * 1000, timeS: cell.time }))
+  const json = await routingRequest('sources_to_targets', body, signal)
+  const cells = json.sources_to_targets?.[0]
+  if (!Array.isArray(cells) || cells.length !== targets.length) throw errorFor(200, json)
+  return cells.map((cell) => Number.isFinite(cell?.time) && Number.isFinite(cell.distance)
+    ? { distanceM: cell.distance * 1000, timeS: cell.time }
+    : null)
 }
 
 // Plans routes from origin to destination ([lat, lng] each). `avoid` is a list
@@ -172,8 +195,6 @@ export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid
 // tells the router which way the person is already travelling, so a reroute
 // does not start with a U-turn. Returns the main route first, then alternatives.
 export async function requestRoutes({ origin, destination, mode = 'auto', avoid = [], alternatives = 2, heading = null, signal }) {
-  await takeTurn()
-  if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
 
   const start = { lat: origin[0], lon: origin[1], type: 'break' }
   if (heading != null) Object.assign(start, { heading: Math.round(heading), heading_tolerance: 60 })
@@ -187,29 +208,7 @@ export async function requestRoutes({ origin, destination, mode = 'auto', avoid 
   }
   if (avoid.length) body.exclude_polygons = avoid
 
-  const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS)
-  const cancel = () => timeout.abort()
-  signal?.addEventListener('abort', cancel)
-  let response
-  try {
-    response = await fetch(`${ROUTING_URL}/route`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: timeout.signal,
-    })
-  } catch {
-    if (signal?.aborted) throw new RoutingError('cancelled', 'Cancelled.')
-    throw new RoutingError('offline', timeout.signal.aborted
-      ? 'The routing service took too long to answer. Check your connection and try again.'
-      : 'Cannot reach the routing service. Check your connection and try again.')
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', cancel)
-  }
-
-  const json = await response.json().catch(() => null)
-  if (!response.ok || !json?.trip) throw errorFor(response.status, json)
-  return [json.trip, ...(json.alternates ?? []).map((alternate) => alternate.trip)].map(parseTrip)
+  const json = await routingRequest('route', body, signal)
+  if (!json.trip || (json.alternates != null && !Array.isArray(json.alternates))) throw errorFor(200, json)
+  return [json.trip, ...(json.alternates ?? []).map((alternate) => alternate?.trip)].map(parseTrip)
 }

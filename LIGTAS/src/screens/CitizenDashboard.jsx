@@ -26,6 +26,7 @@ import { useLanguage } from '../lib/i18n.js'
 import { EmptyState, LoadError, SavedCopyNotice, useConnectionState, useSavedCopy } from '../components/States.jsx'
 import { ConnectionChip } from '../components/OfflineNotice.jsx'
 import { flushQueuedReports, getQueuedReports, queuedReportId, removeQueuedReport } from '../lib/offlineQueue.js'
+import { onRequestHealth } from '../lib/connection.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import {
   CountUp,
@@ -387,7 +388,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const heldToldRef = useRef(false)
   const flushQueue = async (only = null) => {
     const owner = myIdRef.current
-    if (!owner) return
+    if (!owner || !navigator.onLine) return
     const submit = (report) => report.reportType === 'SOS'
       ? submitCitizenSos(report, owner)
       : submitIncidentReport({ ...report, expectedOwner: owner })
@@ -468,9 +469,11 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       }),
     ]
     const flushOnReturn = () => flushQueue()
+    const stopHealth = onRequestHealth((health) => { if (health === 'ok') flushOnReturn() })
     window.addEventListener('online', flushOnReturn)
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe())
+      stopHealth()
       window.removeEventListener('online', flushOnReturn)
     }
   }, [])
@@ -763,6 +766,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         class="citizen-sheet-handle"
         aria-label={sheetState === 'full' ? t('collapsePanel') : t('expandPanel')}
         aria-expanded={isSheetExpanded}
+        aria-controls="citizen-panel-content"
         onPointerDown={(event) => {
           sheetTouchStartRef.current = event.clientY
           sheetWasDraggedRef.current = false
@@ -813,7 +817,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           </button>}
       </div>
 
-      <div class="citizen-sheet-scroll">
+      <div class="citizen-sheet-scroll" id="citizen-panel-content">
         <SavedCopyNotice copy={savedCopy} text={t} lang={lang} />
 
         {activeTab === 'home' && <>

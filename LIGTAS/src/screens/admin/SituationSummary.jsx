@@ -50,9 +50,11 @@ export function SituationSummary({ households, householdsError, evacuations, rep
   const needPeople = rows.reduce((sum, household) => sum + (household.priority_people ?? 0), 0)
   const unverified = rows.reduce((sum, household) => sum + (household.unverified ?? 0), 0)
   // Unverified reports never count as exposure (same rule as the risk level).
-  const inArea = rows.filter((household) => household.exposure.areas.some((zone) => zone.sourceKind !== 'unverifiedReport'))
-  const underAlert = rows.filter((household) => household.exposure.alerts.length > 0)
-  const exposed = rows.filter((household) => inArea.includes(household) || underAlert.includes(household))
+  const hasAreaExposure = (household) => household.exposure.areas.some((zone) => zone.sourceKind !== 'unverifiedReport')
+  const hasAlertExposure = (household) => household.exposure.alerts.length > 0
+  const inArea = rows.filter(hasAreaExposure)
+  const underAlert = rows.filter(hasAlertExposure)
+  const exposed = rows.filter((household) => hasAreaExposure(household) || hasAlertExposure(household))
   const verifiedCall = rows.filter((household) => household.open_call?.status === 'Verified')
   const pendingCall = rows.filter((household) => household.open_call?.status === 'Pending')
 

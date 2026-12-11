@@ -10,10 +10,35 @@ a:focus-visible,
 select:focus-visible,
 summary:focus-visible,
 [role='switch']:focus-visible {
-  outline: 2px solid rgb(var(--blue-56-line));
+  outline: 2px solid rgb(var(--blue-56-text));
   outline-offset: 2px;
 }
 button:disabled { cursor: not-allowed; }
+
+/* Compound fields suppress the input outline so it cannot be clipped by the frame. */
+:is(.input-group, .phone-field, .admin-report-search, .centers-search):has(input:focus-visible) {
+  outline: 2px solid rgb(var(--blue-56-text));
+  outline-offset: 2px;
+}
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgb(var(--blue-56-text));
+  outline-offset: 2px;
+}
+:is(.alert-form, .citizen-report-form, .center-compose, .admin-create-alert.alert-compose, .priority-form) :is(input, select, textarea):focus-visible {
+  outline: 2px solid rgb(var(--blue-56-text));
+  outline-offset: 2px;
+}
+
+.alert-modal-backdrop { place-items: safe center; overscroll-behavior: contain; }
+.alert-modal {
+  min-width: 0;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.alert-modal-heading { gap: 12px; }
+.alert-modal-close { flex: 0 0 auto; }
 
 /* ---------------------------------------------------------------
    Confirmation box (components/ConfirmDialog.jsx)
@@ -21,17 +46,17 @@ button:disabled { cursor: not-allowed; }
 .alert-modal-backdrop.confirm-backdrop { z-index: 2500; }
 .confirm-dialog {
   width: min(100%, 420px);
-  padding: 26px 22px 20px;
-  border-radius: 20px;
-  text-align: center;
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  text-align: left;
 }
 .confirm-icon {
   display: grid;
-  width: 54px;
-  height: 54px;
-  margin: 0 auto 14px;
+  width: 42px;
+  height: 42px;
+  margin: 0 0 12px;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
   color: rgb(var(--red-56-text));
   background: rgb(var(--red-96-bg));
 }
@@ -40,7 +65,7 @@ button:disabled { cursor: not-allowed; }
 .confirm-dialog h2 { margin: 0 0 8px; color: var(--ui-ink-text); font: 800 19px/1.3 Manrope, sans-serif; }
 .confirm-dialog p { margin: 0 0 6px; color: rgb(var(--green-47-text)); font-size: 14px; line-height: 1.55; }
 .confirm-dialog .confirm-details { color: var(--ui-muted); font-size: 13px; }
-.confirm-reason { display: grid; gap: 8px; margin: 16px 0 2px; text-align: left; }
+.confirm-reason { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 16px 0 2px; }
 .confirm-reason label { display: grid; gap: 6px; color: rgb(var(--green-43-text)); font-size: 12.5px; font-weight: 800; }
 .confirm-reason select,
 .confirm-reason input {
@@ -54,8 +79,8 @@ button:disabled { cursor: not-allowed; }
   background: rgb(var(--gray-100-bg));
   font: 500 14px 'DM Sans', sans-serif;
 }
-.confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
-.confirm-actions button { min-height: 46px; border-radius: 12px; font: 800 14.5px 'DM Sans', sans-serif; cursor: pointer; }
+.confirm-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 20px; }
+.confirm-actions button { min-height: var(--tap-target); padding: 8px 12px; border-radius: var(--radius-sm); font: 800 14px/1.35 'DM Sans', sans-serif; cursor: pointer; }
 .confirm-cancel { border: 1px solid rgb(var(--green-88-line)); color: rgb(var(--green-45-text)); background: rgb(var(--gray-100-bg)); }
 .confirm-cancel:hover { background: rgb(var(--green-97-bg)); }
 .confirm-ok { border: 0; color: rgb(var(--gray-100-text)); background: rgb(var(--red-56-bg)); }
@@ -67,7 +92,6 @@ button:disabled { cursor: not-allowed; }
 .confirm-ok:disabled { opacity: .5; }
 @media (max-width: 380px) {
   .confirm-actions { grid-template-columns: 1fr; }
-  .confirm-ok { order: -1; }
 }
 
 /* ---------------------------------------------------------------

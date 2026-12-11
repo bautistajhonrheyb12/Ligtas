@@ -291,23 +291,19 @@ span.capacity-chip.capacity-chip--critical::before { animation: ligtas-siren 1.8
 }
 .hero-lede { animation: ligtas-rise .6s .16s var(--ease-out) backwards; }
 
-/* Slide progress doubles as the autoplay timer. */
-.progress button { position: relative; overflow: hidden; }
-.progress button:hover:not(.active) { background: rgb(var(--green-85-bg)); }
-.site .progress button.active { background: rgb(var(--green-91-bg)); }
-.progress button.active::after {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--ui-green-bg);
+/* Keep the slide controls easy to target while leaving the indicator compact. */
+.site .progress button { display: grid; place-items: center; height: 32px; background: transparent; }
+.site .progress button::after {
   content: '';
-  transform-origin: left;
-  animation: slide-timer 4s linear both;
+  width: calc(100% - 6px);
+  height: 5px;
+  border-radius: 5px;
+  background: rgb(var(--green-57-2-text));
 }
-@keyframes slide-timer {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(1); }
-}
+.site .progress button:hover::after,
+.site .progress button.active::after { background: var(--ui-green-bg); }
+
+.mobile-nav[hidden] { display: none; }
 
 /* Hero scene */
 .hero-scene {

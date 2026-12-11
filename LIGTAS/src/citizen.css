@@ -638,6 +638,38 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
 .location-button .btn-spinner { margin: 0; }
 .pin-picker-wrap { overflow: hidden; border: 1px solid var(--ui-border-line); border-radius: 12px; }
 .pin-picker { height: 170px; }
+.pin-picker-frame { position: relative; }
+.pin-picker:focus-visible { outline: 2px solid var(--ui-green-dark-text); outline-offset: -2px; }
+.pin-picker-reticle {
+  display: none;
+  position: absolute;
+  z-index: 500;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #163953;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #fff;
+  pointer-events: none;
+}
+.pin-picker:focus-visible + .pin-picker-reticle { display: block; }
+.pin-picker:focus-visible ~ .pin-picker-keyboard-hint {
+  z-index: 500;
+  inset: 8px 8px auto;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 5px 8px;
+  clip: auto;
+  white-space: normal;
+  border-radius: 5px;
+  background: rgb(var(--gray-100-bg));
+  color: var(--ui-ink-text);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
 .pin-picker-caption {
   display: flex;
   align-items: center;

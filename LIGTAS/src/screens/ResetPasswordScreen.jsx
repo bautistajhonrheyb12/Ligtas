@@ -10,11 +10,13 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
   // { key } from lib/i18n.js, or { text } as the server sent it.
   const [error, setError] = useState(null)
   const [isSaving, setIsSaving] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
   const [isSaved, setIsSaved] = useState(false)
   const say = (message) => !message ? '' : message.key ? t(message.key) : message.text
 
   const submit = async (event) => {
     event.preventDefault()
+    if (isSaving || isCancelling) return
     setError(null)
     if (passwordProblem(password, lang)) {
       setError({ text: passwordProblem(password, lang) })
@@ -32,6 +34,18 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
       setError(isNetworkError(saveError) ? { key: 'loadErrorNetwork' } : { text: saveError.message })
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  const cancel = async () => {
+    setIsCancelling(true)
+    setError(null)
+    try {
+      await onCancel()
+    } catch (cancelError) {
+      setError({ text: cancelError.message })
+    } finally {
+      setIsCancelling(false)
     }
   }
 
@@ -64,14 +78,14 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
                 <input type={showPassword ? 'text' : 'password'} name="confirm-password" autoComplete="new-password" required placeholder={t('typeAgain')} value={confirmPassword} onInput={(event) => setConfirmPassword(event.currentTarget.value)} />
               </div>
             </label>
-            <button type="submit" class="login-button" disabled={isSaving}>
+            <button type="submit" class="login-button" disabled={isSaving || isCancelling}>
               {isSaving && <span class="btn-spinner" aria-hidden="true" />}
               {isSaving ? t('saving') : t('saveNewPassword')}
             </button>
           </form>}
 
         <nav class="auth-switch" aria-label={t('leave')}>
-          {!isSaved && <button type="button" onClick={onCancel}>{t('cancelSignOut')}</button>}
+          {!isSaved && <button type="button" onClick={cancel} disabled={isSaving || isCancelling}>{t('cancelSignOut')}</button>}
           <button type="button" class="auth-lang" onClick={() => setLang(lang === 'en' ? 'tl' : 'en')} aria-label={t('langToggleLabel')}><Icon name="globe" size={15} /> {t('langToggle')}</button>
         </nav>
       </div>

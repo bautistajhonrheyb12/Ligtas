@@ -716,16 +716,18 @@ const citizenActions = ['Submitted', 'SOS sent', 'Cancelled', 'SOS update']
 
 // One line per event. The actions are stored in English; each language has a
 // sentence for each, with slots for the person, the report and the team.
-export function ActivityFeed({ events, reports, staff, loading, limit = 8, lang = 'en' }) {
+export function ActivityFeed({ events, reports, staff, loading, loadError, onRetry, limit = 8, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const sentences = t('adActions')
   const fresh = useFreshIds(events, () => '', { ready: !loading })
-  const person = (id) => staff.find((item) => item.id === id)
+  const staffById = new Map(staff.map((item) => [item.id, item]))
+  const reportsById = new Map(reports.map((item) => [item.id, item]))
+  const person = (id) => staffById.get(id)
   const name = (id) => person(id)?.display_name
   return <ol class="activity-feed">
     {loading && <li><LoadingCards label={t('adLoadingActivity')} count={2} /></li>}
     {!loading && events.slice(0, limit).map((event) => {
-      const report = reports.find((item) => item.id === event.report_id)
+      const report = reportsById.get(event.report_id)
       const type = reportTypeStyle(report?.report_type)
       const actor = <b>{name(event.actor_id) || (citizenActions.includes(event.action) ? t('adActCitizen') : t('adActStaff'))}</b>
       const handedBack = event.action === 'Unassigned' && person(event.actor_id)?.role === 'rescuer'
@@ -753,6 +755,7 @@ export function ActivityFeed({ events, reports, staff, loading, limit = 8, lang 
         </div>
       </li>
     })}
-    {!loading && events.length === 0 && <EmptyState as="li" icon="history">{t('adNoActivity')}</EmptyState>}
+    {loadError && <li><LoadError error={loadError} onRetry={onRetry} text={t} /></li>}
+    {!loading && !loadError && events.length === 0 && <EmptyState as="li" icon="history">{t('adNoActivity')}</EmptyState>}
   </ol>
 }

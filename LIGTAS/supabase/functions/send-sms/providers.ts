@@ -72,14 +72,14 @@ function classify(reply: Reply, label: string): SendResult | null {
 // ---------------------------------------------------------------------------
 export const mockProvider: Provider = {
   name: 'mock',
-  async send() {
-    return { outcome: 'delivered', providerId: `mock-${crypto.randomUUID()}` }
+  send() {
+    return Promise.resolve({ outcome: 'delivered', providerId: `mock-${crypto.randomUUID()}` })
   },
-  async status() {
-    return null
+  status() {
+    return Promise.resolve(null)
   },
-  async find() {
-    return null
+  find() {
+    return Promise.resolve(null)
   },
 }
 

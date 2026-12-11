@@ -278,7 +278,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
     setIsPinning(next === 'other' && !otherPin)
   }
   const pinMap = (pin, setPin, hint) => isPinning && <div class="guest-pin-map sos-pin-map">
-    <PinPicker position={pin} onChange={(next) => { setPin(next); setPinOutside(false); setError('') }} onOutside={() => setPinOutside(true)} />
+    <PinPicker t={t} position={pin} onChange={(next) => { setPin(next); setPinOutside(false); setError('') }} onOutside={() => setPinOutside(true)} />
     <p class={`section-hint${pinOutside ? ' is-error' : ''}`} role={pinOutside ? 'alert' : undefined}>
       {pinOutside ? isOther ? <>{t('sosOtherOutside')} <a href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={13} /> {t('sosCall911')}</a></> : t('guestPinOutside') : t(hint)}
     </p>

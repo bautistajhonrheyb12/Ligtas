@@ -22,21 +22,23 @@
    one muted line when a filter or a small section is. */
 .empty-state {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: var(--space-2);
   margin: 0;
-  padding: 30px var(--space-5);
+  padding: var(--space-5);
   border: 1px dashed rgb(var(--green-88-line));
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: rgb(var(--color-surface));
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .empty-state-icon {
   display: grid;
-  width: 58px;
-  height: 58px;
+  width: 48px;
+  height: 48px;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius);
   color: var(--ui-green-text);
   background: var(--ui-green-soft);
 }
@@ -89,7 +91,7 @@ li.empty-state { list-style: none; }
   font-size: var(--text-sm);
   font-weight: 800;
 }
-.load-error-retry { margin-left: auto; }
+.load-error-retry { max-width: 100%; margin-left: auto; overflow-wrap: anywhere; }
 
 /* Saved copy: the lists are what this phone saved, not the server's latest. */
 .saved-copy-notice {

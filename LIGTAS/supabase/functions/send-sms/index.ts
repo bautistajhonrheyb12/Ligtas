@@ -6,10 +6,9 @@
 //                              minute by pg_cron while there is work)
 //   POST ?callback=twilio      Twilio delivery report (signature checked)
 //
-// Deployed without the JWT check, because the database calls it without a
-// user token. That is safe: it takes no message, number or id from the
-// caller; it only sends what the database queued, each message once
-// (sms_claim hands a message to one caller only).
+// The database supplies a single-use ticket, and Twilio signs its callbacks.
+// The worker sends only what the database queued. sms_claim hands each
+// message to one caller at a time.
 //
 // Test mode ('mock' in sms_settings) sends nothing. Real texts need an admin
 // to choose 'live' AND these secrets (names only; values live in Supabase):
@@ -157,9 +156,12 @@ async function twilioCallback(request: Request) {
   if (sid && outcome) {
     const code = params.get('ErrorCode')
     const { error } = await admin.rpc('sms_mark_by_provider', { provider_name: 'twilio', provider_id: sid, outcome, error: outcome === 'failed' ? `Twilio: ${params.get('MessageStatus')}${code ? `, code ${code}` : ''}` : null })
-    if (error) console.error(`sms callback: could not record (${error.message})`)
+    if (error) {
+      console.error(`sms callback: could not record (${error.message})`)
+      return new Response('Could not record delivery status', { status: 503 })
+    }
   }
-  return new Response('', { status: 204 })
+  return new Response(null, { status: 204 })
 }
 
 Deno.serve(async (request) => {
@@ -167,8 +169,18 @@ Deno.serve(async (request) => {
   if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405)
   const url = new URL(request.url)
   if (url.searchParams.get('callback') === 'twilio') return twilioCallback(request)
+  const workerTicket = request.headers.get('X-Ligtas-Worker-Ticket')
+  if (!workerTicket) return json({ error: 'Forbidden.' }, 403)
+  const payload = await request.json().catch(() => null)
+  if (payload?.type !== 'process') return json({ error: 'Invalid request body.' }, 400)
   try {
-    const { data: settings } = await admin.rpc('sms_worker_settings')
+    const { data: authorized, error: authError } = await admin.rpc('notification_worker_authorized', {
+      worker_name: 'send-sms', supplied_ticket: workerTicket, request_body: payload,
+    })
+    if (authError) throw authError
+    if (!authorized) return json({ error: 'Forbidden.' }, 403)
+    const { data: settings, error: settingsError } = await admin.rpc('sms_worker_settings')
+    if (settingsError) throw settingsError
     const result = await sendDue()
     const checked = settings?.mode === 'live' ? await checkStatuses() : 0
     return json({ mode: settings?.mode ?? null, ...result, checked })

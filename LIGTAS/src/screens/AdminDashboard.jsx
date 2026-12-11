@@ -125,6 +125,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [historyPicked, setHistoryPicked] = useState(null)
   const [centerBarangay, setCenterBarangay] = useState('')
   const [isAdminNavOpen, setIsAdminNavOpen] = useState(() => window.matchMedia('(min-width: 901px)').matches)
+  const navToggleRef = useRef(null)
+  const pageHeadingRef = useRef(null)
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
   // Keeps this device's notifications (if turned on) linked to this sign-in.
   useEffect(() => { syncPush(lang) }, [lang])
@@ -145,7 +147,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   // offline or while the server is not answering.
   const [lastUpdated, setLastUpdated] = useState(null)
   const [reportFilter, setReportFilter] = useState('All')
-  const [updatingReportId, setUpdatingReportId] = useState(null)
+  const [updatingReportIds, setUpdatingReportIds] = useState(() => new Set())
+  const reportUpdates = useRef(new Set())
   const [allAlerts, setAlerts] = useState([])
   // Only alerts that have not ended; an alert disappears at its end time.
   const alertClock = useAlertClock(allAlerts)
@@ -159,10 +162,13 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const [centersLoading, setCentersLoading] = useState(true)
   const [centersLoadError, setCentersLoadError] = useState(null)
   const [staff, setStaff] = useState([])
-  const [locations, setLocations] = useState([])
+  const [locations, setLocations] = useState(null)
+  const [locationsError, setLocationsError] = useState(null)
   const [events, setEvents] = useState([])
   const [eventsLoading, setEventsLoading] = useState(true)
-  const [checkins, setCheckins] = useState([])
+  const [eventsError, setEventsError] = useState(null)
+  const [checkins, setCheckins] = useState(null)
+  const [checkinsError, setCheckinsError] = useState(null)
   const [safeListOpen, setSafeListOpen] = useState(false)
   const [myName, setMyName] = useState('')
   const [avatarPath, setAvatarPath] = useState(null)
@@ -215,15 +221,19 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     .catch((error) => setCentersLoadError(error))
     .finally(() => setCentersLoading(false))
   const loadStaff = () => getStaffProfiles().then(setStaff).catch(() => {})
-  const loadLocations = () => getRescuerLocations().then(setLocations).catch(() => {})
+  const loadLocations = () => getRescuerLocations()
+    .then((data) => { setLocations(data); setLocationsError(null) })
+    .catch(setLocationsError)
   // Each rescuer's availability (Available, Responding, Unavailable), set on their phone.
   const [rescuerStatuses, setRescuerStatuses] = useState([])
   const loadRescuerStatuses = () => getRescuerStatuses().then(setRescuerStatuses).catch(() => {})
   const loadEvents = () => getReportEvents(200)
-    .then(setEvents)
-    .catch(() => {})
+    .then((data) => { setEvents(data); setEventsError(null) })
+    .catch(setEventsError)
     .finally(() => setEventsLoading(false))
-  const loadCheckins = () => getCheckins().then(setCheckins).catch(() => {})
+  const loadCheckins = () => getCheckins()
+    .then((data) => { setCheckins(data); setCheckinsError(null) })
+    .catch(setCheckinsError)
   const loadSecurity = () => getSecurityFlags()
     .then((data) => { setSecurity(data); setSecurityError('') })
     .catch((error) => setSecurityError(error))
@@ -283,11 +293,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     }, 60000)
     return () => clearInterval(timer)
   }, [activeTab])
-  const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); loadReports() }
-  const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); loadCenters() }
-  const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); loadAlerts() }
-  const retrySecurity = () => { setSecurityError(''); setSecurityLoading(true); loadSecurity() }
-  const retryPriority = () => { setPriority((current) => ({ ...current, loading: true, error: '' })); loadPriority() }
+  const retryReports = () => { setReportsLoadError(null); setReportsLoading(true); reloadReports.now() }
+  const retryCenters = () => { setCentersLoadError(null); setCentersLoading(true); reloadCenters.now() }
+  const retryAlerts = () => { setAlertsError(''); setAlertsLoading(true); reloadAlerts.now() }
+  const retrySecurity = () => { setSecurityError(''); setSecurityLoading(true); reloadSecurity.now() }
+  const retryPriority = () => { setPriority((current) => ({ ...current, loading: true, error: '' })); reloadPriority.now() }
   // Catches up on anything missed while the device had LIGTAS in the
   // background, was offline, or lost its live updates for a while.
   useRefreshOnReturn(() => {
@@ -366,25 +376,38 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       subscribeToTable('households', () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() }),
       subscribeToTable('household_priority_adjustments', () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() }),
     ]
-    const closeOnEscape = (event) => { if (event.key === 'Escape') setIsAdminNavOpen(false) }
-    window.addEventListener('keydown', closeOnEscape)
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe())
-      window.removeEventListener('keydown', closeOnEscape)
     }
   }, [])
 
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 901px)')
+    const syncNavigation = (event) => setIsAdminNavOpen(event.matches)
+    desktop.addEventListener('change', syncNavigation)
+    return () => desktop.removeEventListener('change', syncNavigation)
+  }, [])
+
+  const closeAdminNav = () => {
+    setIsAdminNavOpen(false)
+    navToggleRef.current?.focus()
+  }
+
   const updateReport = async (id, changes) => {
-    setUpdatingReportId(id)
+    if (reportUpdates.current.has(id)) return
+    reportUpdates.current.add(id)
+    setUpdatingReportIds(new Set(reportUpdates.current))
     setNotice('')
     try {
       const updated = await updateIncidentReport(id, changes)
       setReports((current) => current.map((report) => report.id === id ? { ...report, ...updated } : report))
+      reloadReports.now()
       showNotice(changes.assigned_to !== undefined ? t('adNoticeTeam') : changes.priority ? t('adNoticePriority', { priority: priorityLabel(changes.priority, lang) }) : t('adNoticeStatus'))
     } catch (error) {
       showNotice(error.message, true)
     } finally {
-      setUpdatingReportId(null)
+      reportUpdates.current.delete(id)
+      setUpdatingReportIds(new Set(reportUpdates.current))
     }
   }
 
@@ -567,11 +590,15 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     }
   }
 
-  const selectAdminTab = (tab) => {
+  const selectAdminTab = (tab, focusHeading = true) => {
     setActiveTab(tab)
     setNotice('')
     setAddingPoint('')
     if (window.matchMedia('(max-width: 900px)').matches) setIsAdminNavOpen(false)
+    if (focusHeading) requestAnimationFrame(() => {
+      pageHeadingRef.current?.focus({ preventScroll: true })
+      window.scrollTo(0, 0)
+    })
   }
 
   useEffect(() => {
@@ -581,7 +608,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   }, [canStartTour, reportsLoading, isProfileOpen])
   const tourPrepare = {
     menu: () => setIsAdminNavOpen(true),
-    dashboard: () => selectAdminTab('dashboard'),
+    dashboard: () => selectAdminTab('dashboard', false),
   }
 
   // Waiting for review, most urgent first (then newest), as on the Reports page.
@@ -593,14 +620,16 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const activeReports = reports.filter((report) => report.status === 'Verified' || report.status === 'Pending')
   // Open SOS calls are shown where the person is now (live location).
   const mapReports = markTampered(activeReports, integrity).map(placeReport)
-  const teams = locations.filter((location) => Date.now() - new Date(location.updated_at).getTime() < TEAM_LIVE_MS).map((location) => ({
+  const staffById = new Map(staff.map((person) => [person.id, person]))
+  const teams = (locations ?? []).filter((location) => Date.now() - new Date(location.updated_at).getTime() < TEAM_LIVE_MS).map((location) => ({
     ...location,
     id: location.rescuer_id,
-    name: staff.find((person) => person.id === location.rescuer_id)?.display_name || t('adRescueTeam'),
+    name: staffById.get(location.rescuer_id)?.display_name || t('adRescueTeam'),
   }))
   const openCenters = centers.filter((center) => center.is_open)
-  const recentCheckins = checkins.filter((checkin) => Date.now() - new Date(checkin.updated_at).getTime() < CHECKIN_WINDOW_MS)
+  const recentCheckins = (checkins ?? []).filter((checkin) => Date.now() - new Date(checkin.updated_at).getTime() < CHECKIN_WINDOW_MS)
   const needHelp = recentCheckins.filter((checkin) => checkin.status === 'Need help').length
+  const safeCount = recentCheckins.filter((checkin) => checkin.status === 'Safe').length
 
   const flaggedAccounts = new Set(security.flags.filter((flag) => !flag.cleared_at).map((flag) => flag.user_id)).size
 
@@ -622,10 +651,11 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
   const noticeBanner = notice && <p class={`admin-notice${noticeIsError ? ' is-error' : ''}`} role={noticeIsError ? 'alert' : 'status'}>{notice}</p>
 
   return <main class={`rescuer-ui admin-ui${isAdminNavOpen ? ' admin-nav-open' : ''}`}>
-    <header class="ops-header">
+    <header class="ops-header" onKeyDown={(event) => { if (event.key === 'Escape' && isAdminNavOpen) closeAdminNav() }}>
       <button
         type="button"
         class="admin-nav-toggle"
+        ref={navToggleRef}
         onClick={() => setIsAdminNavOpen((open) => !open)}
         aria-label={isAdminNavOpen ? t('adNavHide') : t('adNavShow')}
         aria-expanded={isAdminNavOpen}
@@ -635,7 +665,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         <span />
         <span />
       </button>
-      <a class="ops-brand" href="#admin-home" aria-label={t('adHomeLabel')}><Logo small /><span>LIGTAS <i>/</i> ADMIN</span></a>
+      <a class="ops-brand" href="#admin-home" onClick={(event) => { event.preventDefault(); selectAdminTab('dashboard') }} aria-label={t('adHomeLabel')}><Logo small /><span>LIGTAS <i>/</i> ADMIN</span></a>
       <div class="ops-user">
         <ProfileButton role="admin" lang={lang} name={myName} photoPath={avatarPath} showName onClick={() => setIsProfileOpen(true)} />
       </div>
@@ -653,8 +683,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       onStartTour={() => setIsTourOpen(true)}
     />}
 
-    {isAdminNavOpen && <button type="button" class="admin-nav-backdrop" aria-label={t('adNavClose')} onClick={() => setIsAdminNavOpen(false)} />}
-    <aside class="admin-sidebar" id="admin-navigation" aria-label={t('adNavLabel')} aria-hidden={!isAdminNavOpen}>
+    {isAdminNavOpen && <button type="button" class="admin-nav-backdrop" aria-label={t('adNavClose')} onClick={closeAdminNav} onKeyDown={(event) => { if (event.key === 'Escape') closeAdminNav() }} />}
+    <aside class="admin-sidebar" id="admin-navigation" aria-label={t('adNavLabel')} aria-hidden={!isAdminNavOpen} onKeyDown={(event) => { if (event.key === 'Escape') closeAdminNav() }}>
       <div class="admin-sidebar-brand">
         <div><strong>LIGTAS</strong><span>{t('adCommunityOps')}</span></div>
       </div>
@@ -680,7 +710,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     </aside>
 
     <section class="ops-heading admin-page-heading" id="admin-home">
-      <div><span class="ops-eyebrow">{t('adCommunityOps')}</span><h1>{t('adPageTitles')[activeTab]}</h1><p>{t('adPageDescriptions')[activeTab]}</p></div>
+      <div><span class="ops-eyebrow">{t('adCommunityOps')}</span><h1 ref={pageHeadingRef} tabIndex={-1}>{t('adPageTitles')[activeTab]}</h1><p>{t('adPageDescriptions')[activeTab]}</p></div>
       <div class="admin-heading-actions">
         <ConnectionStatus text={t} lastUpdated={lastUpdated} />
         {activeTab === 'dashboard' && <button type="button" class="admin-send-alert" onClick={() => { selectAdminTab('alerts'); setIsAlertFormOpen(true) }}><Icon name="plus" size={16} /> {t('adSendAlert')}</button>}
@@ -695,12 +725,13 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         <span class="ops-alert-meta"><b>{priorityLabel('Critical', lang)}</b><small>{t('adOpenReports')}</small></span>
       </button>}
       <NotificationPrompt role="admin" lang={lang} />
+      <LoadError error={locationsError || checkinsError} onRetry={() => { reloadLocations.now(); reloadCheckins.now() }} text={t} />
       <section class="ops-stats admin-stats" aria-label={t('adOverview')}>
         <article class="ops-stat ops-stat--blue"><span class="ops-stat-icon"><Icon name="home" size={18} /></span><div><strong>{centersLoading || centersLoadError ? '–' : <CountUp value={openCenters.length} />}</strong><span>{t('adStatCenters')}{openCenters.length ? ` · ${t('adStatOfficial', { n: openCenters.filter((center) => center.classification === 'official').length })}` : ''}</span></div></article>
         <article class="ops-stat ops-stat--red"><span class="ops-stat-icon"><Icon name="alert" size={18} /></span><div><strong>{reportsLoading || reportsLoadError ? '–' : <CountUp value={activeReports.length} />}</strong><span>{t('adStatReports')}</span></div></article>
-        <article class="ops-stat ops-stat--orange"><span class="ops-stat-icon"><Icon name="users" size={18} /></span><div><strong><CountUp value={teams.length} /></strong><span>{t('adStatTeams')}</span></div></article>
+        <article class="ops-stat ops-stat--orange"><span class="ops-stat-icon"><Icon name="users" size={18} /></span><div><strong>{locations === null || locationsError ? '–' : <CountUp value={teams.length} />}</strong><span>{t('adStatTeams')}</span></div></article>
         {/* Opens who marked safe (lib/safeList.js, admin/SafeList.jsx). */}
-        <button type="button" class="ops-stat ops-stat--green ops-stat--button" aria-haspopup="dialog" title={t('adSafeOpen')} onClick={() => setSafeListOpen(true)}><span class="ops-stat-icon"><Icon name="check" size={18} /></span><div><strong><CountUp value={recentCheckins.length - needHelp} /></strong><span>{needHelp ? t('adStatSafeHelp', { n: needHelp }) : t('adStatSafe')}</span></div><Icon name="chevron" size={16} /></button>
+        <button type="button" class="ops-stat ops-stat--green ops-stat--button" aria-haspopup="dialog" title={t('adSafeOpen')} onClick={() => setSafeListOpen(true)}><span class="ops-stat-icon"><Icon name="check" size={18} /></span><div><strong>{checkins === null || checkinsError ? '–' : <CountUp value={safeCount} />}</strong><span>{needHelp ? t('adStatSafeHelp', { n: needHelp }) : t('adStatSafe')}</span></div><Icon name="chevron" size={16} /></button>
       </section>
       {safeListOpen && <SafeList lang={lang} refreshKey={checkins} onClose={() => setSafeListOpen(false)} />}
       <div class="ops-content admin-overview-content">
@@ -719,8 +750,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
                 <span class="admin-review-icon"><Icon name={type.icon} size={18} /></span>
                 <div><strong>{typeName}{report.priority !== 'Normal' && <span class={`admin-priority admin-priority--${report.priority.toLowerCase()}`}>{priorityLabel(report.priority, lang)}</span>}</strong><small>{report.location}</small></div>
                 <div class="admin-review-actions">
-                  <button type="button" class="approve-button" disabled={updatingReportId === report.id} onClick={() => updateReport(report.id, { status: 'Verified' })} aria-label={t('adApproveLabel', { type: typeName })}><Icon name="check" size={16} /></button>
-                  <button type="button" class="reject-button" disabled={updatingReportId === report.id} onClick={() => quickReject(report)} aria-label={t('adRejectLabel', { type: typeName })}><Icon name="x" size={16} /></button>
+                  <button type="button" class="approve-button" disabled={updatingReportIds.has(report.id)} onClick={() => updateReport(report.id, { status: 'Verified' })} aria-label={t('adApproveLabel', { type: typeName })}><Icon name="check" size={16} /></button>
+                  <button type="button" class="reject-button" disabled={updatingReportIds.has(report.id)} onClick={() => quickReject(report)} aria-label={t('adRejectLabel', { type: typeName })}><Icon name="x" size={16} /></button>
                 </div>
               </article>
             })}
@@ -745,7 +776,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
           </section>
           <section class="admin-recent-alerts admin-activity-panel">
             <div class="admin-section-heading"><h2>{t('adRecentActivity')}</h2><Icon name="history" size={16} /></div>
-            <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} limit={6} lang={lang} />
+            <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} loadError={eventsError} onRetry={reloadEvents.now} limit={6} lang={lang} />
           </section>
         </div>
       </div>
@@ -819,7 +850,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'reports' && <>
         {noticeBanner}
-        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportId={updatingReportId} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} conversationFor={conversationFor} backups={backupRows} onAddBackup={handleAddBackup} onRemoveBackup={handleRemoveBackup} lang={lang} />
+        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportIds={updatingReportIds} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} conversationFor={conversationFor} backups={backupRows} onAddBackup={handleAddBackup} onRemoveBackup={handleRemoveBackup} lang={lang} />
       </>}
 
       {activeTab === 'centers' && <>
@@ -830,17 +861,18 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'teams' && <div class="admin-teams-layout">
         <div>
           {noticeBanner}
-          <TeamsPanel staff={staff} locations={locations} statuses={rescuerStatuses} reports={reports} backups={backupRows ?? []} events={events} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} lang={lang} />
+          <LoadError error={locationsError} onRetry={reloadLocations.now} text={t} />
+          <TeamsPanel staff={staff} locations={locations ?? []} statuses={rescuerStatuses} reports={reports} backups={backupRows ?? []} events={events} onCreated={loadStaff} onNotice={showNotice} onDeactivate={handleDeactivate} onEndSessions={handleEndSessions} lang={lang} />
         </div>
         <section class="admin-recent-alerts admin-activity-panel">
           <div class="admin-section-heading"><h2>{t('adActivityLog')}</h2><Icon name="history" size={16} /></div>
-          <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} limit={25} lang={lang} />
+          <ActivityFeed events={events} reports={reports} staff={staff} loading={eventsLoading} loadError={eventsError} onRetry={reloadEvents.now} limit={25} lang={lang} />
         </section>
       </div>}
 
       {activeTab === 'analytics' && <>
-        <SituationSummary households={households.list} householdsError={households.error} evacuations={evacuations} reports={reports} centers={centers} staff={staff} statuses={rescuerStatuses} locations={locations} backups={backupRows ?? []} points={points} alerts={alerts} lang={lang} />
-        <AnalyticsPanel reports={reports} checkins={checkins} lang={lang} />
+        <SituationSummary households={households.list} householdsError={households.error} evacuations={evacuations} reports={reports} centers={centers} staff={staff} statuses={rescuerStatuses} locations={locations ?? []} backups={backupRows ?? []} points={points} alerts={alerts} lang={lang} />
+        <AnalyticsPanel reports={reports} checkins={checkinsError ? null : checkins} checkinsError={checkinsError} onRetryCheckins={reloadCheckins.now} lang={lang} />
       </>}
 
       {activeTab === 'priority' && <>

@@ -577,6 +577,8 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
   const [confirm, confirmDialog] = useConfirm()
   const [securityNote, setSecurityNote] = useState({ text: '', isError: false })
   const [isSigningOutOthers, setIsSigningOutOthers] = useState(false)
+  const [isSigningOut, setIsSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState('')
   const topButtonRef = useRef(null)
 
   useEffect(() => {
@@ -620,6 +622,19 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
       setSecurityNote({ text: error.message, isError: true })
     } finally {
       setIsSigningOutOthers(false)
+    }
+  }
+
+  const signOut = async () => {
+    if (isSigningOut) return
+    setIsSigningOut(true)
+    setSignOutError('')
+    try {
+      await onSignOut()
+    } catch (error) {
+      setSignOutError(error.message)
+    } finally {
+      setIsSigningOut(false)
     }
   }
 
@@ -719,7 +734,10 @@ export function ProfilePage({ role, lang = 'en', setLang, profile: givenProfile,
             </div>
           </section>}
 
-          <button type="button" class="profile-signout" onClick={onSignOut}><Icon name="logout" size={18} /> {t.signOut}</button>
+          {signOutError && <p class="profile-status is-error" role="alert">{signOutError}</p>}
+          <button type="button" class="profile-signout" onClick={signOut} disabled={isSigningOut}>
+            {isSigningOut ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="logout" size={18} />} {t.signOut}
+          </button>
         </>}
 
         {/* Remade once the details arrive, so the form starts with them. */}

@@ -68,7 +68,7 @@ export function SosPlaceCorrection({ report, lang = 'en', onChanged }) {
     </div>}
     {open && <>
       <div class="guest-pin-map sos-pin-map">
-        <PinPicker position={pin} onChange={(next) => { setPin(next); setOutside(false); setStatus(null) }} onOutside={() => setOutside(true)} />
+        <PinPicker t={t} position={pin} onChange={(next) => { setPin(next); setOutside(false); setStatus(null) }} onOutside={() => setOutside(true)} />
         <p class={`section-hint${outside ? ' is-error' : ''}`} role={outside ? 'alert' : undefined}>
           {outside
             ? <>{t('sosOtherOutside')} <a href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={13} /> {t('sosCall911')}</a></>

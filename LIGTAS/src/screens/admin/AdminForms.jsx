@@ -255,7 +255,7 @@ export function CenterForm({ center, centers = [], initialPosition = null, onClo
           <span>{t('adPin')} {pinOutside
             ? <small class="pin-outside" role="status">{t('adPinOutside')}</small>
             : <small>{position ? `${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)}${locationSource ? ` · ${locationSource}` : ''}` : t('adNoPin')}</small>}</span>
-          <PinPicker position={position} onChange={(next) => movePin(next, PIN_BY_ADMIN)} onOutside={() => setPinOutside((count) => count + 1)} />
+          <PinPicker t={t} position={position} onChange={(next) => movePin(next, PIN_BY_ADMIN)} onOutside={() => setPinOutside((count) => count + 1)} />
         </div>
         {position && <div class="center-pin-actions">
           <label class="check-row"><input type="checkbox" checked={pinConfirmed} onChange={(event) => setPinConfirmed(event.currentTarget.checked)} /> {t('adPinCheckedBox')}</label>

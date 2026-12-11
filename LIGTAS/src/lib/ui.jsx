@@ -434,50 +434,65 @@ export function useOnlineStatus() {
 // into it when it opens (to the element it focuses itself, or to the dialog,
 // never straight into a text field, so a phone keyboard does not pop up), Tab
 // and Shift+Tab stay inside the top-most open dialog, and focus goes back to
-// the button that opened it when it closes. Escape stays with each dialog.
+// the button that opened it when it closes. A dialog can also own Escape.
 const openDialogs = []
-const FOCUSABLE = 'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
-export function useDialogFocus(ref, active = true) {
+const FOCUSABLE = ':is(a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex], [contenteditable="true"]):not(:disabled, [inert], [inert] *)'
+export function useDialogFocus(ref, active = true, { initialFocus, onEscape } = {}) {
   // The opener is noted while the dialog is first drawn, before any effect
   // (the dialog's own included) moves the focus into it.
   const openerRef = useRef(null)
   const wasActive = useRef(false)
+  const escapeRef = useRef(onEscape)
+  escapeRef.current = onEscape
   if (active && !wasActive.current && typeof document !== 'undefined') openerRef.current = document.activeElement
   wasActive.current = active
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current
     if (!active || !dialog) return undefined
     const opener = openerRef.current
     openDialogs.push(dialog)
+    const isTop = () => openDialogs[openDialogs.length - 1] === dialog
+    if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1')
+    initialFocus?.current?.focus()
     // After the dialog's own effects, which may already have focused a button.
     const settle = setTimeout(() => {
-      if (dialog.contains(document.activeElement)) return
-      if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1')
+      if (!isTop() || dialog.contains(document.activeElement)) return
       dialog.focus({ preventScroll: true })
     }, 0)
-    const onKey = (event) => {
-      if (event.key !== 'Tab' || openDialogs[openDialogs.length - 1] !== dialog) return
-      const items = [...dialog.querySelectorAll(FOCUSABLE)].filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
+    const onTab = (event) => {
+      if (event.key !== 'Tab' || !isTop()) return
+      const items = [...dialog.querySelectorAll(FOCUSABLE)].filter((el) => (
+        !(el.hasAttribute('tabindex') && el.tabIndex < 0) && el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
+      ))
       if (!items.length) { event.preventDefault(); dialog.focus({ preventScroll: true }); return }
       const first = items[0]
       const last = items[items.length - 1]
       const current = document.activeElement
-      const inside = dialog.contains(current) && current !== dialog
+      const inside = items.includes(current)
       if (event.shiftKey && (!inside || current === first)) { event.preventDefault(); last.focus() }
       else if (!event.shiftKey && (!inside || current === last)) { event.preventDefault(); first.focus() }
     }
-    document.addEventListener('keydown', onKey, true)
+    const dismissOnEscape = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !isTop() || !escapeRef.current) return
+      event.stopPropagation()
+      event.preventDefault()
+      if (!event.repeat) escapeRef.current()
+    }
+    document.addEventListener('keydown', onTab, true)
+    document.addEventListener('keydown', dismissOnEscape)
     return () => {
       clearTimeout(settle)
-      document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('keydown', onTab, true)
+      document.removeEventListener('keydown', dismissOnEscape)
+      const wasTop = isTop()
       const index = openDialogs.lastIndexOf(dialog)
       if (index >= 0) openDialogs.splice(index, 1)
       // Back to the opener, unless focus has already moved somewhere on purpose.
       const current = document.activeElement
       const lost = !current || current === document.body || dialog.contains(current) || !current.isConnected
-      if (lost && opener && opener !== document.body && opener.isConnected && typeof opener.focus === 'function') opener.focus({ preventScroll: true })
+      if (wasTop && lost && opener && opener !== document.body && opener.isConnected && typeof opener.focus === 'function') opener.focus({ preventScroll: true })
     }
-  }, [active])
+  }, [active, initialFocus])
 }
 
 // While a staff map is full screen: Escape closes it (unless a dialog is open
