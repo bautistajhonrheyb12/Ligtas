@@ -235,7 +235,7 @@ function summarize(zones, areasWord, lang) {
 // at their position with one tap while navigating.
 const EMPTY_REPORTS = []
 
-export function NavigationView({ destination, points = EMPTY_REPORTS, reports = EMPTY_REPORTS, publicReports = EMPTY_REPORTS, requireHazardAvoidance = false, hazardDataCurrent = true, destinationUnavailable = false, initialPosition = null, defaultMode = 'auto', lang = 'en', notice = '', onStart, onArrive, arrivalAction = null, onQuickReport = null, onClose }) {
+export function NavigationView({ destination, points = EMPTY_REPORTS, reports = EMPTY_REPORTS, publicReports = EMPTY_REPORTS, requireHazardAvoidance = false, hazardDataCurrent = true, destinationUnavailable = false, initialPosition = null, initialRoute = null, defaultMode = 'auto', lang = 'en', notice = '', onStart, onArrive, arrivalAction = null, onQuickReport = null, onClose }) {
   const t = TEXT[lang] ?? TEXT.en
   const target = [destination.latitude, destination.longitude]
   const targetRef = useRef(target)
@@ -274,6 +274,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
   const state = useRef({})
   state.current = { phase, mode, voiceOn, following, headingUp, zones, t, hazardDataCurrent, destinationUnavailable }
   const planRequest = useRef(null)
+  const initialRouteRef = useRef(initialRoute)
   useEffect(() => () => planRequest.current?.abort(), [])
 
   // ---------------------------------------------------------------- map setup
@@ -354,21 +355,41 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       if (requireHazardAvoidance && !state.current.hazardDataCurrent) {
         throw Object.assign(new Error(fill(state.current.t.dataUnavailable, { rescueNumber: rescueHotline.display })), { kind: 'hazards-unavailable' })
       }
+      // Already right at the destination: recognize arrival without asking the
+      // road planner for a zero-length route.
+      if (!reroute && distanceM(origin, target) <= ARRIVAL_M) {
+        live.current.navigating = false
+        setRotation(0)
+        mapRef.current?.setView(target, 17, { animate: true })
+        setPhase('arrived')
+        onArrive?.()
+        return
+      }
+      // Reuse a fresh pre-computed route (e.g. from automatic evacuation center
+      // routing) instead of issuing a duplicate routing request.
+      const precomputed = !reroute ? initialRouteRef.current : null
+      if (precomputed) initialRouteRef.current = null
       let found
       let unsafeOnly = false
-      try {
-        found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: areas.polygons, alternatives: reroute ? 1 : 2, heading, signal: controller.signal })
-      } catch (planError) {
-        if (requireHazardAvoidance && ['no-road', 'no-route'].includes(planError.kind)) {
-          throw Object.assign(new Error(fill(t.noEvacuationRoute, { rescueNumber: rescueHotline.display })), { kind: 'no-evacuation-route' })
+      if (precomputed?.coords?.length > 1
+        && distanceM(origin, precomputed.coords[0]) <= 35
+        && (!precomputed.destination || distanceM(target, precomputed.destination) <= 5)) {
+        found = [precomputed]
+      } else {
+        try {
+          found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: areas.polygons, alternatives: reroute ? 1 : 2, heading, signal: controller.signal })
+        } catch (planError) {
+          if (requireHazardAvoidance && ['no-road', 'no-route'].includes(planError.kind)) {
+            throw Object.assign(new Error(fill(t.noEvacuationRoute, { rescueNumber: rescueHotline.display })), { kind: 'no-evacuation-route' })
+          }
+          if (planError.kind !== 'no-route' || !areas.polygons.length) throw planError
+          // No route avoids every hazard. Check whether one exists at all,
+          // still never through a verified closed road, so the person can be
+          // told plainly instead of being shown a dangerous route as safe.
+          const closurePolygons = areas.used.flatMap((zone, index) => (zone.kind === 'closure' ? [areas.polygons[index]] : []))
+          found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: closurePolygons, alternatives: 0, heading, signal: controller.signal })
+          unsafeOnly = true
         }
-        if (planError.kind !== 'no-route' || !areas.polygons.length) throw planError
-        // No route avoids every hazard. Check whether one exists at all,
-        // still never through a verified closed road, so the person can be
-        // told plainly instead of being shown a dangerous route as safe.
-        const closurePolygons = areas.used.flatMap((zone, index) => (zone.kind === 'closure' ? [areas.polygons[index]] : []))
-        found = await requestRoutes({ origin, destination: target, mode: travelMode, avoid: closurePolygons, alternatives: 0, heading, signal: controller.signal })
-        unsafeOnly = true
       }
       if (controller.signal.aborted) return
       let evaluated = found.map((route) => {
@@ -802,7 +823,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       {phase === 'planning' && <p class="nav-wait"><span class="btn-spinner" aria-hidden="true" /> {t.planning}</p>}
 
       {phase === 'error' && <div class="nav-error">
-        <p role="alert">{error?.kind === 'gps' ? error.message : t.routeErrors[error?.kind] ?? t.routeErrors.service}</p>
+        <p role="alert">{error?.kind === 'gps' ? error.message : t.routeErrors[error?.kind] ?? (error?.message || t.routeErrors.service)}</p>
         {!destinationUnavailable && <p class="nav-warning">{t.googleWarning}</p>}
         <div class="nav-actions">
           {error?.kind !== 'gps' && <button type="button" class="nav-primary" onClick={retry}>{t.retry}</button>}

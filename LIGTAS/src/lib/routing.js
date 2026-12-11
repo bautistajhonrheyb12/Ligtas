@@ -195,6 +195,11 @@ export async function requestTravelTimes({ origin, targets, mode = 'auto', avoid
 // tells the router which way the person is already travelling, so a reroute
 // does not start with a U-turn. Returns the main route first, then alternatives.
 export async function requestRoutes({ origin, destination, mode = 'auto', avoid = [], alternatives = 2, heading = null, signal }) {
+  if (!Array.isArray(origin) || !Array.isArray(destination)
+    || !Number.isFinite(origin[0]) || !Number.isFinite(origin[1])
+    || !Number.isFinite(destination[0]) || !Number.isFinite(destination[1])) {
+    throw new RoutingError('no-road', 'Invalid origin or destination coordinates.')
+  }
 
   const start = { lat: origin[0], lon: origin[1], type: 'break' }
   if (heading != null) Object.assign(start, { heading: Math.round(heading), heading_tolerance: 60 })

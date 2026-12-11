@@ -334,8 +334,10 @@ function locationErrorMessage(error) {
 }
 
 // Follows the device's location so people always see themselves on the map.
-// Tracking pauses while the app is in the background to save battery, and stops
-// if location permission is refused until `retry` is called.
+// Tracking pauses while the app is in the background to save battery, falls
+// back to network positioning when high-accuracy GPS is unavailable indoors or
+// on desktops, ignores noisy/stationary jitter, and stops if permission is
+// refused until `retry` is called.
 export function useLivePosition() {
   const [position, setPosition] = useState(null)
   const [error, setError] = useState('')
@@ -348,25 +350,65 @@ export function useLivePosition() {
     }
     let watchId = null
     let isDenied = false
+    let highAccuracy = true
+    let lastFix = null
     const stop = () => {
       if (watchId != null) navigator.geolocation.clearWatch(watchId)
       watchId = null
     }
+    const acceptFix = (next) => {
+      const latitude = Number(next?.coords?.latitude)
+      const longitude = Number(next?.coords?.longitude)
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+        || Math.abs(latitude) > 90 || Math.abs(longitude) > 180
+        || (latitude === 0 && longitude === 0)) {
+        return
+      }
+      const accuracy = Number.isFinite(next.coords.accuracy) ? next.coords.accuracy : null
+      const now = Date.now()
+      if (lastFix) {
+        const ageMs = now - lastFix.at
+        const movedM = distanceKm(lastFix, { latitude, longitude }) * 1000
+        // Ignore sudden coarse spikes (e.g. cell/IP fallback) while a recent
+        // accurate GPS fix is still fresh.
+        if (ageMs < 60000 && lastFix.accuracy != null && lastFix.accuracy <= 100
+          && accuracy != null && accuracy > 500 && accuracy > lastFix.accuracy * 3) {
+          return
+        }
+        // Avoid excessive re-renders from stationary micro-jitter unless
+        // accuracy meaningfully improved or 15 s have passed.
+        const accuracyImproved = accuracy != null && lastFix.accuracy != null
+          && accuracy < lastFix.accuracy - Math.max(15, lastFix.accuracy * 0.25)
+        if (movedM < 5 && !accuracyImproved && ageMs < 15000) return
+      }
+      lastFix = { latitude, longitude, accuracy, at: now }
+      setError('')
+      setPosition(lastFix)
+    }
     const start = () => {
       if (watchId != null || isDenied || document.hidden) return
       watchId = navigator.geolocation.watchPosition(
-        (next) => {
-          setError('')
-          setPosition({ latitude: next.coords.latitude, longitude: next.coords.longitude, accuracy: next.coords.accuracy, at: Date.now() })
-        },
+        acceptFix,
         (watchError) => {
-          setError(locationErrorMessage(watchError))
           if (watchError.code === watchError.PERMISSION_DENIED) {
+            setError(locationErrorMessage(watchError))
             isDenied = true
             stop()
+            return
           }
+          // High-accuracy GPS can time out on desktop or indoors; fall back
+          // to standard network positioning once before reporting unavailable.
+          if (highAccuracy && !lastFix) {
+            highAccuracy = false
+            stop()
+            start()
+            return
+          }
+          setError(locationErrorMessage(watchError))
         },
-        { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 },
+        highAccuracy
+          ? { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+          : { enableHighAccuracy: false, maximumAge: 60000, timeout: 20000 },
       )
     }
     const followVisibility = () => (document.hidden ? stop() : start())

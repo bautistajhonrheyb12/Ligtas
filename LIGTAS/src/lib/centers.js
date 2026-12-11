@@ -74,10 +74,17 @@ export function centerAvailabilityKey(center, load = centerLoad(center)) {
   return status === 'unverified' ? 'capUnknown' : 'capOccupancyUnknown'
 }
 
-export const canNavigateToCenter = (center) => hasPin(center) && center.is_open && centerLoad(center).availability !== 'full'
-
-export const hasPin = (center) => Number.isFinite(center.latitude) && Number.isFinite(center.longitude)
-export const locationStatusOf = (center) => center.location_status ?? (hasPin(center) ? 'unconfirmed' : 'unknown')
+export const hasPin = (center) => {
+  if (!center || center.latitude == null || center.longitude == null) return false
+  const lat = Number(center.latitude)
+  const lng = Number(center.longitude)
+  return Number.isFinite(lat) && Number.isFinite(lng)
+    && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+    && !(lat === 0 && lng === 0)
+}
+export const locationStatusOf = (center) => center?.location_status ?? (hasPin(center) ? 'unconfirmed' : 'unknown')
+export const isConfirmedCenter = (center) => hasPin(center) && locationStatusOf(center) === 'confirmed'
+export const canNavigateToCenter = (center) => isConfirmedCenter(center) && Boolean(center.is_open) && centerLoad(center).availability !== 'full'
 
 // Many facilities share a generic name ("Covered Court"), so lists add the
 // barangay unless the name already says it.

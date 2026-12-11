@@ -603,6 +603,34 @@ export function updateRoute(line, coords, { old = false } = {}) {
   line.getElement()?.classList.toggle('is-old', old)
 }
 
+// The automatically generated evacuation route on the citizen safety map:
+// a blue road line with a white casing (distinct from the green SOS rescuer
+// route) and a ring highlighting the selected confirmed evacuation center.
+export function drawEvacuationRoute(layer, coords, { nearby = false } = {}) {
+  if (!coords || coords.length < 2) return null
+  const casing = L.polyline(coords, { className: 'evac-route-casing', interactive: false }).addTo(layer)
+  const line = L.polyline(coords, { className: `evac-route${nearby ? ' is-nearby' : ''}`, interactive: false }).addTo(layer)
+  return { casing, line }
+}
+
+export function updateEvacuationRoute(parts, coords, { nearby = false } = {}) {
+  if (!parts || !coords || coords.length < 2) return
+  parts.casing.setLatLngs(coords)
+  parts.line.setLatLngs(coords)
+  parts.line.getElement()?.classList.toggle('is-nearby', nearby)
+}
+
+export function drawEvacuationTarget(layer, center, label = '') {
+  if (!center || !Number.isFinite(center.latitude) || !Number.isFinite(center.longitude)) return null
+  return L.marker([center.latitude, center.longitude], {
+    icon: L.divIcon({ className: 'evac-target-ring', html: '<span></span>', iconSize: [42, 42] }),
+    title: label,
+    interactive: false,
+    keyboard: false,
+    zIndexOffset: -20,
+  }).addTo(layer)
+}
+
 export function drawSosPoint(layer, point, label = '') {
   if (!point) return null
   return L.marker([point.latitude, point.longitude], {

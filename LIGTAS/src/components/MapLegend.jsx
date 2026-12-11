@@ -25,6 +25,7 @@ export const SAMPLES = {
   // With heading, the arrow the map shows for the direction of travel.
   rescuer: (state = 'live', heading = false) => <span class={`map-key-marker rescuer-marker is-${state}`}>{heading && <span class="rescuer-marker-heading" style={{ transform: 'rotate(45deg)' }} />}<span class="rescuer-marker-face">RT</span></span>,
   route: (old = false) => <svg class="map-key-line" viewBox="0 0 36 12" aria-hidden="true"><path class={`sos-route${old ? ' is-old' : ''}`} d="M3 6 H33" /></svg>,
+  evacRoute: () => <svg class="map-key-line" viewBox="0 0 36 12" aria-hidden="true"><path class="evac-route" d="M3 6 H33" /></svg>,
   report: (stroke, fill, { label = '', priority = false, live = false } = {}) => <span class={`map-key-marker report-marker${priority ? ' is-priority' : ''}${live ? ' is-live' : ''}`}>{live && <i class="report-live-ring" />}<span style={{ '--stroke': stroke, '--fill': fill }}><b>{label}</b></span></span>,
   searchArea: () => <span class="map-key-area" />,
   team: (stale = false) => <span class={`map-key-marker team-marker${stale ? ' is-stale' : ''}`}><span>RT</span></span>,
