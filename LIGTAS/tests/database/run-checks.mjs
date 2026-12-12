@@ -31,7 +31,8 @@ try {
 const db = new PGlite()
 
 await db.exec(`
-  create role anon nologin; create role authenticated nologin;
+  create role anon nologin; create role authenticated nologin; create role service_role nologin;
+  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
   create schema auth; create schema storage;
   grant usage on schema auth, storage to authenticated;
   create table auth.users (id uuid primary key, raw_user_meta_data jsonb default '{}'::jsonb, is_anonymous boolean not null default false, email text, banned_until timestamptz, created_at timestamptz not null default now());
@@ -46,7 +47,6 @@ await db.exec(`
   grant select, insert, delete on storage.objects to authenticated;
   create function storage.foldername(name text) returns text[] language sql immutable as $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
   create publication supabase_realtime;
-  create role service_role nologin;
   create schema extensions; create schema net;
   create table net.calls (id serial primary key, url text, body jsonb, headers jsonb);
   create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql as $fn$ insert into net.calls (url, body, headers) values (url, body, headers) returning id $fn$;
@@ -3576,6 +3576,73 @@ if (process.env.ONLY !== 'old') {
     ['f1f1f1f1-0000-4000-8000-000000000005'])
 
   await db.exec(`reset role; delete from public.incident_reports where reporter_id in ('${ids.susp}', '${ids.okcit}', '${ids.sguest}');`)
+}
+{
+  startSection('Audit Phase 1: Function privilege hardening (AUD-01)')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  const asAnon = async (sql, params = []) => {
+    await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false); set role anon;`)
+    try { return await db.query(sql, params) } finally { await db.exec('reset role;') }
+  }
+  const asService = async (sql, params = []) => {
+    await db.exec(`reset role; set role service_role;`)
+    try { return await db.query(sql, params) } finally { await db.exec('reset role;') }
+  }
+  const expectAnonError = async (label, sql, params = []) => {
+    try { await asAnon(sql, params); fail(label, '-> expected an error') }
+    catch (error) { pass(label, `(${error.message.slice(0, 80)})`) }
+  }
+
+  // 1. Both anon and authenticated are refused EXECUTE on internal SECURITY DEFINER helpers and triggers.
+  await expectAnonError('anon cannot call sms_queue', `select public.sms_queue('k', '${ids.admin}', null, null, '+639171234567', 'contact', 'sos_created', 'phish', null::public.sms_settings)`)
+  await expectError('authenticated cannot call sms_queue', 'c1', `select public.sms_queue('k', '${ids.admin}', null, null, '+639171234567', 'contact', 'sos_created', 'phish', null::public.sms_settings)`)
+  await expectAnonError('anon cannot call push_claim', `select public.push_claim('audit-test-key')`)
+  await expectError('authenticated cannot call push_claim', 'c1', `select public.push_claim('audit-test-key')`)
+  await expectAnonError('anon cannot call family_of', `select public.family_of('${ids.c1}')`)
+  await expectError('authenticated cannot call family_of', 'c1', `select public.family_of('${ids.c1}')`)
+  await expectAnonError('anon cannot call priority_categories', `select public.priority_categories('${ids.c1}', 'all')`)
+  await expectError('authenticated cannot call priority_categories', 'c1', `select public.priority_categories('${ids.c1}', 'all')`)
+  await expectAnonError('anon cannot call priority_people_count', `select public.priority_people_count('${ids.c1}')`)
+  await expectError('authenticated cannot call priority_people_count', 'c1', `select public.priority_people_count('${ids.c1}')`)
+  await expectAnonError('anon cannot call family_caller', `select public.family_caller()`)
+  await expectError('authenticated cannot call family_caller', 'c1', `select public.family_caller()`)
+  await expectAnonError('anon cannot invoke trigger function alerts_before_insert', `select public.alerts_before_insert()`)
+  await expectError('authenticated cannot invoke trigger function alerts_before_insert', 'c1', `select public.alerts_before_insert()`)
+
+  // 2. service_role retains EXECUTE on Edge-Function worker helpers.
+  const claimed = await asService(`select public.push_claim('audit-phase1-service-key') as ok`)
+  check('service_role can execute push_claim', claimed.rows[0]?.ok === true)
+  const fam = await asService(`select public.family_of('${ids.c1}') as members`)
+  check('service_role can execute family_of', Array.isArray(fam.rows[0]?.members))
+
+  // 3. Intentionally public map/guest functions remain callable by anon; authenticated-only RPCs reject anon.
+  check('anon can execute public_map_data', Boolean((await asAnon('select public.public_map_data() as d')).rows[0]?.d))
+  check('anon can execute public_incident_hazards', Array.isArray((await asAnon('select * from public.public_incident_hazards()')).rows))
+  check('anon can execute public_hazard_history', Boolean((await asAnon('select public.public_hazard_history() as h')).rows[0]?.h))
+  check('anon can execute public_flood_history', Array.isArray((await asAnon('select * from public.public_flood_history()')).rows))
+  check('anon can execute guest_sos_enabled', typeof (await asAnon('select public.guest_sos_enabled() as on')).rows[0]?.on === 'boolean')
+  await expectAnonError('anon cannot execute accept_terms', `select public.accept_terms('2026-11-17')`)
+  await expectAnonError('anon cannot execute call_household', `select public.call_household('${ids.c1}')`)
+  await expectAnonError('anon cannot execute my_family', `select public.my_family()`)
+  await expectAnonError('anon cannot execute clear_priority_information', `select public.clear_priority_information()`)
+  await expectAnonError('anon cannot execute staff_household_list', `select public.staff_household_list()`)
+
+  // 4. pg_proc catalog invariants: zero SECURITY DEFINER triggers or internal helpers exposed to anon/authenticated.
+  const badTriggers = await one(`
+    select count(*)::int as n from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prosecdef and p.prorettype = 'trigger'::regtype
+      and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+  `)
+  check('zero SECURITY DEFINER trigger functions executable by anon or authenticated', badTriggers.n === 0, JSON.stringify(badTriggers))
+  const badInternal = await one(`
+    select count(*)::int as n from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('sms_queue', 'push_claim', 'family_of', 'priority_categories', 'priority_people_count', 'family_caller')
+      and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+  `)
+  check('zero internal SECURITY DEFINER helpers executable by anon or authenticated', badInternal.n === 0, JSON.stringify(badInternal))
 }
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)
