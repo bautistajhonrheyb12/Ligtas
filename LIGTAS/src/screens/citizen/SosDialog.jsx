@@ -33,7 +33,7 @@ const UPDATE_ERRORS = [[/closed/i, 'sosUpdateClosed'], [/wait a few seconds/i, '
 // The database's refusals for an SOS for someone else, translated.
 const OTHER_ERRORS = [[/outside Santa Maria/i, 'sosOtherOutside'], [/3 open SOS for other people/i, 'sosOtherTooMany'], [/mark where they are/i, 'sosOtherWhereNeeded']]
 
-export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, ownerId = null, isSuspended = false, suspensionReason = null, onOpenStanding = null, onSuspended = null, onClose, onSent, onSaved }) {
+export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, ownerId = null, isGuest = false, isSuspended = false, suspensionReason = null, onOpenStanding = null, onSuspended = null, onClose, onSent, onSaved }) {
   const [requested, setRequested] = useState(null)
   const [requestFailure, setRequestFailure] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -162,15 +162,15 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         return
       }
     }
-    const place = sendMode === 'other' ? (otherPin ? { ...otherPin, source: 'pin' } : null) : ownPlace
-    const coordinates = place && `${place.source === 'pin' ? 'Pin' : 'GPS'} ${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)}`
-    // What rescuers read when there is no position yet (staff screens are in English).
-    const noPositionText = landmark
-      || (locationState === 'failed' ? 'Location unknown: GPS unavailable. Call the person.' : 'Location not known yet: GPS still searching, added automatically.')
-    const location = !place ? noPositionText.slice(0, 160)
-      : place.source === 'pin' && landmark ? `${coordinates} · ${landmark}`.slice(0, 160) : coordinates
-    if (!submissionRef.current) {
-      submissionRef.current = {
+    const buildSubmission = () => {
+      const place = sendMode === 'other' ? (otherPin ? { ...otherPin, source: 'pin' } : null) : ownPlace
+      const coordinates = place && `${place.source === 'pin' ? 'Pin' : 'GPS'} ${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)}`
+      // What rescuers read when there is no position yet (staff screens are in English).
+      const noPositionText = landmark
+        || (locationState === 'failed' ? 'Location unknown: GPS unavailable. Call the person.' : 'Location not known yet: GPS still searching, added automatically.')
+      const location = !place ? noPositionText.slice(0, 160)
+        : place.source === 'pin' && landmark ? `${coordinates} · ${landmark}`.slice(0, 160) : coordinates
+      return {
         reportType: 'SOS',
         requestKey: crypto.randomUUID(),
         requestMode: sendMode,
@@ -191,6 +191,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       setPhase(attemptRef.current ? 'unconfirmed' : 'offline')
       return
     }
+    if (!submissionRef.current) submissionRef.current = buildSubmission()
 
     const attemptNumber = ++attemptRef.current
     sendingRef.current = true
@@ -234,9 +235,31 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   }
 
   const saveForLater = () => {
-    if (!submissionRef.current || sentRef.current) return
+    if (sentRef.current) return
+    const currentPlace = sendMode === 'other' ? (otherPin ? { ...otherPin, source: 'pin' } : null) : ownPlace
+    const coordinates = currentPlace && `${currentPlace.source === 'pin' ? 'Pin' : 'GPS'} ${currentPlace.latitude.toFixed(5)}, ${currentPlace.longitude.toFixed(5)}`
+    const noPositionText = landmark
+      || (locationState === 'failed' ? 'Location unknown: GPS unavailable. Call the person.' : 'Location not known yet: GPS still searching, added automatically.')
+    const currentLocation = !currentPlace ? noPositionText.slice(0, 160)
+      : currentPlace.source === 'pin' && landmark ? `${coordinates} · ${landmark}`.slice(0, 160) : coordinates
+    const payload = submissionRef.current ?? {
+      reportType: 'SOS',
+      requestKey: crypto.randomUUID(),
+      requestMode: sendMode,
+      location: currentLocation,
+      notes: note.trim() || (sendMode === 'other' ? 'SOS for someone else: needs immediate help.' : 'SOS: needs immediate help.'),
+      latitude: currentPlace?.latitude ?? null,
+      longitude: currentPlace?.longitude ?? null,
+      locationSource: currentPlace?.source ?? null,
+      locationAccuracy: currentPlace?.source === 'gps' ? currentPlace.accuracy : null,
+      ...(sendMode === 'other' && {
+        victimName: victimName.replace(/\s+/g, ' ').trim() || null,
+        victimPhone: victimPhone.trim() || null,
+        peopleAffected: people,
+      }),
+    }
     try {
-      queueReport(submissionRef.current, ownerId)
+      queueReport(payload, ownerId)
       setError('')
       setPhase('queued')
       onSaved?.()
@@ -348,7 +371,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         </div>
         <SosOutcomeControls key={activeSos.id} report={activeSos} lang={lang} />
         {activeSos.request_mode === 'other' && <SosPlaceCorrection key={`place:${activeSos.id}`} report={activeSos} lang={lang} />}
-        {!isSuspended && (activeSos.request_mode === 'other'
+        {!isGuest && !isSuspended && (activeSos.request_mode === 'other'
           ? <button type="button" class="sos-other-switch" onClick={() => { setMode('self'); setUpdateStatus(null); setIsPinning(false); setPhase('confirm') }}><Icon name="user" size={15} /> {t('sosModeSelf')}</button>
           : <button type="button" class="sos-other-switch" onClick={() => { setMode('other'); setUpdateStatus(null); setIsPinning(!otherPin); setPhase('confirm') }}><Icon name="users" size={15} /> {t('sosModeOther')}</button>)}
         <button type="button" class="sos-cancel sos-active-close" onClick={onClose}>{t('close')}</button>

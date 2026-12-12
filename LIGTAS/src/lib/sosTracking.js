@@ -30,12 +30,25 @@ export const isOpenSos = (report) => report?.report_type === 'SOS'
   && (report.status === 'Verified' || (report.status === 'Pending' && report.reporter_kind === 'guest'))
 const newestFirst = (a, b) => new Date(b.created_at) - new Date(a.created_at)
 
+const STAGE_RANK = { Assigned: 1, 'En route': 2, 'On scene': 3, 'In progress': 4 }
+
+function effectiveStage(report, teams = []) {
+  if (report.assigned_to) return { hasTeam: true, stage: report.response_stage }
+  if (!teams.length) return { hasTeam: false, stage: null }
+  const lead = teams.find((team) => team.role === 'lead')
+  if (lead?.stage) return { hasTeam: true, stage: lead.stage }
+  let best = teams[0]?.stage || 'Assigned'
+  for (const team of teams) {
+    if ((STAGE_RANK[team.stage] ?? 0) > (STAGE_RANK[best] ?? 0)) best = team.stage
+  }
+  return { hasTeam: true, stage: best || 'Assigned' }
+}
+
 // The seven steps for one SOS. Before a rescuer is assigned, "current" is the
 // step being waited for; afterwards it is the step reached.
-export function sosTimeline(report, { acknowledged = false } = {}) {
+export function sosTimeline(report, { acknowledged = false, teams = [] } = {}) {
   const resolved = report.status === 'Resolved'
-  const assigned = Boolean(report.assigned_to)
-  const stage = report.response_stage
+  const { hasTeam: assigned, stage } = effectiveStage(report, teams)
   const reached = {
     submitted: true,
     acknowledged: resolved || assigned || acknowledged,
@@ -125,11 +138,12 @@ export function routeAhead(route, rescuer) {
 
 // What the person is told about the team coming, in one word:
 // assigned, onTheWay, nearby, arrived or completed (null before anyone is on it).
-export function trackingStatus(report, remainingM = null) {
+export function trackingStatus(report, remainingM = null, teams = []) {
   if (!report) return null
   if (report.status === 'Resolved') return 'completed'
-  if (!report.assigned_to) return null
-  const stage = report.response_stage ?? 'Assigned'
+  const { hasTeam, stage: derived } = effectiveStage(report, teams)
+  if (!hasTeam) return null
+  const stage = derived ?? 'Assigned'
   if (stage === 'On scene' || stage === 'In progress') return 'arrived'
   if (remainingM != null && remainingM <= NEARBY_M) return 'nearby'
   return stage === 'En route' ? 'onTheWay' : 'assigned'

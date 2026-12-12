@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { getMySosTeams, getRescuerAvatarUrl, getSosMessages, getTrackedRescuerPositions, isSosAcknowledged, onRealtimeRecovered, sendSosMessage, shareSosLocation, subscribeToTable } from './supabase.js'
+import { currentLanguage, translate } from './i18n.js'
 import { inServiceArea } from './santaMaria.js'
 import { getCurrentPosition, useOnlineStatus } from './ui.jsx'
 import { requestRoutes } from './routing.js'
 import { distanceM } from './navigation.js'
-import { OFF_ROUTE_M, SOS_FALLBACK_MS, citizenPoint, isValidTrackedPoint, mergeTrackedPositions, positionFreshness, resolvedSosToShow, routeAhead, routeDue, sosTimeline, trackedSos, trackingStatus } from './sosTracking.js'
+import { OFF_ROUTE_M, SOS_FALLBACK_MS, citizenPoint, isOpenSos, isValidTrackedPoint, mergeTrackedPositions, positionFreshness, resolvedSosToShow, routeAhead, routeDue, sosTimeline, trackedSos, trackingStatus } from './sosTracking.js'
 
 // Redraws the freshness ("Last seen 3 min ago") while nothing else changes.
 const TICK_MS = 15000
@@ -32,7 +33,7 @@ const BACKUP_STEP = { Assigned: 'assigned', 'En route': 'enRoute', 'On scene': '
 // (otherTeams), the citizen's point, the route (or straight-line distance),
 // whether the initial rescuer location fetch is still loading, and whether
 // the phone is offline.
-export function useSosTracking({ reports }) {
+export function useSosTracking({ reports, selectedId = null }) {
   const isOnline = useOnlineStatus()
   const [tick, setTick] = useState(0)
   const [closedIds, setClosedIds] = useState([])
@@ -55,7 +56,7 @@ export function useSosTracking({ reports }) {
   const loadTeamsRef = useRef(() => Promise.resolve())
 
   const now = Date.now()
-  const open = trackedSos(reports)
+  const open = (selectedId ? reports.find((r) => r.id === selectedId && isOpenSos(r)) : null) ?? trackedSos(reports)
   const report = open ?? resolvedSosToShow(reports, now, closedIds)
   const openId = open?.id ?? null
   const rescuerId = open?.assigned_to ?? null
@@ -299,12 +300,12 @@ export function useSosTracking({ reports }) {
       : usable ? straightLine
         : keptRoute ? { distanceM: null, durationS: null, coords: keptRoute.coords, straight: false, old: true, lastKnown: true }
           : null
-  const status = mode === 'resolved' ? 'completed' : open ? trackingStatus(open, usable && isLiveFix ? shownRoute?.distanceM ?? null : null) : null
+  const status = mode === 'resolved' ? 'completed' : open ? trackingStatus(open, usable && isLiveFix ? shownRoute?.distanceM ?? null : null, teams) : null
 
   return {
     mode,
     report,
-    timeline: report ? sosTimeline(report, { acknowledged }) : [],
+    timeline: report ? sosTimeline(report, { acknowledged, teams }) : [],
     responder: mode === 'tracking' ? responder : null,
     position: mode === 'tracking' ? position : null,
     locationLoading,
@@ -325,8 +326,11 @@ export function useSosTracking({ reports }) {
     },
     // Asked for by a responder: send the phone's position now (if LIGTAS serves it).
     shareLocationNow: async () => {
+      if (!openId) throw new Error(translate(currentLanguage(), 'sosUpdateClosed'))
       const here = await getCurrentPosition()
-      if (openId && inServiceArea(here.latitude, here.longitude)) await shareSosLocation({ sosId: openId, latitude: here.latitude, longitude: here.longitude, accuracy: here.accuracy })
+      if (!inServiceArea(here.latitude, here.longitude)) throw new Error(translate(currentLanguage(), 'hhHomeOutside'))
+      await shareSosLocation({ sosId: openId, latitude: here.latitude, longitude: here.longitude, accuracy: here.accuracy })
+      return true
     },
     close: () => report && setClosedIds((ids) => [...ids, report.id]),
   }

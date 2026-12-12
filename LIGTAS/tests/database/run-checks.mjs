@@ -3779,6 +3779,73 @@ if (process.env.ONLY !== 'old') {
   const flagCount = (await one(`select count(*)::int as n from public.security_flags where user_id = '${ids.p2cit}'`)).n
   check('dropped out-of-area reports still dropped but security_flags capped at 10 per 10 min', flagCount === 10, `count=${flagCount}`)
 }
+{
+  startSection('Audit Phase 3: SOS, guest chat, third-party isolation & family safety (AUD-09, AUD-11, AUD-12, AUD-16)')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  globalThis.requestHeaders = {}
+  ids.p3cit = '70707070-0000-4000-8000-0000000000c1'
+  ids.p3fam = '70707070-0000-4000-8000-0000000000c2'
+  ids.p3gst = '70707070-0000-4000-8000-0000000000d1'
+  await db.exec(`reset role;
+    insert into auth.users (id, raw_user_meta_data, is_anonymous) values
+      ('${ids.p3cit}', '{"display_name":"Phase3 Citizen","barangay":"Poblacion"}', false),
+      ('${ids.p3fam}', '{"display_name":"Phase3 Family Member","barangay":"Poblacion"}', false),
+      ('${ids.p3gst}', '{}', true);
+    insert into auth.sessions (id, user_id) values
+      ('${sessionOf('p3cit')}', '${ids.p3cit}'),
+      ('${sessionOf('p3fam')}', '${ids.p3fam}'),
+      ('${sessionOf('p3gst')}', '${ids.p3gst}');`)
+
+  // 1. AUD-09: Held guest SOS (Pending + reporter_kind = 'guest') can send chat messages and escalations.
+  const heldGuest = (await expectOk('guest inserts held Pending SOS', 'p3gst',
+    `insert into public.incident_reports (reporter_id, report_type, status, priority, location, notes)
+     values (auth.uid(), 'SOS', 'Pending', 'Critical', 'Poblacion', 'Emergency: trapped in flood') returning id, status, reporter_kind`)).rows[0]
+  check('held guest SOS stored as Pending + guest', heldGuest?.status === 'Pending' && heldGuest?.reporter_kind === 'guest', JSON.stringify(heldGuest))
+  await expectOk('held guest SOS can send text chat message', 'p3gst',
+    `select public.send_sos_message($1, 'text', 'Water is rising near the door')`, [heldGuest.id])
+  await db.exec(`reset role; update public.sos_messages set created_at = now() - interval '10 seconds' where report_id = '${heldGuest.id}';`)
+  await expectOk('held guest SOS can send escalation message', 'p3gst',
+    `select public.send_sos_message($1, 'escalation', 'Getting worse, knee-deep inside house')`, [heldGuest.id])
+  await db.exec(`reset role; update public.sos_messages set created_at = now() - interval '10 seconds' where report_id = '${heldGuest.id}';`)
+  await expectOk('admin closes held guest SOS', 'admin',
+    `update public.incident_reports set status = 'Resolved', resolution_outcome = 'Rescued' where id = $1`, [heldGuest.id])
+  await expectError('closed guest SOS cannot send chat message', 'p3gst',
+    `select public.send_sos_message($1, 'text', 'After close')`, [heldGuest.id])
+
+  // 2. AUD-11 & AUD-12: Third-party SOS is isolated from household refreshes and family safety alerts.
+  const p3Code = (await expectOk('p3cit creates family', 'p3cit', 'select public.create_family() as code')).rows[0].code
+  await expectOk('p3fam joins family', 'p3fam', 'select public.join_family($1)', [p3Code])
+  const p3Other = (await expectOk('p3cit submits third-party SOS', 'p3cit',
+    `select public.submit_citizen_sos('70707070-1111-4000-8000-000000000001', auth.uid(), 'other', 'Bagbaguin bridge', 'Stranger stranded') as r`)).rows[0].r
+  await expectOk('p3cit consents to household info', 'p3cit', 'select public.give_priority_consent()')
+  await expectOk('p3cit adds priority member', 'p3cit',
+    `insert into public.priority_members (category, full_name, birth_year) values ('senior', 'Lolo Jose', 1955)`)
+  const otherRow = await one(`select priority_needs, priority_people from public.incident_reports where id = '${p3Other.id}'`)
+  check('third-party SOS priority_needs not overwritten by reporter household change',
+    (otherRow.priority_needs?.length ?? 0) === 0 && otherRow.priority_people === 0, JSON.stringify(otherRow))
+  const famAfterOther = (await expectOk('p3fam checks my_family after third-party SOS', 'p3fam', 'select public.my_family() as f')).rows[0].f
+  const p3EntryOther = famAfterOther?.members?.find((m) => m.user_id === ids.p3cit)
+  check('third-party SOS does not trigger personal SOS status in my_family()', p3EntryOther?.sos_status == null, JSON.stringify(p3EntryOther))
+
+  // 3. Own SOS refreshes with household needs and shows sos_resolved_at in my_family() upon resolution.
+  const p3Self = (await expectOk('p3cit submits own SOS', 'p3cit',
+    `select public.submit_citizen_sos('70707070-1111-4000-8000-000000000002', auth.uid(), 'self', 'Poblacion', 'House flooding') as r`)).rows[0].r
+  const selfBefore = await one(`select priority_needs, priority_people from public.incident_reports where id = '${p3Self.id}'`)
+  check('own SOS receives household priority needs', selfBefore.priority_needs.includes('senior') && selfBefore.priority_people === 1, JSON.stringify(selfBefore))
+  await expectOk('p3cit adds second household member', 'p3cit',
+    `insert into public.priority_members (category, full_name) values ('pwd', 'Ate Maria')`)
+  const selfAfter = await one(`select priority_needs, priority_people from public.incident_reports where id = '${p3Self.id}'`)
+  const otherAfter = await one(`select priority_needs, priority_people from public.incident_reports where id = '${p3Other.id}'`)
+  check('household update refreshes own SOS while third-party SOS stays untouched',
+    selfAfter.priority_needs.includes('pwd') && selfAfter.priority_people === 2 && (otherAfter.priority_needs?.length ?? 0) === 0,
+    JSON.stringify({ selfAfter, otherAfter }))
+  await expectOk('admin verifies and resolves p3Self', 'admin',
+    `update public.incident_reports set status = 'Resolved', resolution_outcome = 'Rescued' where id = $1`, [p3Self.id])
+  const famResolved = (await expectOk('p3fam reads my_family after resolution', 'p3fam', 'select public.my_family() as f')).rows[0].f
+  const p3EntryResolved = famResolved?.members?.find((m) => m.user_id === ids.p3cit)
+  check('my_family exposes sos_status Resolved with sos_resolved_at',
+    p3EntryResolved?.sos_status === 'Resolved' && Boolean(p3EntryResolved?.sos_resolved_at), JSON.stringify(p3EntryResolved))
+}
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)
 const total = sections.reduce((sum, s) => sum + s.ok, 0)

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isValidTrackedPoint, mergeTrackedPositions, positionFreshness } from '../src/lib/sosTracking.js'
+import { isValidTrackedPoint, mergeTrackedPositions, positionFreshness, sosTimeline, trackingStatus } from '../src/lib/sosTracking.js'
+import { memberState } from '../src/lib/familySafety.js'
 
 test('mergeTrackedPositions keeps newer realtime fixes over slower stale REST fetches', () => {
   const realtimeFix = { latitude: 14.821, longitude: 120.958, accuracy_m: 12, updated_at: '2026-12-12T10:00:20.000Z' }
@@ -58,4 +59,42 @@ test('positionFreshness reports none when location data is unavailable rather th
   assert.deepEqual(positionFreshness('2026-12-12T09:59:45.000Z', Date.parse('2026-12-12T10:00:00.000Z')), { state: 'live', minutes: 0 })
   assert.deepEqual(positionFreshness('2026-12-12T09:56:00.000Z', Date.parse('2026-12-12T10:00:00.000Z')), { state: 'stale', minutes: 4 })
   assert.deepEqual(positionFreshness('2026-12-12T09:45:00.000Z', Date.parse('2026-12-12T10:00:00.000Z')), { state: 'lost', minutes: 15 })
+})
+
+test('backup-only SOS (lead released, backup active) reflects backup progress instead of waiting', () => {
+  const report = { id: 's1', report_type: 'SOS', status: 'Verified', assigned_to: null, response_stage: null }
+  const backupTeams = [
+    { rescuerId: 'b1', role: 'backup', stage: 'En route' },
+    { rescuerId: 'b2', role: 'backup', stage: 'Assigned' },
+  ]
+  assert.equal(trackingStatus(report, null, []), null)
+  assert.equal(trackingStatus(report, null, backupTeams), 'onTheWay')
+  assert.equal(trackingStatus(report, 150, backupTeams), 'nearby')
+
+  const timeline = sosTimeline(report, { acknowledged: true, teams: backupTeams })
+  assert.equal(timeline.find((s) => s.key === 'assigned').done, true)
+  assert.equal(timeline.find((s) => s.key === 'enRoute').current, true)
+})
+
+test('memberState prioritizes sos_status Resolved over staleNeed help check-in, but honors newer Need help', () => {
+  const t = (k) => k
+  const resolved = memberState({
+    status: 'Need help',
+    status_at: '2026-12-12T10:00:00.000Z',
+    sos_status: 'Resolved',
+    sos_at: '2026-12-12T10:00:00.000Z',
+    sos_resolved_at: '2026-12-12T10:15:00.000Z',
+  }, t)
+  assert.equal(resolved.tone, 'resolved')
+  assert.equal(resolved.label, 'famSosResolved')
+
+  const newerHelp = memberState({
+    status: 'Need help',
+    status_at: '2026-12-12T10:20:00.000Z',
+    sos_status: 'Resolved',
+    sos_at: '2026-12-12T10:00:00.000Z',
+    sos_resolved_at: '2026-12-12T10:15:00.000Z',
+  }, t)
+  assert.equal(newerHelp.tone, 'help')
+  assert.equal(newerHelp.label, 'famNeedsHelp')
 })

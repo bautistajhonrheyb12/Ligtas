@@ -140,10 +140,17 @@ export function CallSheet({ report, myPosition, points, reports, centers = [], i
       {report.people_affected > 0 && <span><Icon name="users" size={14} /> {t(report.people_affected === 1 ? 'personCount' : 'peopleCount', { n: report.people_affected })}</span>}
     </div> : null}
     {report.notes && <p class="rx-sheet-notes">{report.notes}</p>}
-    {isOnCall && report.status === 'Verified' && <CallHousehold report={report} lang={lang} />}
+    {isOnCall && !report.dispatch_summary && report.status === 'Verified' && report.report_type === 'SOS' && report.request_mode !== 'other' && report.reporter_kind !== 'guest' && <CallHousehold report={report} lang={lang} />}
+
+    {report.request_mode === 'other' && report.status !== 'Resolved' && !report.dispatch_summary && <div class="rx-call-contact rx-call-victim">
+      <span><Icon name="heart" size={14} /> <b>{t('victimLabel')}:</b> {report.victim_name || t('victimNoName')}</span>
+      {report.victim_phone
+        ? <a href={`tel:${report.victim_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> {t('rxCallNumber', { number: report.victim_phone })}</a>
+        : <small>{t('rxNoPhoneGiven')}</small>}
+    </div>}
 
     {(report.contact_name || report.contact_phone) && <div class="rx-call-contact">
-      <span><Icon name="user" size={14} /> {report.contact_name || t('reporter')}</span>
+      <span><Icon name="user" size={14} /> {report.request_mode === 'other' && <b>{t('reportedByLabel')}:</b>} {report.contact_name || t('reporter')}</span>
       {report.contact_phone
         ? <a href={`tel:${report.contact_phone.replace(/[^+\d]/g, '')}`}><Icon name="phone" size={15} /> {t('rxCall')}</a>
         : <small>{t('rxNoPhone')}</small>}

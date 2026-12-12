@@ -4,7 +4,7 @@ import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 import { Icon, LoadingCards, reportTypeStyle, timeAgo } from '../../lib/ui.jsx'
 import { rescueHotline } from '../../lib/hotlines.js'
 import { EmptyState, LoadError } from '../../components/States.jsx'
-import { sosTimeline } from '../../lib/sosTracking.js'
+import { isOpenSos, sosTimeline } from '../../lib/sosTracking.js'
 import { isStaleQueued, queuedReportId, requiresQueuedReview } from '../../lib/offlineQueue.js'
 
 const statusKey = { Pending: 'statusPending', Paused: 'statusPaused', Verified: 'statusVerified', Resolved: 'statusResolved', Rejected: 'statusRejected', Cancelled: 'statusCancelled' }
@@ -58,12 +58,13 @@ function WithdrawButton({ t, onWithdraw }) {
   </ConfirmAction>
 }
 
-export function MyReports({ t, lang, reports, queued, loading, error, onRetry, onWithdraw, onSendQueued, onDeleteQueued }) {
+export function MyReports({ t, lang, reports, queued, loading, error, isOnline = true, flushingQueue = false, selectedSosId = null, onSelectSos = null, onRetry, onWithdraw, onSendQueued, onDeleteQueued }) {
   // "Others" reports show what the resident wrote, e.g. "Others: Gas leak".
   const typeName = (type, other) => {
     const name = t('types')[type] ?? type
     return type === 'Other' && other ? `${name}: ${other}` : name
   }
+  const openSosCount = reports.filter(isOpenSos).length
   return <div class="citizen-panel">
     <div class="alerts-header-row"><h2>{t('myReportsTitle')}</h2><span class="severity-button">{reports.length + queued.length}</span></div>
     <LoadError error={error} onRetry={onRetry} text={t} />
@@ -80,24 +81,25 @@ export function MyReports({ t, lang, reports, queued, loading, error, onRetry, o
             <div><strong>{typeName(report.reportType, report.reportTypeOther)}</strong><small>{report.location}{report.queuedAt ? ` · ${t('queuedSavedAt', { time: timeAgo(report.queuedAt, lang).toLowerCase() })}` : ''}</small></div>
             <span class="my-report-status my-report-status--queued"><Icon name={held ? 'clock' : 'wifiOff'} size={13} /> {t(isOld ? 'statusHeld' : 'statusQueued')}</span>
           </div>
-          {held && <>
-            <p class="my-report-note">{t(isSos ? 'sosSavedDevice' : report.needsReview ? 'queuedNeedsReview' : 'queuedHeldNote')}</p>
-            <div class="my-report-actions">
-              <button type="button" class="my-report-send" onClick={() => onSendQueued?.(report)}><Icon name="send" size={14} /> {t('queuedSendNow')}</button>
-              <ConfirmAction class="my-report-withdraw" onConfirm={() => onDeleteQueued?.(report)} ask={{
-                title: t('queuedDeleteTitle'),
-                message: t('queuedDeleteText'),
-                confirmLabel: t('queuedDelete'),
-                cancelLabel: t('cancel'),
-                tone: 'warning',
-                icon: 'trash',
-              }}><Icon name="trash" size={14} /> {t('queuedDelete')}</ConfirmAction>
-            </div>
-          </>}
+          {held && <p class="my-report-note">{t(isSos ? 'sosSavedDevice' : report.needsReview ? 'queuedNeedsReview' : 'queuedHeldNote')}</p>}
+          <div class="my-report-actions">
+            {held && <button type="button" class="my-report-send" disabled={!isOnline || flushingQueue} onClick={() => onSendQueued?.(report)}><Icon name="send" size={14} /> {t('queuedSendNow')}</button>}
+            <ConfirmAction class="my-report-withdraw" onConfirm={() => onDeleteQueued?.(report)} ask={{
+              title: t('queuedDeleteTitle'),
+              message: t('queuedDeleteText'),
+              confirmLabel: t('queuedDelete'),
+              cancelLabel: t('cancel'),
+              tone: 'warning',
+              icon: 'trash',
+            }}><Icon name="trash" size={14} /> {t('queuedDelete')}</ConfirmAction>
+          </div>
         </article>
       })}
       {!loading && reports.map((report) => {
         const style = reportTypeStyle(report.report_type)
+        const openSos = isOpenSos(report)
+        const showTrackAction = openSos && onSelectSos && (openSosCount > 1 || selectedSosId !== report.id)
+        const isTracked = selectedSosId === report.id
         return <article class={`my-report rx-tone--${style.tone}`} key={report.id}>
           <div class="my-report-top">
             <span class="my-report-icon"><Icon name={style.icon} size={18} /></span>
@@ -111,8 +113,11 @@ export function MyReports({ t, lang, reports, queued, loading, error, onRetry, o
             {report.report_type === 'SOS' && <> <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a></>}
           </p>}
           {report.resolution_note && <p class="my-report-note"><b>{report.status === 'Rejected' ? t('rejectReason') : t('responderNote')}:</b> {report.resolution_note}</p>}
-          {(report.photo_path || (report.status === 'Pending' && report.report_type !== 'SOS')) && <div class="my-report-actions">
+          {(report.photo_path || showTrackAction || (report.status === 'Pending' && report.report_type !== 'SOS')) && <div class="my-report-actions">
             {report.photo_path && <ReportPhoto path={report.photo_path} t={t} />}
+            {showTrackAction && <button type="button" class="my-report-send" disabled={isTracked} onClick={() => onSelectSos(report)}>
+              <Icon name="navigate" size={14} /> {t(isTracked ? 'myReportTrackingNow' : 'myReportTrackSos')}
+            </button>}
             {/* An SOS is cancelled through a reviewed request on the SOS sheet. */}
             {report.status === 'Pending' && report.report_type !== 'SOS' && <WithdrawButton t={t} onWithdraw={() => onWithdraw(report)} />}
           </div>}

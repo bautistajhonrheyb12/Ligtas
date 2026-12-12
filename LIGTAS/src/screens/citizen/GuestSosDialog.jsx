@@ -135,6 +135,7 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
   const attemptRef = useRef(0)
   const firstTryAtRef = useRef(null)
   const sentRef = useRef(false)
+  const attemptedRef = useRef(false)
   const markSent = (report, hadPosition) => {
     if (sentRef.current) return
     sentRef.current = true
@@ -169,6 +170,13 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
     const hadPosition = Boolean(where)
     try {
       await startSession()
+      if (token && !checkRef.current) {
+        setCheck('checking')
+        checkRef.current = recordGuestCheck(token).then(
+          (result) => { setCheck(result); return result },
+          () => { setCheck('unavailable'); return 'unavailable' },
+        )
+      }
       // The bot check's answer, if it comes quickly; never a reason to wait long.
       if (checkRef.current) await Promise.race([checkRef.current, wait(CHECK_WAIT_MS)])
       // A try with no answer may still have arrived: ask before sending again.
@@ -184,6 +192,7 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
       const coords = where ? `${where.source === 'pin' ? 'Pinned' : 'GPS'} ${where.latitude.toFixed(5)}, ${where.longitude.toFixed(5)}` : ''
       const location = (coords && place ? `${coords} · ${place}` : coords || place
         || (gpsState === 'failed' ? 'Location unknown: GPS unavailable. Call the person.' : 'Location not known yet: GPS still searching, added automatically.')).slice(0, 160)
+      attemptedRef.current = true
       const report = await submitGuestSos({
         emergency: STAFF_EMERGENCY[emergency],
         location,
@@ -202,6 +211,13 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
     } catch (error) {
       stopTimers()
       if (attemptRef.current !== attemptNumber || sentRef.current) return
+      if (attemptedRef.current && firstTryAtRef.current) {
+        const earlier = await findMyOpenSosSince(new Date(firstTryAtRef.current - CLOCK_SLACK_MS).toISOString()).catch(() => null)
+        if (earlier) {
+          markSent(earlier, earlier.latitude != null)
+          return
+        }
+      }
       if (isNetworkError(error) || isNetworkError(error?.cause)) {
         setPhase(navigator.onLine ? 'unconfirmed' : 'offline')
         return
@@ -211,9 +227,9 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
     }
   }
 
-  // Closing without sending ends a guest sign-in this form started.
+  // Closing before any submission attempt ends a guest sign-in this form started.
   const close = () => {
-    if (!sentRef.current && madeSessionRef.current) endGuestSession().catch(() => {})
+    if (!sentRef.current && !attemptedRef.current && madeSessionRef.current) endGuestSession().catch(() => {})
     onClose()
   }
   useEffect(() => {
@@ -231,8 +247,15 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
     <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
     <a class="guest-call-911" href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={16} /> {t('sosCall911')}</a>
   </div>
+  const leaveForAccount = (go) => () => {
+    if (!sentRef.current && !attemptedRef.current && madeSessionRef.current) {
+      endGuestSession().catch(() => {}).finally(go)
+    } else {
+      go?.()
+    }
+  }
   const accountLinks = <p class="guest-account-links">
-    {t('guestHaveAccount')} <button type="button" class="inline-link" onClick={onLogin}>{t('navLogin')}</button> · <button type="button" class="inline-link" onClick={onRegister}>{t('guestRegister')}</button>
+    {t('guestHaveAccount')} <button type="button" class="inline-link" onClick={leaveForAccount(onLogin)}>{t('navLogin')}</button> · <button type="button" class="inline-link" onClick={leaveForAccount(onRegister)}>{t('guestRegister')}</button>
   </p>
 
   return <div class="alert-modal-backdrop sos-backdrop" onClick={(event) => {
@@ -321,7 +344,12 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
           <textarea rows="2" maxLength="500" value={details} onInput={(event) => setDetails(event.currentTarget.value)} placeholder={t('sosNotePlaceholder')} />
         </label>
 
-        <Turnstile lang={lang} onToken={setToken} onTrouble={() => setCheck((current) => (current === 'waiting' || current === 'checking' ? 'trouble' : current))} />
+        <Turnstile
+          lang={lang}
+          onToken={setToken}
+          onExpired={() => { setToken(''); checkRef.current = null; setCheck('waiting') }}
+          onTrouble={() => setCheck((current) => (current === 'waiting' || current === 'checking' ? 'trouble' : current))}
+        />
         {check === 'trouble' && <p class="guest-sub" role="status">{t('guestCheckTrouble')}</p>}
 
         <label class={`guest-confirm${confirmed ? ' is-on' : ''}`}>

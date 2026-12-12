@@ -63,11 +63,17 @@ export function SosConversation({ messages = [], viewer = 'staff', canSend = tru
     if (await send('text', text)) setText('')
   }
   const shareLocation = async () => {
+    if (busy) return
+    setBusy(true)
+    setStatus(null)
     try {
       await onShareLocation?.()
-    } catch {
-      // The message still tells the responder; the live position follows when it can.
+    } catch (error) {
+      setStatus(isNetworkError(error) ? { key: 'chatOffline', isError: true } : { text: error.message, isError: true })
+      setBusy(false)
+      return
     }
+    setBusy(false)
     await send('location', t('chatLocationShared'))
   }
   const sendPhoto = async (event) => {

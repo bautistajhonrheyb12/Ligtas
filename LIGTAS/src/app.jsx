@@ -656,7 +656,7 @@ export function App() {
         } else goTo('#map/sos')
       }}
       onSignIn={() => goTo('#login')}
-      onOpenApp={() => goTo('')}
+      onOpenApp={() => goTo(hasGuestSessionRef.current ? '#map' : '')}
     />
   }
   if (isRestoring) return <main class="app-splash" aria-busy="true" aria-label={t('loadingApp')}><Logo /><span class="btn-spinner" aria-hidden="true" /></main>

@@ -25,12 +25,14 @@ function loadTurnstile() {
   return loading
 }
 
-export function Turnstile({ lang = 'en', onToken, onTrouble }) {
+export function Turnstile({ lang = 'en', onToken, onTrouble, onExpired }) {
   const boxRef = useRef(null)
   const onTokenRef = useRef(onToken)
   const onTroubleRef = useRef(onTrouble)
+  const onExpiredRef = useRef(onExpired)
   onTokenRef.current = onToken
   onTroubleRef.current = onTrouble
+  onExpiredRef.current = onExpired
 
   useEffect(() => {
     if (!turnstileSiteKey) return undefined
@@ -48,7 +50,13 @@ export function Turnstile({ lang = 'en', onToken, onTrouble }) {
           language: lang === 'tl' ? 'tl' : 'en',
           callback: (token) => onTokenRef.current?.(token),
           'error-callback': () => { onTroubleRef.current?.(); return true },
-          'expired-callback': () => onTroubleRef.current?.(),
+          'expired-callback': () => {
+            if (onExpiredRef.current) onExpiredRef.current()
+            else onTroubleRef.current?.()
+            if (widgetId !== null) {
+              try { window.turnstile?.reset(widgetId) } catch { /* ignore */ }
+            }
+          },
           'unsupported-callback': () => onTroubleRef.current?.(),
         })
       })

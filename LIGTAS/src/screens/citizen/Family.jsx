@@ -1,23 +1,13 @@
 import { useState } from 'preact/hooks'
 import { Icon, timeAgo } from '../../lib/ui.jsx'
+import { memberState } from '../../lib/familySafety.js'
 import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 import { createFamily, joinFamily, leaveFamily, removeFamilyMember, renewFamilyCode } from '../../lib/supabase.js'
 
 // Family safety: family members see each other's safety (Safe, Needs help,
 // SOS sent and how the rescue is going), never locations or reports.
 
-const SOS_STAGE = { Assigned: 'famSosAssigned', 'En route': 'famSosEnRoute', 'On scene': 'famSosOnScene', 'In progress': 'famSosInProgress' }
-
-// What to show for one family member: tone, words and since when.
-export function memberState(member, t) {
-  if (member.sos_status === 'Verified') {
-    return { tone: 'sos', icon: 'sos', label: t(SOS_STAGE[member.sos_stage] ?? 'famSosWaiting'), at: member.sos_at }
-  }
-  if (member.status === 'Need help') return { tone: 'help', icon: 'alert', label: t('famNeedsHelp'), at: member.status_at }
-  if (member.status === 'Safe') return { tone: 'safe', icon: 'check', label: t('famSafe'), at: member.status_at }
-  if (member.sos_status === 'Resolved') return { tone: 'resolved', icon: 'check', label: t('famSosResolved'), at: member.sos_at }
-  return { tone: 'none', icon: 'clock', label: t('famNoUpdate'), at: null }
-}
+export { memberState }
 
 function MemberRow({ member, t, lang, canRemove, onRemove }) {
   const state = memberState(member, t)

@@ -322,17 +322,31 @@ export function HouseholdEditor({ t, lang, members, profile, startAdding = false
 // The optional home pin and landmark.
 function HomeLocation({ t, household, onSaved, onToast }) {
   const hasPin = household?.home_latitude != null
+  const savedLandmark = household?.home_landmark?.trim() ?? ''
+  const hasHome = hasPin || Boolean(savedLandmark)
   const [isEditing, setIsEditing] = useState(false)
   const [position, setPosition] = useState(hasPin ? { latitude: household.home_latitude, longitude: household.home_longitude } : null)
   const [landmark, setLandmark] = useState(household?.home_landmark ?? '')
   const [note, setNote] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [isLocating, setIsLocating] = useState(false)
+  useEffect(() => {
+    if (isEditing) return
+    setPosition(household?.home_latitude != null ? { latitude: household.home_latitude, longitude: household.home_longitude } : null)
+    setLandmark(household?.home_landmark ?? '')
+  }, [household?.home_latitude, household?.home_longitude, household?.home_landmark, isEditing])
   // Opened: the map comes fully into view, clear of the page's sticky top bar.
   // Half under the bar, a tap on it would first scroll the page and the pin
   // would land away from the finger.
   const editRef = useRef(null)
   useEffect(() => { if (isEditing) editRef.current?.scrollIntoView({ block: 'nearest' }) }, [isEditing])
+
+  const cancelEdit = () => {
+    setPosition(hasPin ? { latitude: household.home_latitude, longitude: household.home_longitude } : null)
+    setLandmark(household?.home_landmark ?? '')
+    setNote('')
+    setIsEditing(false)
+  }
 
   const save = async (clear = false) => {
     setIsSaving(true)
@@ -366,15 +380,19 @@ function HomeLocation({ t, household, onSaved, onToast }) {
     }
   }
 
+  const summary = hasPin
+    ? (savedLandmark ? t('hhHomeSetWith', { landmark: savedLandmark }) : t('hhHomeSet'))
+    : (savedLandmark || t('hhHomeNone'))
+
   return <section class="prepare-card hh-home" id="household-home">
     <h2><Icon name="home" size={18} /> {t('hhHomeTitle')}</h2>
     <p class="prepare-note">{t('hhHomeNote')}</p>
     {!isEditing && <>
-      <p class={`hh-home-state${hasPin ? ' is-set' : ''}`}>
-        <Icon name={hasPin ? 'pin' : 'info'} size={15} />
-        {hasPin ? (household.home_landmark ? t('hhHomeSetWith', { landmark: household.home_landmark }) : t('hhHomeSet')) : t('hhHomeNone')}
+      <p class={`hh-home-state${hasHome ? ' is-set' : ''}`}>
+        <Icon name={hasHome ? 'pin' : 'info'} size={15} />
+        {summary}
       </p>
-      <button type="button" class="priority-add" onClick={() => setIsEditing(true)}><Icon name={hasPin ? 'edit' : 'pin'} size={16} /> {hasPin ? t('hhHomeChange') : t('hhHomeAdd')}</button>
+      <button type="button" class="priority-add" onClick={() => setIsEditing(true)}><Icon name={hasHome ? 'edit' : 'pin'} size={16} /> {hasHome ? t('hhHomeChange') : t('hhHomeAdd')}</button>
     </>}
     {isEditing && <div class="hh-home-edit" ref={editRef}>
       <p class="prepare-note">{t('hhHomeTap')}</p>
@@ -388,12 +406,12 @@ function HomeLocation({ t, household, onSaved, onToast }) {
       </label>
       {note && <p class="form-error" role="alert">{note}</p>}
       <div class="priority-form-actions">
-        <button type="button" class="priority-secondary" onClick={() => setIsEditing(false)} disabled={isSaving}>{t('cancel')}</button>
+        <button type="button" class="priority-secondary" onClick={cancelEdit} disabled={isSaving}>{t('cancel')}</button>
         <button type="button" class="priority-primary" onClick={() => save(false)} disabled={isSaving || (!position && !landmark.trim())}>
           {isSaving && <span class="btn-spinner" aria-hidden="true" />} {t('prioritySave')}
         </button>
       </div>
-      {hasPin && <button type="button" class="hh-inline-link is-danger" onClick={() => save(true)} disabled={isSaving}>{t('hhHomeRemove')}</button>}
+      {hasHome && <button type="button" class="hh-inline-link is-danger" onClick={() => save(true)} disabled={isSaving}>{t('hhHomeRemove')}</button>}
     </div>}
   </section>
 }

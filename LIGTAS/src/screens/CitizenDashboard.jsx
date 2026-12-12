@@ -193,8 +193,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const isOutsideArea = Boolean(userPosition) && !inServiceArea(userPosition.latitude, userPosition.longitude)
   // After an SOS, the phone keeps sharing where the person is with rescuers.
   const sosLive = useSosLiveShare({ reports: myReports, position: userPosition, isOnline })
+  // Selected open SOS ID (allows switching between multiple open third-party SOS calls).
+  const [selectedSosId, setSelectedSosId] = useState(null)
   // The rescuer coming to the person's open SOS (panel below and on the map).
-  const sosTracking = useSosTracking({ reports: myReports })
+  const sosTracking = useSosTracking({ reports: myReports, selectedId: selectedSosId })
   // One open SOS per person: pressing SOS again opens this one (SosDialog).
   const openSos = sosTracking.mode === 'waiting' || sosTracking.mode === 'tracking' ? sosTracking.report : null
   const openSosStep = openSos ? sosTracking.timeline.find((step) => step.current)?.key ?? null : null
@@ -408,31 +410,45 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // Saved reports go out when the connection returns, except old ones (more
   // than two hours): those wait in My reports for Send now or Delete.
   const heldToldRef = useRef(false)
+  const [flushingQueue, setFlushingQueue] = useState(false)
+  const flushingQueueRef = useRef(false)
   const flushQueue = async (only = null) => {
     const owner = myIdRef.current
-    if (!owner || !navigator.onLine) return
+    if (!owner) return
+    if (!navigator.onLine) {
+      if (only) pushToast(tr('loadErrorNetwork'), 'info')
+      return
+    }
+    if (flushingQueueRef.current) return
+    flushingQueueRef.current = true
+    setFlushingQueue(true)
     const submit = (report) => report.reportType === 'SOS'
       ? submitCitizenSos(report, owner)
       : submitIncidentReport({ ...report, expectedOwner: owner })
-    const { sent, failed, held, storageFailed } = await flushQueuedReports(submit, owner, { only })
-    if (myIdRef.current !== owner) return
-    setQueuedReports(getQueuedReports(owner))
-    if (sent > 0) {
-      pushToast(tr('queuedSent', { count: sent }), 'success')
-      loadMyReports()
-      getMyCheckin().then(setCheckin).catch(() => {})
-    } else if (only && !failed.length && !storageFailed) {
-      pushToast(tr('queuedStillWaiting'), 'info')
+    try {
+      const { sent, failed, held, storageFailed } = await flushQueuedReports(submit, owner, { only })
+      if (myIdRef.current !== owner) return
+      setQueuedReports(getQueuedReports(owner))
+      if (sent > 0) {
+        pushToast(tr('queuedSent', { count: sent }), 'success')
+        loadMyReports()
+        getMyCheckin().then(setCheckin).catch(() => {})
+      } else if (only && !failed.length && !storageFailed) {
+        pushToast(tr('queuedStillWaiting'), 'info')
+      }
+      if (storageFailed) pushToast(tr('queueStorageUpdateFailed'), 'urgent')
+      if (held > 0 && !heldToldRef.current) {
+        heldToldRef.current = true
+        pushToast(tr('queuedHeld', { count: held }), 'info')
+      }
+      failed.forEach(({ message }) => {
+        if (/account is suspended/i.test(message)) reloadStanding()
+        pushToast(tr('queuedFailed', { message }), 'urgent')
+      })
+    } finally {
+      flushingQueueRef.current = false
+      setFlushingQueue(false)
     }
-    if (storageFailed) pushToast(tr('queueStorageUpdateFailed'), 'urgent')
-    if (held > 0 && !heldToldRef.current) {
-      heldToldRef.current = true
-      pushToast(tr('queuedHeld', { count: held }), 'info')
-    }
-    failed.forEach(({ message }) => {
-      if (/account is suspended/i.test(message)) reloadStanding()
-      pushToast(tr('queuedFailed', { message }), 'urgent')
-    })
   }
   const deleteQueued = (report) => {
     try {
@@ -445,7 +461,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
 
   useEffect(() => {
     if (isGuest) {
-      setReportsLoading(false)
+      if (!guestSession) setReportsLoading(false)
       return undefined
     }
     currentUserId()
@@ -798,7 +814,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     sosKindRef.current = null
     sosUpdateRef.current = false
   }
-  else if (!sosKindRef.current) sosKindRef.current = isGuest && !openSos ? 'guest' : 'account'
+  else if (!sosKindRef.current && !(isGuest && guestSession && reportsLoading)) sosKindRef.current = isGuest && !openSos ? 'guest' : 'account'
   const sosDialogKind = sosKindRef.current
   const dialogOpenSos = openSos && (openSos.request_mode !== 'other' || sosUpdateRef.current) ? openSos : null
 
@@ -1091,7 +1107,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
 
         {isGuest && activeTab === 'hotlines' && <PreparePanel t={t} lang={lang} part="hotlines" />}
 
-        {!isGuest && activeTab === 'reports' && <MyReports t={t} lang={lang} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} onRetry={retryMyReports} onWithdraw={withdrawReport} onSendQueued={(report) => flushQueue(queuedReportId(report))} onDeleteQueued={deleteQueued} />}
+        {!isGuest && activeTab === 'reports' && <MyReports t={t} lang={lang} reports={myReports} queued={queuedReports} loading={reportsLoading} error={reportsError} isOnline={isOnline} flushingQueue={flushingQueue} selectedSosId={openSos?.id ?? null} onSelectSos={(report) => { setSelectedSosId(report.id); openSosCard() }} onRetry={retryMyReports} onWithdraw={withdrawReport} onSendQueued={(report) => flushQueue(queuedReportId(report))} onDeleteQueued={deleteQueued} />}
 
         {activeTab === 'prepare' && (isGuest
           ? <PreparePanel t={t} lang={lang} part="guides" />
@@ -1181,7 +1197,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         reloadMyReports()
       }}
     />}
-    {sosDialogKind === 'account' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={dialogOpenSos} openStep={dialogOpenSos ? openSosStep : null} ownerId={myId} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onClose={() => setDialog(null)} onSaved={() => setQueuedReports(getQueuedReports(myId))} onSent={(result, requestKey) => {
+    {sosDialogKind === 'account' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={dialogOpenSos} openStep={dialogOpenSos ? openSosStep : null} ownerId={myId} isGuest={isGuest} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onClose={() => setDialog(null)} onSaved={() => setQueuedReports(getQueuedReports(myId))} onSent={(result, requestKey) => {
       const queued = getQueuedReports(myId).find((report) => report.requestKey === requestKey)
       if (queued) deleteQueued(queued)
       if (result.mode === 'self') getMyCheckin().then(setCheckin).catch(() => {})
