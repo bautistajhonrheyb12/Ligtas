@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks'
-import { isNetworkError, updatePassword } from '../lib/supabase.js'
+import { isNetworkError, signOutOtherDevices, updatePassword } from '../lib/supabase.js'
 import { AuthBrand, Icon, PasswordChecklist, passwordProblem } from '../lib/ui.jsx'
 
 // Shown after someone opens the password reset link from their email.
@@ -12,12 +12,14 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
   const [isSaving, setIsSaving] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [isSaved, setIsSaved] = useState(false)
+  const [revokeWarning, setRevokeWarning] = useState('')
   const say = (message) => !message ? '' : message.key ? t(message.key) : message.text
 
   const submit = async (event) => {
     event.preventDefault()
     if (isSaving || isCancelling) return
     setError(null)
+    setRevokeWarning('')
     if (passwordProblem(password, lang)) {
       setError({ text: passwordProblem(password, lang) })
       return
@@ -29,6 +31,11 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
     setIsSaving(true)
     try {
       await updatePassword(password)
+      try {
+        await signOutOtherDevices()
+      } catch (revokeError) {
+        setRevokeWarning(revokeError.message)
+      }
       setIsSaved(true)
     } catch (saveError) {
       setError(isNetworkError(saveError) ? { key: 'loadErrorNetwork' } : { text: saveError.message })
@@ -57,7 +64,10 @@ export function ResetPasswordScreen({ onDone, onCancel, lang, setLang, t }) {
         <p class="auth-tagline">{isSaved ? t('passwordSavedText') : t('newPasswordText')}</p>
 
         {isSaved
-          ? <button type="button" class="login-button" onClick={onDone}>{t('continue')} →</button>
+          ? <>
+            {revokeWarning && <p class="form-error" role="status">{revokeWarning}</p>}
+            <button type="button" class="login-button" onClick={onDone}>{t('continue')} →</button>
+          </>
           : <form onSubmit={submit}>
             {error && <div class="form-error" role="alert" key={say(error)}>{say(error)}</div>}
             <label>

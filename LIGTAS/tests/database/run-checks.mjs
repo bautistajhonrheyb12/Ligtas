@@ -3644,6 +3644,141 @@ if (process.env.ONLY !== 'old') {
   `)
   check('zero internal SECURITY DEFINER helpers executable by anon or authenticated', badInternal.n === 0, JSON.stringify(badInternal))
 }
+{
+  startSection('Audit Phase 2: Auth, session revocation, staff & integrity (AUD-03, AUD-21, AUD-37, AUD-38, AUD-39)')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  globalThis.requestHeaders = {}
+  ids.p2cit = '60606060-0000-4000-8000-0000000000c1'
+  ids.p2cit2 = '60606060-0000-4000-8000-0000000000c2'
+  ids.p2res1 = '60606060-0000-4000-8000-0000000000b1'
+  ids.p2res2 = '60606060-0000-4000-8000-0000000000b2'
+  ids.p2adm2 = '60606060-0000-4000-8000-0000000000a2'
+  ids.p2gst = '60606060-0000-4000-8000-0000000000d1'
+  await db.exec(`reset role;
+    insert into auth.users (id, raw_user_meta_data, is_anonymous) values
+      ('${ids.p2cit}', '{"display_name":"Phase2 Citizen","barangay":"Poblacion"}', false),
+      ('${ids.p2cit2}', '{"display_name":"Phase2 Citizen Two","barangay":"Poblacion"}', false),
+      ('${ids.p2res1}', '{"display_name":"Phase2 Team One"}', false),
+      ('${ids.p2res2}', '{"display_name":"Phase2 Team Two"}', false),
+      ('${ids.p2adm2}', '{"display_name":"Phase2 Admin Two"}', false),
+      ('${ids.p2gst}', '{}', true);
+    insert into auth.sessions (id, user_id) values
+      ('${sessionOf('p2cit')}', '${ids.p2cit}'),
+      ('${sessionOf('p2cit2')}', '${ids.p2cit2}'),
+      ('${sessionOf('p2res1')}', '${ids.p2res1}'),
+      ('${sessionOf('p2res2')}', '${ids.p2res2}'),
+      ('${sessionOf('p2adm2')}', '${ids.p2adm2}'),
+      ('${sessionOf('p2gst')}', '${ids.p2gst}');
+    update public.profiles set role = 'rescuer', display_name = 'Phase2 Team One' where id = '${ids.p2res1}';
+    update public.profiles set role = 'rescuer', display_name = 'Phase2 Team Two' where id = '${ids.p2res2}';
+    update public.profiles set role = 'admin', display_name = 'Phase2 Admin Two' where id = '${ids.p2adm2}';`)
+
+  // 1. AUD-03: Revoked sessions (old-session) lose access to all 7 tables and 4 RPCs, while live sessions succeed.
+  await expectOk('p2cit gives priority consent', 'p2cit', 'select public.give_priority_consent()')
+  await expectOk('p2cit adds priority member', 'p2cit', `insert into public.priority_members (category, full_name) values ('pwd', 'Ana')`)
+  await expectOk('p2cit saves household', 'p2cit', `insert into public.households (home_landmark) values ('Near plaza')`)
+  await expectOk('p2cit adds emergency contact', 'p2cit', `insert into public.emergency_contacts (owner_id, name, phone, sms_opt_in) values (auth.uid(), 'Mom', '09171234560', true)`)
+  const famCode = (await expectOk('p2cit creates family', 'p2cit', 'select public.create_family() as code')).rows[0].code
+  await expectOk('p2cit2 joins family', 'p2cit2', 'select public.join_family($1)', [famCode])
+  await expectOk('p2cit saves push subscription', 'p2cit', `select public.save_push_subscription('https://fcm.googleapis.com/fcm/send/p2test', $1, $2, 'en')`, ['B' + 'x'.repeat(86), 'a'.repeat(22)])
+  await db.exec(`reset role;
+    insert into public.sms_outbox (idempotency_key, owner_id, recipient, recipient_kind, kind, body, mode, status)
+    values ('p2-outbox-key', '${ids.p2cit}', '+639171234560', 'contact', 'sos_created', 'Test message', 'mock', 'queued');
+    insert into public.map_points (name, point_type, severity, latitude, longitude)
+    values ('P2 Creek', 'Danger zone', 'High', 14.82, 120.96);`)
+
+  check('live session reads priority_members', (await as('p2cit', 'select id from public.priority_members')).rows.length >= 1)
+  check('revoked session reads zero priority_members', (await as('p2cit:old-session', 'select id from public.priority_members')).rows.length === 0)
+  await expectError('revoked session cannot update priority_members', 'p2cit:old-session', `insert into public.priority_members (category, full_name) values ('senior', 'Blocked')`)
+  check('live session reads households', (await as('p2cit', 'select owner_id from public.households')).rows.length === 1)
+  check('revoked session reads zero households', (await as('p2cit:old-session', 'select owner_id from public.households')).rows.length === 0)
+  const updHouse = await as('p2cit:old-session', `update public.households set home_landmark = 'Tampered' where owner_id = auth.uid() returning owner_id`)
+  check('revoked session cannot update households', updHouse.rows.length === 0 && (await one(`select home_landmark from public.households where owner_id = '${ids.p2cit}'`)).home_landmark === 'Near plaza')
+  check('live session reads emergency_contacts', (await as('p2cit', 'select id from public.emergency_contacts')).rows.length === 1)
+  check('revoked session reads zero emergency_contacts', (await as('p2cit:old-session', 'select id from public.emergency_contacts')).rows.length === 0)
+  await expectError('revoked session cannot add emergency_contacts', 'p2cit:old-session', `insert into public.emergency_contacts (owner_id, name, phone) values (auth.uid(), 'Bad', '09171234561')`)
+  check('live session reads sms_outbox', (await as('p2cit', 'select id from public.sms_outbox')).rows.length >= 1)
+  check('revoked session reads zero sms_outbox', (await as('p2cit:old-session', 'select id from public.sms_outbox')).rows.length === 0)
+  check('live session reads evacuation_centers', (await as('p2cit', 'select id from public.evacuation_centers limit 1')).rows.length === 1)
+  check('revoked session reads zero evacuation_centers', (await as('p2cit:old-session', 'select id from public.evacuation_centers')).rows.length === 0)
+  check('live session reads map_points', (await as('p2cit', 'select id from public.map_points')).rows.length >= 1)
+  check('revoked session reads zero map_points', (await as('p2cit:old-session', 'select id from public.map_points')).rows.length === 0)
+  check('live session reads trust_settings', (await as('p2cit', 'select id from public.trust_settings')).rows.length >= 1)
+  check('revoked session reads zero trust_settings', (await as('p2cit:old-session', 'select id from public.trust_settings')).rows.length === 0)
+  await expectError('revoked session rejected by clear_priority_information', 'p2cit:old-session', 'select public.clear_priority_information()')
+  await expectError('revoked session rejected by leave_family', 'p2cit:old-session', 'select public.leave_family()')
+  await expectError('revoked session rejected by accept_terms', 'p2cit:old-session', `select public.accept_terms('2026-11-17')`)
+  await expectError('revoked session rejected by remove_push_subscription', 'p2cit:old-session', `select public.remove_push_subscription('https://fcm.googleapis.com/fcm/send/p2test')`)
+  check('live session still in family after blocked leave_family', (await as('p2cit', 'select public.my_family() as f')).rows[0]?.f !== null)
+  await expectOk('live session executes remove_push_subscription', 'p2cit', `select public.remove_push_subscription('https://fcm.googleapis.com/fcm/send/p2test')`)
+  await expectOk('live session executes accept_terms', 'p2cit', `select public.accept_terms('2026-11-17')`)
+  await expectOk('live session executes leave_family', 'p2cit2', 'select public.leave_family()')
+
+  // 2. AUD-21: Staff Google/OAuth AMR rejected in current_user_role(), password allowed, citizen Google allowed.
+  const asWithAmr = async (who, amr) => {
+    const [name, mode] = who.split(':')
+    const aal = mode === 'password-only' ? 'aal1' : 'aal2'
+    const claims = JSON.stringify({ sub: ids[name], aal, session_id: sessionOf(name), amr })
+    await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${ids[name]}', false); select set_config('request.jwt.claims', '${claims}', false); set role authenticated;`)
+    try { return (await db.query('select public.current_user_role() as role')).rows[0].role }
+    finally { await db.exec('reset role;') }
+  }
+  check('rescuer JWT with id_token amr rejected (role = null)', (await asWithAmr('p2res1', [{ method: 'id_token' }])) === null)
+  check('admin JWT with oauth amr rejected (role = null)', (await asWithAmr('admin', [{ method: 'oauth' }])) === null)
+  check('rescuer JWT with password amr allowed', (await asWithAmr('p2res1', [{ method: 'password' }])) === 'rescuer')
+  check('admin JWT with password+totp amr allowed', (await asWithAmr('admin', [{ method: 'password' }, { method: 'totp' }])) === 'admin')
+  check('citizen JWT with id_token amr still allowed', (await asWithAmr('p2cit', [{ method: 'id_token' }])) === 'citizen')
+
+  // 3. AUD-37: Admin cannot restrict self or another admin; suspending rescuer cleans up operational state.
+  await expectError('admin cannot suspend self', 'admin', `select public.set_account_restriction($1, 'suspended', null, 'Self test')`, [ids.admin])
+  await expectError('admin cannot suspend another admin', 'admin', `select public.set_account_restriction($1, 'suspended', null, 'Peer admin')`, [ids.p2adm2])
+  await expectError('admin cannot clear/restrict another admin', 'admin', `select public.set_account_restriction($1, 'warning', null, 'Peer warn')`, [ids.p2adm2])
+  const p2Sos = (await expectOk('p2cit creates SOS for p2res1', 'p2cit',
+    `select public.submit_citizen_sos('60606060-1111-4000-8000-000000000001', auth.uid(), 'self', 'Poblacion', 'Stuck') as r`)).rows[0].r
+  await expectOk('p2res1 claims SOS', 'p2res1', `select public.claim_incident_report($1)`, [p2Sos.id])
+  await expectOk('p2res1 sets rescuer availability', 'p2res1', `insert into public.rescuer_status (rescuer_id, availability) values (auth.uid(), 'Responding')`)
+  await expectOk('p2res1 shares rescuer location', 'p2res1', `insert into public.rescuer_locations (rescuer_id, latitude, longitude) values (auth.uid(), 14.819, 120.960)`)
+  const p2Evac = (await expectOk('admin starts evacuation assigned to p2res1', 'admin',
+    `select public.start_household_evacuation($1, $2) as id`, [ids.p2cit, ids.p2res1])).rows[0].id
+  await expectOk('admin suspends p2res1', 'admin',
+    `select public.set_account_restriction($1, 'suspended', null, 'Safety audit suspension')`, [ids.p2res1])
+  check('suspended p2res1 SOS released', (await one(`select assigned_to from public.incident_reports where id = '${p2Sos.id}'`)).assigned_to === null)
+  check('suspended p2res1 rescuer_status cleared', (await one(`select count(*)::int as n from public.rescuer_status where rescuer_id = '${ids.p2res1}'`)).n === 0)
+  check('suspended p2res1 rescuer_locations cleared', (await one(`select count(*)::int as n from public.rescuer_locations where rescuer_id = '${ids.p2res1}'`)).n === 0)
+  const p2EvacAfterSusp = await one(`select assigned_to, stage from public.household_evacuations where id = '${p2Evac}'`)
+  check('suspended p2res1 evacuation unassigned to needs_assistance', p2EvacAfterSusp.assigned_to === null && p2EvacAfterSusp.stage === 'needs_assistance', JSON.stringify(p2EvacAfterSusp))
+  check('suspended p2res1 auth sessions deleted', (await one(`select count(*)::int as n from auth.sessions where user_id = '${ids.p2res1}'`)).n === 0)
+
+  // 4. AUD-38: deactivate_rescuer clears rescuer_status & open household_evacuations, and keeps history reviewable.
+  await expectOk('p2res2 claims SOS', 'p2res2', `select public.claim_incident_report($1)`, [p2Sos.id])
+  await expectOk('p2res2 closes SOS as False alarm with reason', 'p2res2',
+    `select public.resolve_rescuer_incident($1, 'No incident found at pin', 'False alarm')`, [p2Sos.id])
+  await expectOk('p2res2 sets rescuer_status', 'p2res2', `insert into public.rescuer_status (rescuer_id, availability) values (auth.uid(), 'Available')`)
+  await expectOk('admin assigns p2Evac to p2res2', 'admin',
+    `select public.update_household_evacuation($1, 'assigned', $2)`, [p2Evac, ids.p2res2])
+  await expectOk('admin deactivates p2res2', 'admin', `select public.deactivate_rescuer($1)`, [ids.p2res2])
+  check('deactivated p2res2 rescuer_status cleared', (await one(`select count(*)::int as n from public.rescuer_status where rescuer_id = '${ids.p2res2}'`)).n === 0)
+  const p2EvacAfterDeact = await one(`select assigned_to, stage from public.household_evacuations where id = '${p2Evac}'`)
+  check('deactivated p2res2 evacuation unassigned to needs_assistance', p2EvacAfterDeact.assigned_to === null && p2EvacAfterDeact.stage === 'needs_assistance', JSON.stringify(p2EvacAfterDeact))
+  const reviewRows = (await expectOk('admin lists rescuer actions', 'admin', `select json_agg(a) as rows from public.get_rescuer_actions(30) a`)).rows[0].rows ?? []
+  check('deactivated p2res2 prior SOS closure remains reviewable in get_rescuer_actions',
+    reviewRows.some((r) => r.report_id === p2Sos.id && r.rescuer_id === ids.p2res2), JSON.stringify(reviewRows.map((r) => r.report_id)))
+
+  // 5. AUD-39: forged resolution_outcome cleared on INSERT and security_flags flood capped at 10.
+  const citForged = (await expectOk('citizen insert with forged resolution_outcome clears it', 'p2cit',
+    `insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority, resolution_outcome) values (auth.uid(), 'Flooding', 'Poblacion', 'Water', 'Pending', 'Normal', 'False alarm') returning resolution_outcome`)).rows[0]
+  check('citizen forged resolution_outcome stored as null', citForged?.resolution_outcome === null, JSON.stringify(citForged))
+  const gstForged = (await expectOk('guest SOS with forged resolution_outcome clears it', 'p2gst',
+    `insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority, resolution_outcome) values (auth.uid(), 'SOS', 'Poblacion', 'Emergency help', 'Verified', 'Critical', 'Rescued') returning resolution_outcome`)).rows[0]
+  check('guest forged resolution_outcome stored as null', gstForged?.resolution_outcome === null, JSON.stringify(gstForged))
+  await db.exec(`reset role; delete from public.security_flags where user_id = '${ids.p2cit}';`)
+  for (let i = 0; i < 14; i += 1) {
+    const out = await as('p2cit', `insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority, latitude, longitude, location_source) values (auth.uid(), 'Flooding', 'Outside', 'Flood', 'Pending', 'Normal', 14.5995, 120.9842, 'gps') returning id`)
+    if (out.rows.length !== 0) fail(`out-of-area ordinary report #${i + 1} should be dropped`)
+  }
+  const flagCount = (await one(`select count(*)::int as n from public.security_flags where user_id = '${ids.p2cit}'`)).n
+  check('dropped out-of-area reports still dropped but security_flags capped at 10 per 10 min', flagCount === 10, `count=${flagCount}`)
+}
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)
 const total = sections.reduce((sum, s) => sum + s.ok, 0)

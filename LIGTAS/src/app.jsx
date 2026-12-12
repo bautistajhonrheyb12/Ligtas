@@ -397,6 +397,7 @@ export function App() {
       // hotlines and offline reports stay usable. Admins need a connection.
       const user = data?.session?.user ?? (offlineUserId || isNetworkError(error) ? savedSignInUser() : null)
       if (!user) {
+        setIsRecoveringPassword(false)
         if (error) showRestoreError(message('errRestoreSession', { message: error.message }))
         return
       }
@@ -627,8 +628,8 @@ export function App() {
     window.history.replaceState(null, '', window.location.pathname)
     setLegalDoc(null)
   }
-  if (isRecoveringPassword) return <main class="site auth-site"><ResetPasswordScreen lang={lang} setLang={setLang} t={t} onDone={() => setIsRecoveringPassword(false)} onCancel={cancelAuthStep} /></main>
   if (twoStep) return <main class="site auth-site"><TwoStepScreen lang={lang} setLang={setLang} t={t} mode={twoStep} onVerified={() => completeSignIn('admin', accountRef.current)} onCancel={cancelAuthStep} /></main>
+  if (isRecoveringPassword && !isRestoring) return <main class="site auth-site"><ResetPasswordScreen lang={lang} setLang={setLang} t={t} onDone={() => setIsRecoveringPassword(false)} onCancel={cancelAuthStep} /></main>
   if (legalDoc) {
     if (legalPage.Page) return <main class="site legal-site"><legalPage.Page doc={legalDoc} onBack={leaveLegal} /></main>
     return <main class="app-splash" aria-busy={!legalPage.error} aria-label={t('loadingApp')}>
