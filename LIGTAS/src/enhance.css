@@ -203,7 +203,12 @@ textarea:focus-visible {
 /* ---------------------------------------------------------------
    Rescuer: call details on the field map (screens/rescuer/CallSheet.jsx)
    --------------------------------------------------------------- */
+/* Isolate Leaflet panes (400–1000) and in-map overlays (1100–1150) inside
+   non-fullscreen staff maps (both Admin and Rescuer) so they never cover
+   sticky headers, dropdowns or navigation bars. */
 .ops-map-frame { position: relative; }
+.ops-map-frame:not(.is-fullscreen) { z-index: 0; isolation: isolate; }
+.ops-map-frame .real-map { position: relative; z-index: 0; isolation: isolate; }
 .rx-call-sheet {
   position: absolute;
   /* Above the map's zoom buttons. */

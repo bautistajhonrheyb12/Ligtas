@@ -23,7 +23,8 @@
 .rx-header {
   position: sticky;
   top: 0;
-  z-index: 50;
+  /* Above isolated maps and in-map overlays (1150), below admin nav (1200) and modals (1270). */
+  z-index: 1180;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -32,7 +33,7 @@
   border-bottom: 1px solid var(--ui-border-line);
   background: rgb(var(--gray-100-bg) / 0.92);
   backdrop-filter: blur(12px);
-  animation: ligtas-fade .4s ease both;
+  animation: ligtas-fade .4s ease backwards;
 }
 .rx-brand {
   display: flex;
@@ -619,24 +620,30 @@ button.rx-duty.is-sharing i::after { animation: ligtas-ping 2.2s var(--ease-out)
   text-align: center;
 }
 .rx-inbox {
-  position: absolute;
-  z-index: 70;
-  top: calc(100% + 8px);
-  right: -48px;
+  /* Portaled to document.body (Notifications.jsx), so keep the rescuer accents local. */
+  --rx-accent-text: rgb(var(--orange-60-text));
+  --rx-accent-bg: rgb(var(--orange-60-bg));
+  position: fixed;
+  /* Above Leaflet controls (1000), call sheets (1100), open map legends (1150) and headers (1180);
+     below full-screen maps (1250), modals (1270) and profile (1300). */
+  z-index: 1220;
+  top: 64px;
+  right: 12px;
   display: grid;
   width: min(380px, calc(100vw - 24px));
-  max-height: min(70vh, 560px);
+  max-height: min(70dvh, 560px);
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--ui-border-line);
   border-radius: 18px;
+  color: var(--ui-ink-text);
   background: rgb(var(--gray-100-bg));
-  box-shadow: 0 18px 40px rgb(var(--green-32) / 0.18);
+  box-shadow: 0 18px 40px rgb(var(--green-32) / 0.22);
   animation: ligtas-rise .22s var(--ease-out) backwards;
 }
 .rx-inbox-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--ui-border-line); }
 .rx-inbox-head strong { font: 800 15px Manrope, sans-serif; }
-.rx-inbox-list { display: grid; margin: 0; padding: 6px; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
+.rx-inbox-list { display: grid; min-height: 0; margin: 0; padding: 6px; overflow-y: auto; -webkit-overflow-scrolling: touch; list-style: none; overscroll-behavior: contain; }
 .rx-inbox-item {
   display: grid;
   width: 100%;

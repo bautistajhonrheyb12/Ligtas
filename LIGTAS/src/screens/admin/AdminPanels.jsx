@@ -22,6 +22,7 @@ import {
   locationStatusOf,
 } from '../../lib/centers.js'
 import { AlertPhoto, AlertPhotoField, AlertTypeField, ExpiryField, alertTypeProblem, expiryFor } from '../../components/AlertFields.jsx'
+import { ALERT_AUDIENCES, DEFAULT_ALERT_AUDIENCE, resolveAlertTargetRoles, toggleAlertAudience } from '../../lib/alertAudience.js'
 import { availabilityLabel, availabilityOf, responseStepLabel } from '../../lib/rescue.js'
 import { TEAM_STATUSES, teamStatus } from '../../lib/teamStatus.js'
 import { ConfirmAction, useConfirm } from '../../components/ConfirmDialog.jsx'
@@ -449,7 +450,7 @@ export function TeamsPanel({ staff, locations, statuses = [], reports, backups =
 const SEVERITIES = ['Low', 'Moderate', 'High']
 const SEVERITY_KEYS = { Low: 'sevLow', Moderate: 'sevModerate', High: 'sevHigh' }
 // Audience choices; their wording is in adAudience.
-const AUDIENCES = ['All users', 'Citizens', 'Rescuers']
+const AUDIENCES = ALERT_AUDIENCES
 
 // Who an alert was sent to, in words.
 function audienceText(roles, lang) {
@@ -531,7 +532,7 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [type, setType] = useState('Flood')
   const [typeOther, setTypeOther] = useState('')
   const [severity, setSeverity] = useState('High')
-  const [audience, setAudience] = useState(['Citizens', 'Rescuers'])
+  const [audience, setAudience] = useState(DEFAULT_ALERT_AUDIENCE)
   // Where: '' (not chosen yet), 'all' (the whole town: sent with no barangay
   // list, which also reaches residents who have not set a barangay) or 'some'
   // (only the barangays chosen from the 24-barangay inventory).
@@ -545,7 +546,10 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const toggleAudience = (value) => setAudience((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value])
+  const toggleAudience = (value) => {
+    setAudience((current) => toggleAlertAudience(current, value))
+    setError('')
+  }
   const toggleBarangay = (name) => {
     const next = barangays.includes(name) ? barangays.filter((item) => item !== name) : [...barangays, name]
     setBarangays(next)
@@ -561,9 +565,7 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const submit = async (event) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const targetRoles = audience.includes('All users')
-      ? ['citizen', 'rescuer', 'admin']
-      : [...(audience.includes('Citizens') ? ['citizen'] : []), ...(audience.includes('Rescuers') ? ['rescuer'] : [])]
+    const targetRoles = resolveAlertTargetRoles(audience)
     const typeProblem = alertTypeProblem(type, typeOther, lang)
     // Worked out again at the moment of sending, so a time chosen a while ago
     // is checked against the current time.

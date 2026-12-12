@@ -1650,6 +1650,7 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
     }
   }
   const removePhoto = () => (photoPath ? requireClient().storage.from(ALERT_PHOTO_BUCKET).remove([photoPath]).catch(() => {}) : null)
+  const uniqueTargetRoles = [...new Set(Array.isArray(targetRoles) ? targetRoles : [])]
   const row = {
     created_by: userId,
     alert_type: alertType,
@@ -1657,7 +1658,7 @@ export async function publishAlert({ alertType, alertTypeOther = null, severity,
     title,
     message,
     location,
-    target_roles: targetRoles,
+    target_roles: uniqueTargetRoles,
     barangays: barangays?.length ? barangays : null,
     expires_at: expiresAt,
   }

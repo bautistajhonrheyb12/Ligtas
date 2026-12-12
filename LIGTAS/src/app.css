@@ -969,6 +969,7 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
   justify-content: space-between;
   align-items: end;
 }
+.ops-heading > div { min-width: 0; }
 
 .ops-eyebrow {
   display: block;
@@ -1761,6 +1762,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .admin-ui {
+  overflow-x: clip;
   color: var(--ui-ink-text);
   background: rgb(var(--gray-96-bg));
 }

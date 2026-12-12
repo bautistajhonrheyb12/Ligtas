@@ -26,4 +26,9 @@ function contactCards() {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [preact(), contactCards()],
+  // Keep standard max-width/min-width media queries in production CSS so older
+  // Android OEM browsers and mobile WebViews never drop responsive rules.
+  build: {
+    cssTarget: ['chrome90', 'safari15', 'firefox90'],
+  },
 })

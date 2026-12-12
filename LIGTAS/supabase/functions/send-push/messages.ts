@@ -388,7 +388,8 @@ export function alertNotices(alert: AlertRow, now = Date.now()): Notice[] {
     ttl,
     urgency: isHigh ? 'high' : 'normal',
   })
-  return [{ roles: alert.target_roles, barangays: alert.barangays, skip: alert.created_by, message }]
+  const roles = [...new Set(alert.target_roles ?? [])]
+  return [{ roles, barangays: alert.barangays, skip: alert.created_by, message }]
 }
 
 export function testNotice(userId: string): Notice {
