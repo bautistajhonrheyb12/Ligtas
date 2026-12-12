@@ -55,6 +55,7 @@ import {
   MapFullscreenButton,
   ToastStack,
   directionsUrl,
+  getCurrentPosition,
   isCurrentAlert,
   playAlertChime,
   reportTypeLabel,
@@ -341,13 +342,20 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   const [sharedPosition, setSharedPosition] = useState(null)
   // Shown on the map at all times; uploading it to operations is separate (on duty).
   const livePosition = useLivePosition()
+  const livePositionRef = useRef(null)
+  livePositionRef.current = livePosition.position
+  const sharedPositionRef = useRef(null)
+  sharedPositionRef.current = sharedPosition
   const myPosition = (isSharingLocation && sharedPosition) || livePosition.position
   const integrity = useReportIntegrity(reports)
   const watchIdRef = useRef(null)
   const lastSharedRef = useRef(0)
-  // Whether sharing was switched on by "I'm on the way" on an SOS (not by the
-  // rescuer): it then stops by itself when they are no longer on an open SOS.
+  // Whether sharing was switched on automatically for an assigned SOS (not by
+  // the rescuer): it stops by itself when they are no longer on an open SOS.
   const autoSharedRef = useRef(false)
+  // SOS IDs for which automatic location sharing has already been initiated,
+  // so a manual stop by the rescuer is respected while new assignments auto-share.
+  const autoShareAttemptedRef = useRef(new Set())
   const rescuerNavRef = useTabIndicator(activeTab)
   useWakeLock(isSharingLocation)
   // Keeps this phone's notifications (if turned on) linked to this sign-in.
@@ -589,42 +597,120 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     }
   }, [])
 
-  // auto: switched on by "I'm on the way" on an SOS (SOS tracking), so the
-  // messages say why.
-  const startSharing = ({ auto = false } = {}) => {
+  const isValidCoords = (coords) => Boolean(coords)
+    && Number.isFinite(coords.latitude)
+    && Number.isFinite(coords.longitude)
+    && Math.abs(coords.latitude) <= 90
+    && Math.abs(coords.longitude) <= 180
+    && !(coords.latitude === 0 && coords.longitude === 0)
+
+  const recentLocalCoords = () => {
+    const candidates = [sharedPositionRef.current, livePositionRef.current]
+      .filter((item) => isValidCoords(item) && (!item.at || Date.now() - item.at < 2 * 60 * 1000))
+    return candidates[0] ?? null
+  }
+
+  // Immediately upload the freshest valid position when assigned to an SOS so
+  // the citizen sees the rescuer promptly instead of waiting for the next poll.
+  const flushLocationNow = () => {
+    const cached = recentLocalCoords()
+    if (cached) {
+      lastSharedRef.current = Date.now()
+      shareRescuerLocation(cached).catch(() => {})
+      return true
+    }
+    if (!navigator.geolocation) return false
+    getCurrentPosition().then((coords) => {
+      if (!isValidCoords(coords)) return
+      setSharedPosition(coords)
+      lastSharedRef.current = Date.now()
+      shareRescuerLocation(coords).catch(() => {})
+    }).catch(() => {})
+    return false
+  }
+
+  // auto: switched on automatically when assigned to or heading to an SOS, so
+  // the citizen sees live rescuer movement right away.
+  const startSharing = ({ auto = false, forceUpload = false } = {}) => {
     if (!navigator.geolocation) {
       pushToast(tr(auto ? 'rxAutoShareFailed' : 'rxCannotShare'), 'urgent')
       return
     }
+    if (watchIdRef.current != null) {
+      navigator.geolocation.clearWatch(watchIdRef.current)
+      watchIdRef.current = null
+    }
     setIsSharingLocation(true)
     autoSharedRef.current = auto
     let announced = false
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (position) => {
-        const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy }
-        setSharedPosition(coords)
-        if (auto && !announced) {
-          announced = true
-          pushToast(tr('rxAutoShareOn'), 'info')
-        }
-        // Upload at most every 5 seconds on the way to an SOS (the person is
-        // watching), otherwise every 20 seconds to save battery and data.
-        if (Date.now() - lastSharedRef.current >= (onOpenSosRef.current ? SOS_SHARE_MS : SHARE_MS)) {
-          lastSharedRef.current = Date.now()
-          shareRescuerLocation(coords).catch((error) => pushToast(error.message, 'urgent'))
-        }
-      },
-      (error) => {
-        // Only a refused permission ends sharing. A lost signal or a slow fix
-        // (codes 2 and 3) is brief in the field: the watch keeps going.
-        if (error?.code !== 1) return
-        if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
-        watchIdRef.current = null
-        pushToast(tr(auto ? 'rxAutoShareFailed' : 'rxNoLocation'), 'urgent')
-        setIsSharingLocation(false)
-      },
-      { enableHighAccuracy: true, maximumAge: 5000 },
-    )
+    let receivedWatchFix = false
+    let highAccuracy = true
+
+    const announceAuto = () => {
+      if (auto && !announced) {
+        announced = true
+        pushToast(tr('rxAutoShareOn'), 'info')
+      }
+    }
+
+    // Upload an already-available live GPS fix right away instead of waiting
+    // for a cold watchPosition lock.
+    const cached = recentLocalCoords()
+    if (cached) {
+      setSharedPosition(cached)
+      announceAuto()
+      lastSharedRef.current = Date.now()
+      shareRescuerLocation(cached).catch((error) => pushToast(error.message, 'urgent'))
+    } else if (forceUpload) {
+      lastSharedRef.current = 0
+    }
+
+    const startWatch = () => {
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        (position) => {
+          const coords = {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracy: position.coords.accuracy,
+            at: Date.now(),
+          }
+          if (!isValidCoords(coords)) return
+          const firstFix = !receivedWatchFix
+          receivedWatchFix = true
+          setSharedPosition(coords)
+          announceAuto()
+          // Upload the first fresh fix right away; thereafter at most every 5 s
+          // while on an open SOS, or every 20 s otherwise.
+          const minInterval = onOpenSosRef.current || auto ? SOS_SHARE_MS : SHARE_MS
+          if ((firstFix && !cached) || Date.now() - lastSharedRef.current >= minInterval) {
+            lastSharedRef.current = Date.now()
+            shareRescuerLocation(coords).catch((error) => pushToast(error.message, 'urgent'))
+          }
+        },
+        (error) => {
+          if (error?.code === 1) {
+            if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
+            watchIdRef.current = null
+            pushToast(tr(auto ? 'rxAutoShareFailed' : 'rxNoLocation'), 'urgent')
+            setIsSharingLocation(false)
+            return
+          }
+          // High-accuracy GPS can time out indoors or on desktop: fall back to
+          // network positioning once so sharing does not stall indefinitely.
+          if (highAccuracy && !receivedWatchFix) {
+            highAccuracy = false
+            if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
+            watchIdRef.current = null
+            startWatch()
+          }
+        },
+        highAccuracy
+          ? { enableHighAccuracy: true, maximumAge: 5000, timeout: 12000 }
+          : { enableHighAccuracy: false, maximumAge: 15000, timeout: 15000 },
+      )
+    }
+
+    startWatch()
   }
 
   const toggleLocationSharing = async () => {
@@ -637,21 +723,54 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       pushToast(tr('rxSharingStopped'), 'info')
       return
     }
-    startSharing()
+    startSharing({ forceUpload: true })
   }
 
-  // Going to an SOS turns sharing on, so the person can see help coming. The
-  // stage is saved first and never waits for this.
+  // Assigning or going to an SOS turns sharing on immediately (or flushes the
+  // latest fix if already sharing), so the citizen sees help right away.
   const shareForSos = (report) => {
-    if (report.report_type === 'SOS' && !isSharingLocation && watchIdRef.current == null) startSharing({ auto: true })
+    if (report?.report_type !== 'SOS') return
+    if (report.id) autoShareAttemptedRef.current.add(report.id)
+    if (!isSharingLocation && watchIdRef.current == null) startSharing({ auto: true, forceUpload: true })
+    else flushLocationNow()
   }
 
   // While sharing and on an open SOS: a fresh position at least every 30 s,
   // even standing still. A new fix is asked for, so an old one never looks live.
   const backupsOf = (reportId) => backupRows.filter((row) => row.report_id === reportId)
   const myBackupOn = (report) => (myId && report.report_type === 'SOS' && report.status === 'Verified' ? backupRows.find((row) => row.report_id === report.id && row.rescuer_id === myId) ?? null : null)
-  const onOpenSos = reports.some((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && (report.assigned_to === myId || myBackupOn(report)))
+  const myOpenSosList = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified' && myId && (report.assigned_to === myId || myBackupOn(report)))
+  const myOpenSosKey = myOpenSosList.map((report) => report.id).sort().join(',')
+  const onOpenSos = myOpenSosList.length > 0
   onOpenSosRef.current = onOpenSos
+
+  // If useLivePosition acquires a fresh GPS fix while we are actively sharing
+  // on an open SOS and watchPosition has not uploaded yet (or is due), upload
+  // it immediately so the citizen does not wait on a cold watcher lock.
+  useEffect(() => {
+    const fix = livePosition.position
+    if (!isSharingLocation || !onOpenSos || !isValidCoords(fix)) return
+    if (Date.now() - lastSharedRef.current < SOS_SHARE_MS) return
+    setSharedPosition(fix)
+    lastSharedRef.current = Date.now()
+    shareRescuerLocation(fix).catch(() => {})
+  }, [isSharingLocation, onOpenSos, livePosition.position])
+
+  // Automatically begin sharing as soon as this rescuer is assigned an open
+  // SOS (whether self-claimed, dispatched by an admin, added as backup, or
+  // restored after a reload), without fighting an explicit manual stop.
+  useEffect(() => {
+    const activeIds = myOpenSosKey ? myOpenSosKey.split(',') : []
+    const activeSet = new Set(activeIds)
+    for (const id of [...autoShareAttemptedRef.current]) {
+      if (!activeSet.has(id)) autoShareAttemptedRef.current.delete(id)
+    }
+    const newlyAssigned = activeIds.filter((id) => !autoShareAttemptedRef.current.has(id))
+    if (!newlyAssigned.length) return
+    newlyAssigned.forEach((id) => autoShareAttemptedRef.current.add(id))
+    if (!isSharingLocation && watchIdRef.current == null) startSharing({ auto: true, forceUpload: true })
+    else flushLocationNow()
+  }, [myOpenSosKey])
   // The SOS ended (resolved, cancelled, handed back or left): sharing that went
   // on for it stops, so the phone no longer sends its position. Sharing the
   // rescuer turned on themselves (on duty) keeps going.
@@ -698,16 +817,22 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   }, [privateSosIds])
   useEffect(() => {
     if (!isSharingLocation || !onOpenSos || !navigator.geolocation) return undefined
+    let alive = true
+    let inFlight = false
     const timer = setInterval(() => {
-      if (Date.now() - lastSharedRef.current < HEARTBEAT_MS) return
-      lastSharedRef.current = Date.now()
-      navigator.geolocation.getCurrentPosition((position) => {
-        const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy }
-        setSharedPosition(coords)
-        shareRescuerLocation(coords).catch(() => {})
-      }, () => {}, { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 })
+      if (inFlight || Date.now() - lastSharedRef.current < HEARTBEAT_MS) return
+      inFlight = true
+      getCurrentPosition()
+        .then((coords) => {
+          if (!alive || !isValidCoords(coords)) return
+          setSharedPosition(coords)
+          lastSharedRef.current = Date.now()
+          return shareRescuerLocation(coords)
+        })
+        .catch(() => {})
+        .finally(() => { inFlight = false })
     }, HEARTBEAT_CHECK_MS)
-    return () => clearInterval(timer)
+    return () => { alive = false; clearInterval(timer) }
   }, [isSharingLocation, onOpenSos])
 
   // Stop sharing first so operations never sees a team that has signed off.
@@ -826,6 +951,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       markRead([`call:${report.id}`])
       pushToast(tr('rxTookCall', { type: typeName(report) }), 'success')
       respondingNow()
+      if (report.report_type === 'SOS') shareForSos(report)
       setActiveTab('active')
     } catch (error) {
       selfChangesRef.current.delete(report.id)

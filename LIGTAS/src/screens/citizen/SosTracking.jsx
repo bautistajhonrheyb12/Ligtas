@@ -8,13 +8,24 @@ import { formatMeters, formatMinutes } from '../../lib/navigation.js'
 import { useConnectionState } from '../../components/States.jsx'
 
 // How fresh the rescuer's position is, in words (also used on the map).
-export function freshnessText(freshness, t) {
+export function freshnessText(freshness, t, { loading = false, tracking = false } = {}) {
+  if (freshness.state === 'none') {
+    if (loading) return t('trackLocating')
+    if (tracking) return t('trackWaitingLocation')
+    return t('trackNotShared')
+  }
   return {
     live: t('trackLive'),
     stale: t('trackLastSeen', { n: freshness.minutes }),
     lost: freshness.minutes != null ? t('trackLastKnown', { n: freshness.minutes }) : t('trackNotUpdating'),
-    none: t('trackNotShared'),
   }[freshness.state]
+}
+
+function freshnessStateClass(freshness, { loading = false, tracking = false } = {}) {
+  if (freshness.state !== 'none') return freshness.state
+  if (loading) return 'loading'
+  if (tracking) return 'waiting'
+  return 'none'
 }
 
 export const initialsOf = (name) => name.split(/\s+/).filter(Boolean).map((word) => word[0]).join('').slice(0, 2).toUpperCase()
@@ -65,7 +76,7 @@ function TeamDetails({ team, isPrimary, tracking, t, lang, onClose }) {
         {isPrimary && <div><dt>{t('trackDetailsArrival')}</dt><dd>{arrival}</dd></div>}
         {isPrimary && <div><dt>{t('trackDetailsDistance')}</dt><dd>{distance}</dd></div>}
         <div><dt>{t('trackDetailsLocation')}</dt><dd>
-          <span class={`sos-track-fresh is-${freshness.state}`}>{freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(freshness, t)}</span>
+          <span class={`sos-track-fresh is-${freshnessStateClass(freshness, { loading: isPrimary && tracking.locationLoading, tracking: true })}`}>{freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(freshness, t, { loading: isPrimary && tracking.locationLoading, tracking: true })}</span>
           {updatedAt && <small> {t('trackUpdatedAt', { time: clockTime(updatedAt, lang) })}</small>}
         </dd></div>
       </dl>
@@ -103,7 +114,10 @@ export function SosPeek({ tracking, t, onOpen }) {
   const isDown = Boolean(CONNECTION_LINE[connection])
   const signal = isDown
     ? { state: connection, text: t(connection === 'offline' ? 'connOffline' : connection === 'serverDown' ? 'connServerDown' : connection === 'unstable' ? 'connUnstable' : 'connReconnectingShort') }
-    : isTracking ? { state: freshness.state, text: freshnessText(freshness, t) } : null
+    : isTracking ? {
+      state: freshnessStateClass(freshness, { loading: tracking.locationLoading, tracking: true }),
+      text: freshnessText(freshness, t, { loading: tracking.locationLoading, tracking: true }),
+    } : null
   return <button type="button" class={`sos-peek is-${mode}`} aria-label={t('sosPeekOpen', { name, status })} onClick={onOpen}>
     {isTracking
       ? <TeamAvatar team={responder} fallbackName={t('trackRescuer')} size="small" />
@@ -136,7 +150,9 @@ export function SosTracking({ tracking, t, lang = 'en', onUpdate = null }) {
   const stepLabel = reached ? labels[reached.key] : ''
   const title = mode === 'resolved' ? t('trackTitleResolved') : mode === 'tracking' ? t('trackTitleComing') : t('trackTitleWaiting')
   const name = responder?.name || t('trackRescuer')
-  const freshText = freshnessText(freshness, t)
+  const freshOpts = { loading: Boolean(tracking.locationLoading), tracking: mode === 'tracking' }
+  const freshState = freshnessStateClass(freshness, freshOpts)
+  const freshText = freshnessText(freshness, t, freshOpts)
   const statusText = t('trackStatus')[tracking.status] ?? (current ? labels[current.key] : '')
   const teams = [...(responder ? [responder] : []), ...(tracking.otherTeams ?? [])]
   const detailsTeam = mode === 'tracking' ? teams.find((team) => team.rescuerId === detailsId) : null
@@ -161,9 +177,14 @@ export function SosTracking({ tracking, t, lang = 'en', onUpdate = null }) {
         <strong class="sos-track-name">{name}</strong>
         <small class="sos-track-status">{statusText}</small>
       </span>
-      <span class={`sos-track-fresh is-${freshness.state}`}>{freshness.state === 'live' && <i aria-hidden="true" />}{freshText}</span>
+      <span class={`sos-track-fresh is-${freshState}`}>
+        {freshness.state === 'live' && <i aria-hidden="true" />}
+        {(freshState === 'loading' || freshState === 'waiting') && <span class="btn-spinner" aria-hidden="true" />}
+        {freshText}
+      </span>
     </button>}
 
+    {mode === 'tracking' && freshness.state === 'none' && <p class="sos-track-waiting-location" role="status"><Icon name="locate" size={14} /> {t('trackWaitingLocationNote')}</p>}
     {mode === 'tracking' && freshness.state === 'lost' && <p class="sos-track-signal" role="status"><Icon name="wifiOff" size={14} /> {t('trackSignalLost')}</p>}
 
     {/* Several teams on one SOS: the others coming, with their own step and freshness. */}
@@ -174,7 +195,7 @@ export function SosTracking({ tracking, t, lang = 'en', onUpdate = null }) {
           <button type="button" class="sos-track-other" aria-label={t('trackOpenDetails', { name: team.name || t('trackRescuer') })} onClick={() => setDetailsId(team.rescuerId)}>
             <TeamAvatar team={team} fallbackName={t('trackRescuer')} size="small" />
             <span class="sos-track-who"><strong>{team.name || t('trackRescuer')}</strong><small>{labels[team.step]}</small></span>
-            <span class={`sos-track-fresh is-${team.freshness.state}`}>{team.freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(team.freshness, t)}</span>
+            <span class={`sos-track-fresh is-${freshnessStateClass(team.freshness, { tracking: true })}`}>{team.freshness.state === 'live' && <i aria-hidden="true" />}{freshnessText(team.freshness, t, { tracking: true })}</span>
           </button>
         </li>)}
       </ul>

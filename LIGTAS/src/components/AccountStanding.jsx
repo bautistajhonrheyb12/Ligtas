@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'preact/hooks'
 import { getMyStanding, submitAppeal } from '../lib/supabase.js'
-import { rescueHotline } from '../lib/hotlines.js'
+import { nationalEmergency, rescueHotline } from '../lib/hotlines.js'
 import { translate } from '../lib/i18n.js'
 import { Icon } from '../lib/ui.jsx'
 
 // A citizen's standing: confirmed false reports, what they mean, and an
-// appeal. An SOS always works, whatever the standing; every screen says so.
+// appeal. Warning and ordinary-report pauses still allow SOS; a suspended
+// account blocks both reports and new SOS requests while emergency hotlines
+// remain one tap away.
 // Only a violation an admin confirmed is shown (nothing counts on its own).
 
 const day = (value, lang) => new Date(value).toLocaleDateString(lang === 'tl' ? 'fil-PH' : 'en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric' })
 
-// The restriction that limits reports right now (a warning does not).
+// The restriction that limits the account right now (a warning does not).
 export function activeRestriction(standing) {
   const restriction = standing?.restriction
   if (!restriction) return null
@@ -23,7 +25,7 @@ function statusText(restriction, t, lang) {
   if (restriction.level === 'warning') return { tone: 'warning', title: t('standingWarningTitle'), text: t('standingWarningText') }
   if (restriction.level === 'reports_paused') return { tone: 'paused', title: t('standingPausedTitle', { date: day(restriction.until, lang) }), text: t('standingPausedText') }
   if (restriction.level === 'review') return { tone: 'paused', title: t('standingReviewTitle'), text: t('standingReviewText') }
-  return { tone: 'paused', title: t('standingSuspendedTitle'), text: t('standingSuspendedText') }
+  return { tone: 'suspended', title: t('standingSuspendedTitle'), text: t('standingSuspendedText') }
 }
 
 export function AccountStanding({ lang = 'en' }) {
@@ -69,13 +71,18 @@ export function AccountStanding({ lang = 'en' }) {
     }
   }
 
+  const isSuspended = restriction?.level === 'suspended'
+
   return <div class="standing">
     <section class={`standing-status is-${status.tone}`} aria-live="polite">
-      <Icon name={status.tone === 'good' ? 'check' : 'alert'} size={18} />
+      <Icon name={status.tone === 'good' ? 'check' : isSuspended ? 'blocked' : 'alert'} size={18} />
       <div>
         <strong>{status.title}</strong>
         {status.text && <p>{status.text}</p>}
-        <p class="standing-sos"><Icon name="sos" size={14} /> {t('standingSosAlways')} <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a></p>
+        {isSuspended && restriction?.reason && <p class="standing-reason-note">{t('sosSuspendedReason', { reason: restriction.reason })}</p>}
+        {isSuspended
+          ? <p class="standing-sos is-suspended"><Icon name="phone" size={14} /> {t('standingSosSuspended')} <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a> · <a href={`tel:${nationalEmergency.number}`}>{t('sosCall911')}</a></p>
+          : <p class="standing-sos"><Icon name="sos" size={14} /> {t('standingSosAlways')} <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a></p>}
       </div>
     </section>
 
@@ -116,20 +123,31 @@ export function AccountStanding({ lang = 'en' }) {
   </div>
 }
 
-// A short line on the citizen's home while ordinary reports are paused, or
-// after a warning. "Details" opens Account standing in Profile.
-export function StandingBanner({ lang = 'en', onOpen }) {
+// A short line on the citizen's home while the account has a warning, paused
+// reporting, or suspension. "Details" opens Account standing in Profile.
+export function StandingBanner({ lang = 'en', standing: externalStanding = undefined, onOpen }) {
   const t = (key, vars) => translate(lang, key, vars)
-  const [standing, setStanding] = useState(null)
-  useEffect(() => { getMyStanding().then(setStanding).catch(() => {}) }, [])
+  const [loadedStanding, setLoadedStanding] = useState(null)
+  useEffect(() => {
+    if (externalStanding !== undefined) return
+    getMyStanding().then(setLoadedStanding).catch(() => {})
+  }, [externalStanding !== undefined])
+  const standing = externalStanding !== undefined ? externalStanding : loadedStanding
   const restriction = activeRestriction(standing) ?? (standing?.restriction?.level === 'warning' ? standing.restriction : null)
   if (!restriction) return null
+  const isSuspended = restriction.level === 'suspended'
   const text = restriction.level === 'warning' ? t('standingBannerWarning')
     : restriction.level === 'reports_paused' ? t('standingBannerPaused', { date: day(restriction.until, lang) })
-      : t('standingBannerReview')
-  return <div class={`standing-banner is-${restriction.level}`} role="status">
-    <Icon name="alert" size={16} />
-    <span>{text} <b>{t('standingSosAlways')}</b></span>
+      : isSuspended ? t('standingBannerSuspended')
+        : t('standingBannerReview')
+  return <div class={`standing-banner is-${restriction.level}`} role={isSuspended ? 'alert' : 'status'}>
+    <Icon name={isSuspended ? 'blocked' : 'alert'} size={16} />
+    <span>
+      {text}{' '}
+      {isSuspended
+        ? <>{t('standingCallEmergency')} <a href={`tel:${rescueHotline.number}`}>{rescueHotline.display}</a></>
+        : <b>{t('standingSosAlways')}</b>}
+    </span>
     <button type="button" onClick={onOpen}>{t('standingDetails')}</button>
   </div>
 }

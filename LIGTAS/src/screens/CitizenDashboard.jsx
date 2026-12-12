@@ -10,6 +10,7 @@ import {
   getMyPriorityMembers,
   getMyProfile,
   getMyReports,
+  getMyStanding,
   getPublicIncidentHazards,
   getPublicMapData,
   endGuestSession,
@@ -54,7 +55,7 @@ import { NavigationView } from '../components/NavigationView.jsx'
 import { isRoughFix } from '../lib/map.js'
 import { findEvacuationRoute, nearestCenters as rankNearestCenters } from '../lib/evacuation.js'
 import { hazardZones } from '../lib/hazards.js'
-import { distanceM, formatMeters, formatMinutes } from '../lib/navigation.js'
+import { formatMeters, formatMinutes } from '../lib/navigation.js'
 import { CitizenMap } from './citizen/CitizenMap.jsx'
 import { CenterKindChip, CentersDirectory, capacityLine } from '../components/CentersDirectory.jsx'
 import { OCCUPANT_LIMIT, addressParts, canNavigateToCenter, centerAvailabilityKey, centerLoad, centerTitle } from '../lib/centers.js'
@@ -64,7 +65,7 @@ import { PriorityQuestion } from './citizen/Priority.jsx'
 import { useSosLiveShare } from '../lib/useSosLiveShare.js'
 import { useSosTracking } from '../lib/useSosTracking.js'
 import { SOS_FALLBACK_MS } from '../lib/sosTracking.js'
-import { StandingBanner } from '../components/AccountStanding.jsx'
+import { StandingBanner, activeRestriction } from '../components/AccountStanding.jsx'
 import { SosPeek, SosTracking } from './citizen/SosTracking.jsx'
 import { ConfirmAction } from '../components/ConfirmDialog.jsx'
 import { TermsGate } from '../components/TermsGate.jsx'
@@ -178,6 +179,11 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // The household's home pin and landmark (null until saved).
   const [household, setHousehold] = useState(null)
   const priorityMembersRef = useRef([])
+  // Account standing (restrictions/suspensions), kept live via Realtime.
+  const [standing, setStanding] = useState(null)
+  const myRestriction = !isGuest ? activeRestriction(standing) : null
+  const isSuspended = myRestriction?.level === 'suspended'
+  const suspensionReason = myRestriction?.reason ?? null
 
   // Followed continuously so the person always sees themselves on the map.
   const livePosition = useLivePosition()
@@ -212,21 +218,15 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // The center to open in the full list (from a map popup's Details).
   const [centersFocus, setCentersFocus] = useState(null)
   // Travel time by road to each open center (null: no safe road route),
-  // worked out from where the person is, avoiding reported hazards.
+  // populated when the citizen explicitly requests evacuation routing.
   const [travelTimes, setTravelTimes] = useState(null)
   const [isFindingSafeCenter, setIsFindingSafeCenter] = useState(false)
-  const [isAutoRouting, setIsAutoRouting] = useState(false)
-  const [autoRoute, setAutoRoute] = useState(null)
   const [routingHazards, setRoutingHazards] = useState([])
   const [hazardDataCurrent, setHazardDataCurrent] = useState(false)
   const [evacuationSize, setEvacuationSize] = useState(null)
   const [accessibleCenter, setAccessibleCenter] = useState(null)
   const [evacuationMode, setEvacuationMode] = useState('auto')
   const routeRequestRef = useRef(null)
-  const autoRouteAbortRef = useRef(null)
-  const autoRoutePromiseRef = useRef(null)
-  const autoRouteReqIdRef = useRef(0)
-  const autoRouteMetaRef = useRef(null)
 
   // The guided tour: shown once, the first time someone reaches this screen
   // (after the terms and the priority question), and again from Prepare.
@@ -306,6 +306,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const reloadPoints = useCoalesced(loadPoints)
   const reloadMyReports = useCoalesced(loadMyReports)
   const reloadPriority = useCoalesced(loadPriority)
+  const loadStanding = () => getMyStanding().then(setStanding).catch(() => {})
+  const reloadStanding = useCoalesced(loadStanding)
   const updateProfile = (changes) => setProfile((current) => current && { ...current, ...changes })
   // Family safety: undefined while loading, null when not in a family.
   const [family, setFamily] = useState(undefined)
@@ -325,6 +327,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     reloadPoints()
     reloadMyReports()
     reloadPriority()
+    reloadStanding()
     loadFamily()
     getMyCheckin().then(setCheckin).catch(() => {})
   }, onRealtimeRecovered)
@@ -332,12 +335,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     if (!isOnline) {
       setHazardDataCurrent(false)
       setTravelTimes(null)
-      setAutoRoute(null)
-      setIsAutoRouting(false)
-      autoRouteMetaRef.current = null
-      autoRoutePromiseRef.current = null
       routeRequestRef.current?.abort()
-      autoRouteAbortRef.current?.abort()
       return undefined
     }
     if (navigationOpen) return undefined
@@ -349,17 +347,17 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   }, [isOnline, navigationOpen])
   useEffect(() => () => {
     routeRequestRef.current?.abort()
-    autoRouteAbortRef.current?.abort()
   }, [])
-  // While an SOS is open or waiting on review its progress must not wait on the live connection: if
-  // that drops without notice (phones do), the reports are read again every
-  // 20 s while LIGTAS is on screen. Stops when the SOS closes.
+  // While an SOS is open or waiting on review its progress must not wait on the live connection:
+  // check every 5 s while waiting for a rescuer to be assigned, then every 20 s once assigned.
   const openSosId = openSos?.id ?? null
+  const waitingForRescuer = sosTracking.mode === 'waiting'
   useEffect(() => {
     if (!openSosId && !pausedSos) return undefined
-    const timer = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) reloadMyReports() }, SOS_FALLBACK_MS)
+    const interval = waitingForRescuer ? 5000 : SOS_FALLBACK_MS
+    const timer = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) reloadMyReports() }, interval)
     return () => clearInterval(timer)
-  }, [openSosId, pausedSos])
+  }, [openSosId, pausedSos, waitingForRescuer])
   // Family members' safety changes on their phones, so it is checked every
   // minute while LIGTAS is open (notifications cover the time it is closed).
   useEffect(() => {
@@ -385,7 +383,14 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   useEffect(() => {
     if (!isGuest || !guestSession) return undefined
     reloadMyReports()
-    const stop = subscribeToTable('incident_reports', () => reloadMyReports())
+    const stop = subscribeToTable('incident_reports', (change) => {
+      if (change.eventType === 'UPDATE' && change.new?.id) {
+        setMyReports((current) => current.map((item) => (item.id === change.new.id ? { ...item, ...change.new } : item)))
+        reloadMyReports.now()
+      } else {
+        reloadMyReports()
+      }
+    })
     const checkSession = async () => {
       if (document.visibilityState === 'hidden' || !navigator.onLine) return
       if (!(await isSessionEnded())) return
@@ -424,7 +429,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       heldToldRef.current = true
       pushToast(tr('queuedHeld', { count: held }), 'info')
     }
-    failed.forEach(({ message }) => pushToast(tr('queuedFailed', { message }), 'urgent'))
+    failed.forEach(({ message }) => {
+      if (/account is suspended/i.test(message)) reloadStanding()
+      pushToast(tr('queuedFailed', { message }), 'urgent')
+    })
   }
   const deleteQueued = (report) => {
     try {
@@ -450,6 +458,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       .catch(() => setQueuedReports(getQueuedReports(null)))
     getMyProfile().then(setProfile).catch(() => {})
     reloadPriority()
+    reloadStanding()
     getMyCheckin().then(setCheckin).catch(() => {})
     reloadAlerts()
     reloadCenters()
@@ -469,9 +478,17 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       }),
       subscribeToTable('evacuation_centers', () => reloadCenters()),
       subscribeToTable('map_points', () => reloadPoints()),
+      subscribeToTable('account_restrictions', () => reloadStanding()),
       subscribeToTable('incident_reports', (change) => {
         if (change.eventType === 'UPDATE' && change.old?.status !== change.new.status && change.new.status && change.new.status !== 'Cancelled') {
           pushToast(tr('reportUpdatedToast', { type: tr('types')[change.new.report_type] ?? change.new.report_type, status: tr(statusKeys[change.new.status]) }), 'info')
+        }
+        // Apply SOS assignment and stage changes immediately so rescuer tracking
+        // fetches the assigned team's location without waiting for coalescing.
+        if (change.eventType === 'UPDATE' && change.new?.id && change.new.report_type === 'SOS') {
+          setMyReports((current) => current.map((item) => (item.id === change.new.id ? { ...item, ...change.new } : item)))
+          reloadMyReports.now()
+          return
         }
         reloadMyReports()
       }),
@@ -523,26 +540,14 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const householdSize = evacuationSize ?? knownHouseholdSize
   const needsAccessible = accessibleCenter ?? priorityMembers.some((member) => member.needs?.some((need) => ['bedridden', 'mobility'].includes(need)))
   const activeZones = useMemo(() => hazardZones({ points, reports: routingHazards }), [points, routingHazards])
-  const autoRouteKey = useMemo(() => {
-    const centerSig = centers
-      .map((c) => `${c.id}:${c.is_open ? 1 : 0}:${c.location_status ?? ''}:${c.latitude ?? ''},${c.longitude ?? ''}:${c.occupants ?? 0}:${c.capacity ?? ''}:${c.accessibility_status ?? ''}`)
-      .join('|')
-    const zoneSig = activeZones
-      .filter((z) => z.kind !== 'caution')
-      .map((z) => `${z.id}:${z.kind}:${z.lat},${z.lng}:${z.radiusM}`)
-      .join('|')
-    return `${evacuationMode}:${householdSize}:${needsAccessible ? 1 : 0}#${centerSig}#${zoneSig}`
-  }, [centers, activeZones, evacuationMode, householdSize, needsAccessible])
 
-  // Only confirmed, open centers can be recommended. When GPS is available,
-  // compare candidates by actual road-network distance when known (with
-  // unreachable road targets pushed last), falling back to straight-line
-  // Haversine distance while road metrics load.
+  // Only confirmed, open centers can be recommended. Rank by distance, capacity,
+  // accessibility and hazard safety without triggering automatic routing; if the
+  // citizen explicitly requested road routing, include those road metrics.
   const nearestCenters = useMemo(() => {
     if (userPosition) {
       const origin = [userPosition.latitude, userPosition.longitude]
       const ranked = rankNearestCenters(origin, centers, activeZones, { householdSize, needsAccessible })
-      const selectedId = (autoRoute?.status === 'found' || autoRoute?.status === 'nearby') ? autoRoute.center?.id : null
       return ranked
         .map((center) => ({
           ...center,
@@ -552,8 +557,6 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         }))
         .sort((a, b) => {
           if (a.tier !== b.tier) return a.tier - b.tier
-          if (selectedId && a.id === selectedId) return -1
-          if (selectedId && b.id === selectedId) return 1
           const aUnreachable = a.road === null ? 1 : 0
           const bUnreachable = b.road === null ? 1 : 0
           if (aUnreachable !== bUnreachable) return aUnreachable - bUnreachable
@@ -576,69 +579,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       }))
       .sort((a, b) => b.available - a.available)
       .slice(0, 3)
-  }, [userPosition, centers, openCenters, activeZones, householdSize, needsAccessible, travelTimes, autoRoute?.status, autoRoute?.center?.id])
-
-  // Automatically locate the nearest confirmed evacuation center via progressive
-  // geographical radius scanning (100 m → 10 km) and Valhalla road-network
-  // distance comparison as soon as GPS and confirmed centers are ready.
-  // Uses already-loaded center/hazard data (zero extra DB queries) and only
-  // recalculates on significant movement (>= 30 m), accuracy refinement, travel
-  // mode change, or center/hazard/needs changes. Stale responses are aborted.
-  useEffect(() => {
-    if (!userPosition || !isOnline || centersLoading || centersLoadError || !centers.length || sosActive || navigationOpen) {
-      return undefined
-    }
-    const origin = [userPosition.latitude, userPosition.longitude]
-    const prev = autoRouteMetaRef.current
-    if (prev && prev.key === autoRouteKey) {
-      const movedM = distanceM(prev.origin, origin)
-      const accuracySharpened = (prev.accuracy ?? Infinity) > 150
-        && (userPosition.accuracy ?? Infinity) <= 100
-        && movedM >= 15
-      if (movedM < 30 && !accuracySharpened) return undefined
-    }
-
-    autoRouteAbortRef.current?.abort()
-    const controller = new AbortController()
-    autoRouteAbortRef.current = controller
-    const reqId = ++autoRouteReqIdRef.current
-    autoRouteMetaRef.current = { origin, accuracy: userPosition.accuracy ?? null, key: autoRouteKey }
-    setIsAutoRouting(true)
-
-    const run = findEvacuationRoute({
-      origin,
-      centers,
-      zones: activeZones,
-      mode: evacuationMode,
-      needs: { householdSize, needsAccessible },
-      signal: controller.signal,
-    }).then((result) => {
-      if (controller.signal.aborted || autoRouteReqIdRef.current !== reqId) return null
-      const stamped = { ...result, origin }
-      setAutoRoute(stamped)
-      if (result.roadMetrics?.size) {
-        setTravelTimes(new Map(result.roadMetrics))
-      }
-      return stamped
-    }).catch((error) => {
-      if (controller.signal.aborted || error?.kind === 'cancelled' || autoRouteReqIdRef.current !== reqId) return null
-      const fallbackCenter = rankNearestCenters(origin, centers, activeZones, { householdSize, needsAccessible })[0] ?? null
-      const stamped = { status: 'routing-error', center: null, route: null, fallbackCenter, searchRadiusM: null, alreadyNearby: false, mode: null, error, origin }
-      setAutoRoute(stamped)
-      return stamped
-    }).finally(() => {
-      if (autoRouteReqIdRef.current === reqId) {
-        setIsAutoRouting(false)
-        autoRoutePromiseRef.current = null
-      }
-    })
-    autoRoutePromiseRef.current = run
-
-    return () => {
-      // Do not abort on unrelated re-renders; only abort when superseded above
-      // or on unmount/offline cleanup.
-    }
-  }, [userPosition, isOnline, centersLoading, centersLoadError, centers.length, sosActive, navigationOpen, autoRouteKey, evacuationMode])
+  }, [userPosition, centers, openCenters, activeZones, householdSize, needsAccessible, travelTimes])
 
   const navCenter = centers.find((center) => center.id === navTarget?.id)
 
@@ -682,9 +623,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         pushToast(t('evacuateCenterNowUnavailable'), 'urgent')
         return
       }
-      const matchesAuto = !precomputed && autoRoute?.center?.id === current.id && autoRoute?.route && (autoRoute.mode ?? 'auto') === evacuationMode
-      const initialRoute = precomputed?.route ?? (matchesAuto ? autoRoute.route : null)
-      const defaultMode = precomputed?.mode ?? (matchesAuto ? autoRoute.mode : evacuationMode)
+      const initialRoute = precomputed?.route ?? null
+      const defaultMode = precomputed?.mode ?? evacuationMode
       setNavTarget({ ...current, notice: precomputed?.notice ?? t(centerAvailabilityKey(current)), initialRoute, defaultMode })
     } catch {
       pushToast(t('evacuateUnavailable', { rescueNumber: rescueHotline.display }), 'urgent')
@@ -735,48 +675,6 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       setNavTarget({ ...center, notice: [summary, t(centerAvailabilityKey(center))].join(' · '), initialRoute: route, defaultMode: mode || evacuationMode })
     }
 
-    // If automatic routing already finished for this location and current
-    // centers/hazards, open turn-by-turn navigation immediately without
-    // issuing duplicate Valhalla requests.
-    if (autoRoute && (autoRoute.status === 'found' || autoRoute.status === 'nearby')
-      && autoRoute.center && autoRoute.route
-      && autoRouteMetaRef.current?.key === autoRouteKey
-      && distanceM(autoRoute.origin, origin) < 30
-      && canNavigateToCenter(autoRoute.center)) {
-      openFromResult(autoRoute)
-      freshEvacuationData().catch(() => {})
-      return
-    }
-
-    // If automatic routing is already in flight for this exact location and
-    // inputs, await it instead of launching a competing Valhalla request.
-    if (autoRoutePromiseRef.current
-      && autoRouteMetaRef.current?.key === autoRouteKey
-      && distanceM(autoRouteMetaRef.current.origin, origin) < 30) {
-      const pendingRun = autoRoutePromiseRef.current
-      routeRequestRef.current = autoRouteAbortRef.current
-      setIsFindingSafeCenter(true)
-      try {
-        const settled = await pendingRun
-        if (settled && (settled.status === 'found' || settled.status === 'nearby')) {
-          openFromResult(settled)
-          freshEvacuationData().catch(() => {})
-          return
-        }
-        if (settled && settled.status !== 'routing-error') {
-          openFromResult(settled)
-          return
-        }
-      } finally {
-        routeRequestRef.current = null
-        setIsFindingSafeCenter(false)
-      }
-    }
-
-    // Otherwise abort any stale background auto-route so only one Valhalla
-    // search runs at a time.
-    autoRouteAbortRef.current?.abort()
-    autoRoutePromiseRef.current = null
     const controller = new AbortController()
     routeRequestRef.current = controller
     setIsFindingSafeCenter(true)
@@ -791,8 +689,6 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       const search = { ...data, origin, mode: evacuationMode, needs: { householdSize, needsAccessible }, signal: controller.signal }
       const result = await findEvacuationRoute(search)
       if (controller.signal.aborted) return
-      setAutoRoute({ ...result, origin })
-      autoRouteMetaRef.current = { origin, accuracy: userPosition.accuracy ?? null, key: autoRouteKey }
       if (result.roadMetrics?.size) setTravelTimes(new Map(result.roadMetrics))
       openFromResult(result)
     } catch {
@@ -953,7 +849,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     </header>
     <div class="map-section">
       <div class={`map-frame${isMapFullscreen ? ' is-fullscreen' : ''}`}>
-        <CitizenMap points={points} centers={centers} publicIncidents={routingHazards} userPosition={isOutsideArea ? null : userPosition} focusTarget={focusTarget} locationError={livePosition.error} isLocating={isLocating} onLocate={locateMe} isFullscreen={isMapFullscreen} isSheetOpen={isSheetExpanded} t={t} lang={lang} onNavigateCenter={navigateToCenter} onCenterDetails={(center) => { setCentersFocus(center.id); setDialog('centers') }} tracking={sosTracking} evacuationRoute={autoRoute} />
+        <CitizenMap points={points} centers={centers} publicIncidents={routingHazards} userPosition={isOutsideArea ? null : userPosition} focusTarget={focusTarget} locationError={livePosition.error} isLocating={isLocating} onLocate={locateMe} isFullscreen={isMapFullscreen} isSheetOpen={isSheetExpanded} t={t} lang={lang} onNavigateCenter={navigateToCenter} onCenterDetails={(center) => { setCentersFocus(center.id); setDialog('centers') }} tracking={sosTracking} />
       </div>
     </div>
 
@@ -1041,7 +937,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
               icon: 'locate',
             }}>{t('sosLiveStop')}</ConfirmAction>
           </div>}
-          {!isGuest && <StandingBanner lang={lang} onOpen={() => setProfileView('standing')} />}
+          {!isGuest && <StandingBanner lang={lang} standing={standing} onOpen={() => setProfileView('standing')} />}
           {guestClosedSos && <div class="guest-closed" role="status">
             <Icon name="info" size={16} />
             <span><strong>{t('guestClosedTitle')}</strong><small>{guestClosedSos.resolution_note ? t('guestClosedReason', { reason: guestClosedSos.resolution_note }) : t('guestClosedText')}</small></span>
@@ -1079,20 +975,10 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           </div>}
 
           <button type="button" class="evacuate-now" onClick={goToNearestSafeCenter} disabled={isFindingSafeCenter}>
-            {isFindingSafeCenter || isAutoRouting ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="navigate" size={20} />}
+            {isFindingSafeCenter ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="navigate" size={20} />}
             <span>
               <strong>{isFindingSafeCenter ? t('evacuateFinding') : t('evacuateNow')}</strong>
-              <small>{isAutoRouting && !autoRoute
-                ? t('evacuateFinding')
-                : autoRoute?.status === 'nearby' && autoRoute.center
-                  ? t('evacuateAutoNearby', { name: centerTitle(autoRoute.center), distance: formatMeters(autoRoute.center.distanceM) })
-                  : autoRoute?.status === 'found' && autoRoute.center && autoRoute.route
-                    ? t('evacuateAutoReady', { name: centerTitle(autoRoute.center), distance: formatMeters(autoRoute.route.distanceM), time: formatMinutes(autoRoute.route.timeS) })
-                    : autoRoute?.status === 'out-of-range' && autoRoute.fallbackCenter
-                      ? t('evacuateOutOfRange', { name: centerTitle(autoRoute.fallbackCenter), distance: formatDistance(autoRoute.fallbackCenter.distanceM / 1000) })
-                      : autoRoute?.status === 'routing-error' && autoRoute.fallbackCenter
-                        ? t('evacuateRouteFailedFallback', { name: centerTitle(autoRoute.fallbackCenter), distance: formatDistance(autoRoute.fallbackCenter.distanceM / 1000) })
-                        : t('evacuateHint')}</small>
+              <small>{t('evacuateHint')}</small>
             </span>
           </button>
           <details class="center-entry-details evac-criteria">
@@ -1124,7 +1010,6 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
               </button>
             </div>
             {!userPosition && openCenters.length > 0 && <p class="section-hint">{t('sortedBySpace')}</p>}
-            {userPosition && isAutoRouting && !travelTimes && <p class="section-hint">{t('evacuateFinding')}</p>}
             {centersLoading && <LoadingCards label={t('loadingCenters')} count={2} />}
             <LoadError title={t('centersLoadFailed')} error={centersLoadError} onRetry={retryCenters} text={t} />
             {!centersLoading && !centersLoadError && centers.length === 0 && <EmptyState icon="home">{t('noCenters')}</EmptyState>}
@@ -1259,7 +1144,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       onNavigate={(center) => { setDialog(null); setCentersFocus(null); navigateToCenter(center) }}
       onShowOnMap={(center) => { setDialog(null); setFocusTarget({ latitude: center.latitude, longitude: center.longitude }); setIsSheetExpanded(false) }}
     />}
-    {dialog === 'report' && <ReportDialog t={t} ownerId={myId} limit={reportLimitReached(myReports, queuedReports)} onSos={() => setDialog('sos')} hasPhone={Boolean(profile?.phone)} onAddPhone={() => { setDialog(null); setProfileView('personal') }} onClose={() => setDialog(null)} onDone={(result) => {
+    {dialog === 'report' && <ReportDialog t={t} ownerId={myId} limit={reportLimitReached(myReports, queuedReports)} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onSos={() => setDialog('sos')} hasPhone={Boolean(profile?.phone)} onAddPhone={() => { setDialog(null); setProfileView('personal') }} onClose={() => setDialog(null)} onDone={(result) => {
       setDialog(null)
       setQueuedReports(getQueuedReports(myId))
       pushToast(t(result === 'queued' ? 'reportQueued' : result === 'paused' ? 'reportPaused' : 'reportSent'), result === 'sent' ? 'success' : 'info')
@@ -1296,7 +1181,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         reloadMyReports()
       }}
     />}
-    {sosDialogKind === 'account' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={dialogOpenSos} openStep={dialogOpenSos ? openSosStep : null} ownerId={myId} onClose={() => setDialog(null)} onSaved={() => setQueuedReports(getQueuedReports(myId))} onSent={(result, requestKey) => {
+    {sosDialogKind === 'account' && <SosDialog t={t} lang={lang} livePosition={userPosition} openSos={dialogOpenSos} openStep={dialogOpenSos ? openSosStep : null} ownerId={myId} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onClose={() => setDialog(null)} onSaved={() => setQueuedReports(getQueuedReports(myId))} onSent={(result, requestKey) => {
       const queued = getQueuedReports(myId).find((report) => report.requestKey === requestKey)
       if (queued) deleteQueued(queued)
       if (result.mode === 'self') getMyCheckin().then(setCheckin).catch(() => {})

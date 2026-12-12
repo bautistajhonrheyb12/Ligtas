@@ -1456,7 +1456,7 @@ if (process.env.ONLY !== 'old') {
   const suspend = await attempt('admin', `select public.set_account_restriction($1, 'suspended', null, $2)`, [ids.c1, 'Repeated fake SOS after review'])
   s = await standing('c1')
   const sos2 = await attempt('c1', `insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority) values (auth.uid(), 'SOS', 'GPS', 'Help please', 'Verified', 'Critical') returning id`)
-  check('an admin can suspend an account; an SOS still goes through', !String(suspend).startsWith('error') && s?.level === 'suspended' && s.manual === true && typeof sos2 === 'object', JSON.stringify({ suspend, s, sos2 }))
+  check('an admin can suspend an account; suspended accounts cannot submit SOS', !String(suspend).startsWith('error') && s?.level === 'suspended' && s.manual === true && String(sos2).startsWith('error') && /suspended/i.test(String(sos2)), JSON.stringify({ suspend, s, sos2 }))
   check('only an admin can set a restriction', String(await attempt('r1', `select public.set_account_restriction($1, 'none', null, 'x')`, [ids.c1])).startsWith('error'))
   await attempt('admin', `select public.set_account_restriction($1, 'none', null, $2)`, [ids.c1, 'Reviewed with the barangay'])
   check('an admin can lift a restriction', (await standing('c1')) === null)
@@ -3397,12 +3397,17 @@ if (process.env.ONLY !== 'old') {
 
   await as('admin', "select public.set_account_restriction($1, 'suspended', null, 'Admin chose a manual restriction.')", [ids.legacyheld])
   await expectError('a manually suspended citizen cannot submit an ordinary report', 'legacyheld', ...insert({ report_type: 'Fire', notes: urgent }))
-  const restrictedSos = (await as('legacyheld',
+  await expectError('a manually suspended citizen cannot submit an SOS via RPC', 'legacyheld',
+    "select public.submit_citizen_sos($1, auth.uid(), 'self', 'Poblacion', $2) as receipt",
+    ['d7d7d7d7-0000-4000-8000-00000000000c', urgent],
+  )
+  await as('admin', "select public.set_account_restriction($1, 'review', null, 'Hold ordinary reports for review.')", [ids.legacyheld])
+  const reviewSos = (await as('legacyheld',
     "select public.submit_citizen_sos($1, auth.uid(), 'self', 'Poblacion', $2) as receipt",
     ['d7d7d7d7-0000-4000-8000-00000000000c', urgent],
   )).rows[0].receipt
-  check('a manually suspended citizen can use the normal SOS action', restrictedSos.status === 'Verified'
-    && restrictedSos.checkin_saved && await dispatchHas(restrictedSos.id))
+  check('a citizen under ordinary-report review can still use the normal SOS action', reviewSos.status === 'Verified'
+    && reviewSos.checkin_saved && await dispatchHas(reviewSos.id))
 }
 // Targeted fixes (11 Dec): an alert for the whole town against one for chosen
 // barangays (who sees it, who gets the notification), and the priority
@@ -3499,6 +3504,78 @@ if (process.env.ONLY !== 'old') {
   check('a new proof from the household is reviewed again', (await statusOf(document.id)).status === 'pending')
   check('...and the household\'s own change is not a review decision', (await one(`select count(*)::int as n from public.priority_review_log where member_id = '${document.id}'`)).n === 1)
   await db.exec(`reset role; delete from public.incident_reports where notes = 'Test: scope check SOS';`)
+}
+{
+  startSection('Suspended account SOS blocking')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  globalThis.requestHeaders = {}
+  ids.susp = '50505050-0000-4000-8000-0000000000a1'
+  ids.okcit = '50505050-0000-4000-8000-0000000000b2'
+  ids.sguest = '50505050-0000-4000-8000-0000000000c3'
+  await db.exec(`reset role;
+    insert into auth.users (id, raw_user_meta_data, is_anonymous) values
+      ('${ids.susp}', '{"display_name":"Suspended Citizen","barangay":"Poblacion"}', false),
+      ('${ids.okcit}', '{"display_name":"Active Citizen","barangay":"Poblacion"}', false),
+      ('${ids.sguest}', '{}', true);
+    insert into auth.sessions (id, user_id) values
+      ('${sessionOf('susp')}', '${ids.susp}'),
+      ('${sessionOf('okcit')}', '${ids.okcit}'),
+      ('${sessionOf('sguest')}', '${ids.sguest}');`)
+
+  // 1. Active citizen submits a legitimate SOS before being suspended.
+  const existingSos = (await expectOk('active citizen submits SOS before suspension', 'susp',
+    "select public.submit_citizen_sos($1, auth.uid(), 'self', 'Poblacion', 'Flood water entering house') as receipt",
+    ['f1f1f1f1-0000-4000-8000-000000000001'])).rows[0].receipt
+  check('pre-suspension SOS is verified and active', existingSos?.status === 'Verified')
+
+  // 2. Admin suspends the citizen during their live authenticated session.
+  await expectOk('admin suspends citizen account', 'admin',
+    "select public.set_account_restriction($1, 'suspended', null, 'Repeated confirmed false SOS reports')", [ids.susp])
+
+  // 3. Existing legitimate SOS is NOT automatically cancelled.
+  const stillOpen = await one(`select status from public.incident_reports where id = '${existingSos.id}'`)
+  check('existing legitimate SOS stays Verified after suspension', stillOpen?.status === 'Verified', JSON.stringify(stillOpen))
+
+  // 4. Suspended citizen cannot submit SOS via RPC (self or third-party) or direct table insert, even in the same session.
+  await expectError('suspended citizen blocked from self SOS RPC during live session', 'susp',
+    "select public.submit_citizen_sos($1, auth.uid(), 'self', 'Poblacion', 'Need rescue now') as receipt",
+    ['f1f1f1f1-0000-4000-8000-000000000002'])
+  await expectError('suspended citizen blocked from third-party SOS RPC during live session', 'susp',
+    "select public.submit_citizen_sos($1, auth.uid(), 'other', 'Near plaza', 'Neighbor trapped') as receipt",
+    ['f1f1f1f1-0000-4000-8000-000000000003'])
+  await expectError('suspended citizen blocked from direct SOS table insert', 'susp',
+    "insert into public.incident_reports (reporter_id, report_type, status, priority, location, notes) values (auth.uid(), 'SOS', 'Verified', 'Critical', 'Poblacion', 'Direct insert SOS')")
+  await expectError('suspended citizen blocked from direct ordinary report insert', 'susp',
+    "insert into public.incident_reports (reporter_id, report_type, status, priority, location, notes) values (auth.uid(), 'Flooding', 'Pending', 'Normal', 'Poblacion', 'Direct ordinary report')")
+
+  // 5. Public safety info, reading own standing/SOS, and submitting an appeal remain accessible.
+  const pubMap = (await expectOk('suspended citizen still reads public map data', 'susp', 'select public.public_map_data() as data')).rows[0].data
+  check('public map data returns centers and alerts for suspended user', Array.isArray(pubMap?.centers) && Array.isArray(pubMap?.alerts))
+  const ownOpen = (await as('susp', 'select id, status from public.incident_reports where id = $1', [existingSos.id])).rows[0]
+  check('suspended citizen still sees their existing open SOS', ownOpen?.status === 'Verified')
+  const appealId = (await expectOk('suspended citizen can submit an appeal', 'susp',
+    "select public.submit_appeal('Please review my account suspension, my emergency was genuine.', null) as id")).rows[0].id
+  check('appeal recorded for suspended citizen', Boolean(appealId))
+
+  // 6. Active citizens and guests remain unaffected.
+  const okSos = (await expectOk('active citizen still submits SOS normally', 'okcit',
+    "select public.submit_citizen_sos($1, auth.uid(), 'self', 'Poblacion', 'Legitimate active emergency') as receipt",
+    ['f1f1f1f1-0000-4000-8000-000000000004'])).rows[0].receipt
+  check('active citizen SOS is verified', okSos?.status === 'Verified')
+
+  await as('admin', 'select public.set_guest_sos(true)')
+  const guestSos = (await expectOk('guest emergency SOS remains accessible', 'sguest',
+    "insert into public.incident_reports (reporter_id, report_type, status, priority, location, notes) values (auth.uid(), 'SOS', 'Verified', 'Critical', 'Poblacion', 'Flood: Need help') returning id, status")).rows[0]
+  check('guest SOS succeeds', Boolean(guestSos?.id))
+
+  // 7. Lifting suspension restores SOS submission.
+  await expectOk('admin lifts suspension', 'admin',
+    "select public.set_account_restriction($1, 'none', null, 'Appeal reviewed and accepted')", [ids.susp])
+  await expectOk('restored citizen can submit third-party SOS again', 'susp',
+    "select public.submit_citizen_sos($1, auth.uid(), 'other', 'Near bridge', 'Family stranded after suspension lifted') as receipt",
+    ['f1f1f1f1-0000-4000-8000-000000000005'])
+
+  await db.exec(`reset role; delete from public.incident_reports where reporter_id in ('${ids.susp}', '${ids.okcit}', '${ids.sguest}');`)
 }
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)

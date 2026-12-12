@@ -4,11 +4,14 @@ import { EmptyState, LoadError } from '../../components/States.jsx'
 import { translate } from '../../lib/i18n.js'
 import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
 
-// Account standing under Security holds the review queue and the records
-// for confirmed misuse, manual restrictions and appeals.
+// Account standing & abuse prevention components under Admin Security:
+// 1. StandingReviews: prank / false-alarm review queue and decision history.
+// 2. AccountStandingRecords: suspensions, restrictions, violations and appeals.
+// 3. GuestSosSwitch: public emergency SOS switch under Emergency controls.
 
 const LEVELS = ['none', 'warning', 'reports_paused', 'review', 'suspended']
 const SEVERITY = { suspended: 4, review: 3, reports_paused: 2, warning: 1 }
+const ACCOUNT_FILTERS = ['all', 'suspended', 'appeals', 'other']
 const day = (value, lang) => new Date(value).toLocaleDateString(lang === 'tl' ? 'fil-PH' : 'en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric' })
 
 // A button that opens a reason box, then runs the action with that reason.
@@ -47,7 +50,7 @@ export function WithReason({ label, confirmLabel, placeholder, onConfirm, tone =
   </form>
 }
 
-// Flagged reports go to Account standing. An admin can also confirm deliberate
+// Flagged reports go to Abuse prevention. An admin can also confirm deliberate
 // misuse on an unflagged, rejected report directly from its report card.
 export function ConfirmFalseReport({ report, isConfirmed, onConfirm, onOpenReview, review, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
@@ -108,7 +111,7 @@ function ReviewCard({ review, focusReport, onReview, lang }) {
     }
   }
 
-  return <article class="standing-account standing-review-card" ref={ref} tabIndex="-1">
+  return <article class={`standing-account standing-review-card${focusReport ? ' is-focused' : ''}`} ref={ref} tabIndex="-1">
     <header class="standing-account-head">
       <div>
         <strong>{reviewReporterName(review, t)}</strong>
@@ -148,7 +151,7 @@ function ReviewCard({ review, focusReport, onReview, lang }) {
   </article>
 }
 
-function StandingReviews({ reviews, reviewError, onReviewRetry, onReview, onLoadOlder, focusReportId, lang }) {
+export function StandingReviews({ reviews, reviewError, onReviewRetry, onReview, onLoadOlder, focusReportId, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const heading = useRef(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -172,9 +175,15 @@ function StandingReviews({ reviews, reviewError, onReviewRetry, onReview, onLoad
       setLoadingOlder(false)
     }
   }
-  return <section class="standing-review-queue" aria-labelledby="standing-review-title">
-    <div class="queue-heading">
-      <h3 id="standing-review-title" ref={heading} tabIndex="-1">{t('adStandingNeedsReview')} {reviews && <span class="admin-count-chip">{pending.length}</span>}</h3>
+  return <section class="admin-centers-panel sec-panel standing-review-queue" aria-labelledby="standing-review-title">
+    <div class="sec-panel-head">
+      <div>
+        <span class="ops-eyebrow">{t('adSecAbuseEyebrow')}</span>
+        <h2 id="standing-review-title" ref={heading} tabIndex="-1">
+          {t('adSecAbuseTitle')}
+          {reviews && <span class={`admin-count-chip${pending.length > 0 ? ' is-warning' : ''}`}>{pending.length}</span>}
+        </h2>
+      </div>
     </div>
     <p class="admin-field-help">{t('adStandingReviewHelp')}</p>
     <LoadError error={reviewError} onRetry={onReviewRetry} text={t} />
@@ -187,9 +196,11 @@ function StandingReviews({ reviews, reviewError, onReviewRetry, onReview, onLoad
       <summary>{t('adStandingRecentDecisions', { n: history.length })}</summary>
       <ol>
         {history.map((review) => <li key={review.report_id}>
-          <b>{t(review.decision === 'confirmed' ? 'adStandingMisuseConfirmed' : 'adStandingDismissed')}</b>
+          <span class={`sec-badge ${review.decision === 'confirmed' ? 'is-warning' : 'is-neutral'}`}>
+            {t(review.decision === 'confirmed' ? 'adStandingMisuseConfirmed' : 'adStandingDismissed')}
+          </span>
           <span>{[reviewReporterName(review, t), reportTypeLabel(review, lang), day(review.reviewed_at, lang), review.reviewer_name].filter(Boolean).join(' · ')}</span>
-          <span>{review.reason}</span>
+          <span class="standing-history-reason">{review.reason}</span>
         </li>)}
       </ol>
       {reviews.history_has_more && <button type="button" class="standing-action" onClick={loadOlder} disabled={loadingOlder}>
@@ -209,11 +220,17 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
   const [until, setUntil] = useState(restriction?.until ? restriction.until.slice(0, 10) : '')
   const [reply, setReply] = useState('')
   const [appealError, setAppealError] = useState('')
+  useEffect(() => {
+    setLevel(restriction?.level ?? 'none')
+    setUntil(restriction?.until ? restriction.until.slice(0, 10) : '')
+  }, [restriction?.level, restriction?.until])
   // Other accounts that sent reports from a phone this account also used.
   const devices = new Set(reports.filter((report) => report.reporter_id === userId && report.device_id).map((report) => report.device_id))
   const sharing = [...new Set(reports.filter((report) => devices.has(report.device_id) && report.reporter_id !== userId).map((report) => report.reporter_id))]
   const nameOf = (id) => standing.people.find((item) => item.id === id)?.display_name || reports.find((report) => report.reporter_id === id)?.contact_name || t('adThisAccount')
   const reportOf = (id) => reports.find((report) => report.id === id)
+  const activeViolations = violations.filter((v) => !v.revoked_at).length
+  const isSuspended = restriction?.level === 'suspended'
 
   const decide = async (accept) => {
     if (reply.trim().length < 3) {
@@ -229,14 +246,20 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
     }
   }
 
-  return <article class="standing-account" data-user={userId}>
+  return <article class={`standing-account${isSuspended ? ' is-suspended' : openAppeal ? ' has-appeal' : restriction ? ' is-restricted' : ''}`} data-user={userId}>
     <div class="standing-account-head">
       <div>
         <strong>{person?.display_name || t('adUnnamedAccount')}</strong>
-        <small>{person?.barangay ? `${person.barangay} · ` : ''}{t(violations.filter((v) => !v.revoked_at).length === 1 ? 'adViolationOne' : 'adViolationMany', { n: violations.filter((v) => !v.revoked_at).length })}</small>
+        <small>{person?.barangay ? `${person.barangay} · ` : ''}{t(activeViolations === 1 ? 'adViolationOne' : 'adViolationMany', { n: activeViolations })}</small>
       </div>
-      {restriction && <span class={`standing-level is-${restriction.level}`}>{levels[restriction.level]}{restriction.level === 'reports_paused' && restriction.until ? ` · ${t('adUntil', { date: day(restriction.until, lang) })}` : ''}{restriction.manual ? ` · ${t('adByHand')}` : ''}</span>}
-      {person?.phone && <a href={`tel:${person.phone}`}><Icon name="phone" size={13} /> {person.phone}</a>}
+      <div class="standing-account-badges">
+        {openAppeal && <span class="sec-badge is-info"><Icon name="clock" size={12} /> {t('adSecOpenAppealTag')}</span>}
+        {restriction && <span class={`standing-level is-${restriction.level}`}>
+          {isSuspended && <Icon name="blocked" size={12} />}
+          {levels[restriction.level]}{restriction.level === 'reports_paused' && restriction.until ? ` · ${t('adUntil', { date: day(restriction.until, lang) })}` : ''}{restriction.manual ? ` · ${t('adByHand')}` : ''}
+        </span>}
+        {person?.phone && <a href={`tel:${person.phone}`}><Icon name="phone" size={13} /> {person.phone}</a>}
+      </div>
     </div>
 
     {openAppeal && <div class="standing-appeal">
@@ -249,27 +272,34 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
       {appealError && <p class="admin-inline-error" role="alert">{appealError}</p>}
     </div>}
 
-    {violations.length > 0 && <ul class="standing-violations">
-      {violations.map((violation) => {
-        const source = reportOf(violation.report_id)
-        return <li key={violation.id} class={violation.revoked_at ? 'is-revoked' : ''}>
-          <span><b>{day(violation.created_at, lang)}</b>{source ? ` · ${source.report_type} · ${source.location}` : ''}</span>
-          <span>{violation.reason}</span>
-          {violation.revoked_at
-            ? <small>{t('adRevokedOn', { date: day(violation.revoked_at, lang), reason: violation.revoke_reason ?? '' })}</small>
-            : <WithReason t={t} label={t('adRevoke')} confirmLabel={t('adRevokeGo')} placeholder={t('adRevokePlaceholder')} tone="good" onConfirm={(reason) => onRevoke(violation.id, reason)} />}
-        </li>
-      })}
-    </ul>}
+    {violations.length > 0 && <div class="standing-card-section">
+      <span class="sec-micro-label">{t('adSecViolationsHeading')}</span>
+      <ul class="standing-violations">
+        {violations.map((violation) => {
+          const source = reportOf(violation.report_id)
+          return <li key={violation.id} class={violation.revoked_at ? 'is-revoked' : ''}>
+            <span><b>{day(violation.created_at, lang)}</b>{source ? ` · ${source.report_type} · ${source.location}` : ''}</span>
+            <span>{violation.reason}</span>
+            {violation.revoked_at
+              ? <small>{t('adRevokedOn', { date: day(violation.revoked_at, lang), reason: violation.revoke_reason ?? '' })}</small>
+              : <WithReason t={t} label={t('adRevoke')} confirmLabel={t('adRevokeGo')} placeholder={t('adRevokePlaceholder')} tone="good" onConfirm={(reason) => onRevoke(violation.id, reason)} />}
+          </li>
+        })}
+      </ul>
+    </div>}
 
-    <div class="standing-restrict">
-      <label>{t('adRestriction')}
-        <select value={level} onChange={(event) => setLevel(event.currentTarget.value)}>
-          {LEVELS.map((item) => <option value={item} key={item}>{levels[item]}</option>)}
-        </select>
-      </label>
-      {level === 'reports_paused' && <label>{t('adPauseUntil')}<input type="date" value={until} onInput={(event) => setUntil(event.currentTarget.value)} /></label>}
-      <WithReason t={t} label={t('adApplyRestriction')} confirmLabel={t('adApplyRestrictionGo')} placeholder={t('adRestrictionPlaceholder')} onConfirm={(reason) => onRestrict(userId, level, level === 'reports_paused' && until ? new Date(`${until}T23:59:00+08:00`).toISOString() : null, reason)} />
+    <div class="standing-card-section">
+      <span class="sec-micro-label">{t('adSecRestrictionHeading')}</span>
+      <div class="standing-restrict">
+        <label>{t('adRestriction')}
+          <select value={level} onChange={(event) => setLevel(event.currentTarget.value)}>
+            {LEVELS.map((item) => <option value={item} key={item}>{levels[item]}</option>)}
+          </select>
+        </label>
+        {level === 'reports_paused' && <label>{t('adPauseUntil')}<input type="date" value={until} onInput={(event) => setUntil(event.currentTarget.value)} /></label>}
+        <WithReason t={t} label={t('adApplyRestriction')} confirmLabel={t('adApplyRestrictionGo')} placeholder={t('adRestrictionPlaceholder')} tone={level === 'suspended' ? 'danger' : 'warning'} onConfirm={(reason) => onRestrict(userId, level, level === 'reports_paused' && until ? new Date(`${until}T23:59:00+08:00`).toISOString() : null, reason)} />
+      </div>
+      {level === 'suspended' && <p class="sec-suspend-hint" role="note"><Icon name="alert" size={14} /> <span>{t('adSecSuspendNotice')}</span></p>}
     </div>
 
     {sharing.length > 0 && <p class="standing-shared"><Icon name="users" size={13} /> {t('adSamePhone', { names: sharing.map(nameOf).join(', ') })}</p>}
@@ -281,15 +311,14 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
   </article>
 }
 
-export function StandingPanel({ standing, reports = [], loading, error, onRetry, onRevoke, onRestrict, onDecide, onGuestSos, reviews, reviewError, onReviewRetry, onReview, onLoadOlderReviews, focusReportId, lang = 'en' }) {
-  const t = (key, vars) => translate(lang, key, vars)
-  if (standing === null) return <section class="admin-centers-panel standing-panel"><p class="admin-field-help">{t('adStandingUnavailable')}</p></section>
-  const ids = standing ? [...new Set([
+export function buildStandingAccounts(standing) {
+  if (!standing) return []
+  const ids = [...new Set([
     ...standing.restrictions.map((row) => row.user_id),
     ...standing.violations.filter((row) => !row.revoked_at).map((row) => row.user_id),
     ...standing.appeals.filter((row) => row.status === 'open').map((row) => row.user_id),
-  ])] : []
-  const accounts = ids.map((userId) => ({
+  ])]
+  return ids.map((userId) => ({
     userId,
     person: standing.people.find((item) => item.id === userId),
     restriction: standing.restrictions.find((row) => row.user_id === userId) ?? null,
@@ -297,30 +326,54 @@ export function StandingPanel({ standing, reports = [], loading, error, onRetry,
     openAppeal: standing.appeals.find((row) => row.user_id === userId && row.status === 'open') ?? null,
     audit: standing.audit.filter((row) => row.user_id === userId),
   })).sort((a, b) => Number(Boolean(b.openAppeal)) - Number(Boolean(a.openAppeal)) || (SEVERITY[b.restriction?.level] ?? 0) - (SEVERITY[a.restriction?.level] ?? 0))
+}
 
-  return <section class="admin-centers-panel standing-panel">
-    <div class="queue-heading">
-      <h2>{t('adStandingEyebrow')}</h2>
+export function AccountStandingRecords({ standing, reports = [], loading, error, onRetry, onRevoke, onRestrict, onDecide, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
+  const [filter, setFilter] = useState('all')
+  if (standing === null) return <section class="admin-centers-panel sec-panel"><p class="admin-field-help">{t('adStandingUnavailable')}</p></section>
+  const accounts = buildStandingAccounts(standing)
+  const filterLabels = t('adSecAccountFilters')
+  const predicates = {
+    all: () => true,
+    suspended: (account) => account.restriction?.level === 'suspended',
+    appeals: (account) => Boolean(account.openAppeal),
+    other: (account) => account.restriction?.level !== 'suspended' && (Boolean(account.restriction) || account.violations.some((v) => !v.revoked_at)),
+  }
+  const visible = accounts.filter(predicates[filter])
+
+  return <section class="admin-centers-panel sec-panel" aria-labelledby="sec-accounts-title">
+    <div class="sec-panel-head">
+      <div>
+        <span class="ops-eyebrow">{t('adSecAccountsEyebrow')}</span>
+        <h2 id="sec-accounts-title">
+          {t('adSecAccountsTitle')}
+          {standing && <span class={`admin-count-chip${accounts.some((a) => a.restriction?.level === 'suspended') ? ' is-danger' : ''}`}>{accounts.length}</span>}
+        </h2>
+      </div>
     </div>
-    <StandingReviews reviews={reviews} reviewError={reviewError} onReviewRetry={onReviewRetry} onReview={onReview} onLoadOlder={onLoadOlderReviews} focusReportId={focusReportId} lang={lang} />
-    <div class="queue-heading standing-records-heading">
-      <h3>{t('adStandingTitle')}</h3>
-    </div>
+    <p class="admin-field-help">{t('adSecAccountsHelp')}</p>
     <LoadError error={error} onRetry={onRetry} text={t} />
     {loading && !standing ? <p class="admin-field-help"><span class="btn-spinner" aria-hidden="true" /> {t('adStandingLoading')}</p> : <>
+      {accounts.length > 0 && <div class="center-filter-chips sec-filter-chips" role="group" aria-label={t('adShow')}>
+        {ACCOUNT_FILTERS.map((key) => <button type="button" key={key} class={filter === key ? 'is-active' : ''} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+          {filterLabels[key]} <b>{accounts.filter(predicates[key]).length}</b>
+        </button>)}
+      </div>}
       <div class="standing-accounts">
-        {accounts.map((account) => <AccountCard key={account.userId} account={account} standing={standing} reports={reports} onRevoke={onRevoke} onRestrict={onRestrict} onDecide={onDecide} lang={lang} />)}
-        {accounts.length === 0 && <EmptyState icon="shield">{t('adStandingNone')}</EmptyState>}
+        {visible.map((account) => <AccountCard key={account.userId} account={account} standing={standing} reports={reports} onRevoke={onRevoke} onRestrict={onRestrict} onDecide={onDecide} lang={lang} />)}
+        {visible.length === 0 && <EmptyState icon="shield">{accounts.length === 0 ? t('adStandingNone') : t('adSecAccountsNoneFilter')}</EmptyState>}
       </div>
-      {typeof standing?.settings?.guest_sos_enabled === 'boolean' && <GuestSosSwitch enabled={standing.settings.guest_sos_enabled} onChange={onGuestSos} t={t} />}
     </>}
   </section>
 }
 
 // SOS without an account (guest mode): off until MDRRMO approves it and it has
 // been tested in operation. Turning it on or off asks first and is logged.
-function GuestSosSwitch({ enabled, onChange, t }) {
+export function GuestSosSwitch({ enabled, onChange, lang = 'en' }) {
+  const t = (key, vars) => translate(lang, key, vars)
   const [note, setNote] = useState(null)
+  if (typeof enabled !== 'boolean') return null
   const change = async () => {
     setNote(null)
     try {
@@ -329,18 +382,36 @@ function GuestSosSwitch({ enabled, onChange, t }) {
       setNote(changeError.message)
     }
   }
-  return <section class="standing-settings guest-sos-switch" aria-labelledby="guest-sos-switch-title">
-    <h3 id="guest-sos-switch-title">{t('adGuestSosTitle')}</h3>
+  return <section class="admin-centers-panel sec-panel sec-control-card" aria-labelledby="guest-sos-switch-title">
+    <div class="sec-panel-head">
+      <div>
+        <span class="ops-eyebrow">{t('adSecGuestEyebrow')}</span>
+        <h2 id="guest-sos-switch-title">{t('adGuestSosTitle')}</h2>
+      </div>
+      <span class={`sec-badge ${enabled ? 'is-good' : 'is-neutral'}`}>
+        <Icon name={enabled ? 'check' : 'x'} size={13} /> {enabled ? t('adSecStatusActive') : t('adSecStatusOff')}
+      </span>
+    </div>
     <p class={`guest-sos-state ${enabled ? 'is-on' : 'is-off'}`}><Icon name={enabled ? 'check' : 'x'} size={14} /> {t(enabled ? 'adGuestSosOn' : 'adGuestSosOff')}</p>
     <p class="admin-field-help">{t('adGuestSosHelp')}</p>
-    <ConfirmAction class={`standing-action ${enabled ? 'is-warning' : 'is-good'}`} onConfirm={change} ask={{
-      title: t(enabled ? 'adGuestSosOffAsk' : 'adGuestSosOnAsk'),
-      message: t(enabled ? 'adGuestSosOffAskText' : 'adGuestSosOnAskText'),
-      confirmLabel: t(enabled ? 'adGuestSosTurnOff' : 'adGuestSosTurnOn'),
-      cancelLabel: t('cancel'),
-      tone: enabled ? 'warning' : 'danger',
-      icon: 'sos',
-    }}>{t(enabled ? 'adGuestSosTurnOff' : 'adGuestSosTurnOn')}</ConfirmAction>
+    <div class="sec-control-actions">
+      <ConfirmAction class={`standing-action ${enabled ? 'is-warning' : 'is-good'}`} onConfirm={change} ask={{
+        title: t(enabled ? 'adGuestSosOffAsk' : 'adGuestSosOnAsk'),
+        message: t(enabled ? 'adGuestSosOffAskText' : 'adGuestSosOnAskText'),
+        confirmLabel: t(enabled ? 'adGuestSosTurnOff' : 'adGuestSosTurnOn'),
+        cancelLabel: t('cancel'),
+        tone: enabled ? 'warning' : 'danger',
+        icon: 'sos',
+      }}>{t(enabled ? 'adGuestSosTurnOff' : 'adGuestSosTurnOn')}</ConfirmAction>
+    </div>
     {note && <p class="admin-inline-error" role="alert">{note}</p>}
   </section>
+}
+
+export function StandingPanel({ standing, reports = [], loading, error, onRetry, onRevoke, onRestrict, onDecide, onGuestSos, reviews, reviewError, onReviewRetry, onReview, onLoadOlderReviews, focusReportId, lang = 'en' }) {
+  return <div class="sec-stack">
+    <StandingReviews reviews={reviews} reviewError={reviewError} onReviewRetry={onReviewRetry} onReview={onReview} onLoadOlder={onLoadOlderReviews} focusReportId={focusReportId} lang={lang} />
+    <AccountStandingRecords standing={standing} reports={reports} loading={loading} error={error} onRetry={onRetry} onRevoke={onRevoke} onRestrict={onRestrict} onDecide={onDecide} lang={lang} />
+    <GuestSosSwitch enabled={standing?.settings?.guest_sos_enabled} onChange={onGuestSos} lang={lang} />
+  </div>
 }

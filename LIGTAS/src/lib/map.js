@@ -534,7 +534,11 @@ export function createRescuerMarker(layer, team) {
 export function updateRescuerMarker(marker, team) {
   const face = faceHtml(team)
   if (face !== marker.ligtas.face) {
-    marker.setIcon(rescuerIcon(team))
+    // Update the inner avatar/initials in place instead of replacing the whole
+    // Leaflet divIcon node, avoiding marker flicker when name or photo loads.
+    const faceNode = marker.getElement()?.querySelector('.rescuer-marker-face')
+    if (faceNode) faceNode.innerHTML = face
+    else marker.setIcon(rescuerIcon(team))
     marker.ligtas.face = face
     watchFacePhoto(marker, team.initials)
   }

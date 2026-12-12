@@ -38,7 +38,7 @@ function ActionCard({ item, onReview, lang }) {
     : item.kind === 'left_backup' ? t('adRescuerReviewLeftBackup')
       : t('adRescuerReviewClosedAs', { outcome: outcomeLabel(item.outcome, lang) })
   const showActions = !item.verdict || changing
-  return <article class={`standing-account review-item${item.verdict ? ` is-${item.verdict}` : ''}`} data-event={item.event_id}>
+  return <article class={`standing-account review-item${item.verdict ? ` is-${item.verdict}` : ' is-open'}`} data-event={item.event_id}>
     <div class="standing-account-head">
       <div>
         <strong>{title}</strong>
@@ -70,9 +70,16 @@ export function RescuerReviewPanel({ actions, loading, error, onRetry, onReview,
   const items = actions ?? []
   const labels = t('adRescuerReviewFilters')
   const visible = items.filter(filterTests[filter])
-  return <section class="admin-centers-panel standing-panel review-panel">
-    <div class="queue-heading">
-      <div><span class="ops-eyebrow">{t('adRescuerReviewEyebrow')}</span><h2>{t('adRescuerReviewTitle')}</h2></div>
+  const openCount = items.filter(filterTests.open).length
+  return <section class="admin-centers-panel sec-panel review-panel">
+    <div class="sec-panel-head">
+      <div>
+        <span class="ops-eyebrow">{t('adRescuerReviewEyebrow')}</span>
+        <h2>
+          {t('adRescuerReviewTitle')}
+          {actions && <span class={`admin-count-chip${openCount > 0 ? ' is-warning' : ''}`}>{openCount}</span>}
+        </h2>
+      </div>
     </div>
     <p class="admin-field-help">{t('adRescuerReviewIntro')}</p>
     <LoadError error={error} onRetry={onRetry} text={t} />

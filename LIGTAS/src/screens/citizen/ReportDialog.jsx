@@ -7,7 +7,7 @@ import { isInsideSantaMaria } from '../../lib/santaMaria.js'
 import { Icon, REPORT_CATEGORIES, formatDistance, getCurrentPosition, reportTypeStyle, useDialogFocus } from '../../lib/ui.jsx'
 import { bilingualReportType } from '../../lib/i18n.js'
 import { isRoughFix } from '../../lib/map.js'
-import { rescueHotline } from '../../lib/hotlines.js'
+import { nationalEmergency, rescueHotline } from '../../lib/hotlines.js'
 
 // "Others" must say what kind of incident it is (stored as report_type_other).
 const OTHER_MAX = 60
@@ -18,9 +18,11 @@ const LIVE_PHOTO_MS = 10 * 60 * 1000
 
 // limit: a report limit already reached (lib/limits.js); the form is replaced
 // by an explanation, with SOS and the hotline for emergencies.
-export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone, limit: limitNow = null, onSos }) {
+export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone, limit: limitNow = null, isSuspended = false, suspensionReason = null, onOpenStanding = null, onSuspended = null, onSos }) {
   // Decided when the form opens, so it never changes while a report is being sent.
   const [limit] = useState(limitNow)
+  const [suspendedNow, setSuspendedNow] = useState(false)
+  const suspended = isSuspended || suspendedNow
   const [reportType, setReportType] = useState('Flooding')
   const [otherType, setOtherType] = useState('')
   const [otherError, setOtherError] = useState(false)
@@ -196,7 +198,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
 
   const submit = async (event) => {
     event.preventDefault()
-    if (submittingRef.current) return
+    if (submittingRef.current || suspended) return
     const otherText = otherType.replace(/\s+/g, ' ').trim()
     if (reportType === 'Other' && otherText.length < 2) {
       setOtherError(true)
@@ -246,10 +248,16 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
       onDone(receipt?.status === 'Paused' ? 'paused' : 'sent')
     } catch (submitError) {
       if (isNetworkError(submitError) || [502, 503, 504].includes(submitError?.status)) return saveForLater()
+      const message = submitError instanceof Error ? submitError.message : ''
+      if (/account is suspended/i.test(message)) {
+        setSuspendedNow(true)
+        onSuspended?.()
+        return
+      }
       // Signed out elsewhere: keep the report, which is sent after signing in
       // again (the app is already returning to the sign-in screen).
       if (submitError?.code === SESSION_ENDED) return saveForLater()
-      setError(submitError instanceof Error ? submitError.message : 'Could not submit incident report.')
+      setError(message || 'Could not submit incident report.')
     } finally {
       submittingRef.current = false
       setIsSubmitting(false)
@@ -266,7 +274,19 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
         <div><span class="ops-eyebrow">{t('reportEyebrow')}</span><h2 id="citizen-report-title">{t('reportTitle')}</h2></div>
         <button type="button" class="alert-modal-close" aria-label={t('close')} disabled={isSubmitting} onClick={onClose}>×</button>
       </div>
-      {limit && <div class="report-limit" role="alert">
+      {suspended && <div class="report-limit report-limit--suspended" role="alert">
+        <span class="report-limit-icon is-suspended" aria-hidden="true"><Icon name="blocked" size={22} /></span>
+        <h3>{t('sosSuspendedTitle')}</h3>
+        <p>{t('reportSuspendedText')}</p>
+        {suspensionReason && <p class="sos-suspended-reason">{t('sosSuspendedReason', { reason: suspensionReason })}</p>}
+        <p class="report-limit-emergency">{t('sosSuspendedEmergency')}</p>
+        <div class="report-limit-actions">
+          <a class="report-limit-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={17} /> {t('limitCall', { name: rescueHotline.name })}</a>
+          <a class="guest-call-911" href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={16} /> {t('sosCall911')}</a>
+          {onOpenStanding && <button type="button" class="standing-action" onClick={onOpenStanding}><Icon name="shield" size={15} /> {t('sosSuspendedAppeal')}</button>}
+        </div>
+      </div>}
+      {!suspended && limit && <div class="report-limit" role="alert">
         <span class="report-limit-icon" aria-hidden="true"><Icon name="clock" size={22} /></span>
         <h3>{t(`limit_${limit}_title`)}</h3>
         <p>{t(`limit_${limit}_text`)}</p>
@@ -276,7 +296,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
           <a class="report-limit-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={17} /> {t('limitCall', { name: rescueHotline.name })}</a>
         </div>
       </div>}
-      {!limit && <>
+      {!suspended && !limit && <>
       <p class="incident-report-prompt">{t('reportPrompt')}</p>
       {!hasPhone &&<p class="report-phone-hint"><Icon name="phone" size={15} /><span>{t('phoneHint')}</span><button type="button" onClick={onAddPhone}>{t('addPhone')}</button></p>}
       <div class="report-type-grid" role="group" aria-label={t('reportTypeGroup')}>

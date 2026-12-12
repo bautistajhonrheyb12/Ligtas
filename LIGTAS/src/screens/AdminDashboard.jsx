@@ -87,12 +87,8 @@ import { useConfirm } from '../components/ConfirmDialog.jsx'
 import { rejectQuestion } from './admin/reportDecisions.js'
 import { placeReport } from '../lib/callLocation.js'
 import { ReportsPanel, reportSignature } from './admin/ReportsPanel.jsx'
-import { SecurityPanel } from './admin/SecurityPanel.jsx'
-import { StandingPanel } from './admin/StandingPanel.jsx'
-import { SmsPanel } from './admin/SmsPanel.jsx'
-import { DrillPanel } from './admin/DrillPanel.jsx'
 import { SituationSummary } from './admin/SituationSummary.jsx'
-import { RescuerReviewPanel } from './admin/RescuerReviewPanel.jsx'
+import { SecurityWorkspace } from './admin/SecurityWorkspace.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { syncPush } from '../lib/push.js'
@@ -1001,11 +997,33 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'security' && <>
         {noticeBanner}
-        <SecurityPanel flags={security.flags} people={security.people} loading={securityLoading} error={securityError} onRetry={retrySecurity} country={networkCountry} onClear={handleClearFlags} lang={lang} />
-        <StandingPanel standing={standing} reports={reports} loading={standing === undefined} error={standingError} onRetry={() => { setStandingError(''); loadStanding() }} onRevoke={handleRevoke} onRestrict={handleRestrict} onDecide={handleDecide} onGuestSos={handleGuestSos} reviews={standingReviews} reviewError={standingReviewError} onReviewRetry={() => { setStandingReviewError(null); reloadStandingReviews.now() }} onReview={handleStandingReview} onLoadOlderReviews={loadOlderStandingReviews} focusReportId={standingReviewFocus} lang={lang} />
-        <SmsPanel lang={lang} />
-        <DrillPanel lang={lang} />
-        <RescuerReviewPanel actions={rescuerActions} loading={rescuerActions === undefined} error={rescuerActionsError} onRetry={() => { setRescuerActionsError(''); loadRescuerActions() }} onReview={handleReviewAction} lang={lang} />
+        <SecurityWorkspace
+          security={security}
+          securityLoading={securityLoading}
+          securityError={securityError}
+          onRetrySecurity={retrySecurity}
+          networkCountry={networkCountry}
+          onClearFlags={handleClearFlags}
+          standing={standing}
+          reports={reports}
+          standingError={standingError}
+          onRetryStanding={() => { setStandingError(''); loadStanding() }}
+          onRevoke={handleRevoke}
+          onRestrict={handleRestrict}
+          onDecide={handleDecide}
+          onGuestSos={handleGuestSos}
+          standingReviews={standingReviews}
+          standingReviewError={standingReviewError}
+          onReviewRetry={() => { setStandingReviewError(null); reloadStandingReviews.now() }}
+          onStandingReview={handleStandingReview}
+          onLoadOlderReviews={loadOlderStandingReviews}
+          focusReportId={standingReviewFocus}
+          rescuerActions={rescuerActions}
+          rescuerActionsError={rescuerActionsError}
+          onRetryRescuerActions={() => { setRescuerActionsError(''); loadRescuerActions() }}
+          onReviewAction={handleReviewAction}
+          lang={lang}
+        />
       </>}
     </div>}
 

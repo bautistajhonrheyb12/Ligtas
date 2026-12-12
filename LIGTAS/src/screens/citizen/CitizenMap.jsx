@@ -13,8 +13,6 @@ import {
   createRescuerMarker,
   isRoughFix,
   drawEvacuationCenters,
-  drawEvacuationRoute,
-  drawEvacuationTarget,
   drawFloodHistory,
   drawHazardHistory,
   drawMapPoints,
@@ -28,7 +26,6 @@ import {
   showsWholeTown,
   removeLigtasMap,
   removeRescuerMarker,
-  updateEvacuationRoute,
   updateRescuerMarker,
   updateRoute,
   watchMapSize,
@@ -94,7 +91,7 @@ function refit(map, container, wholeTown) {
 
 // isSheetOpen: the panel is pulled up over the map (on phones the key then
 // steps aside instead of hiding under it).
-export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDENTS, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, isSheetOpen = false, t, lang = 'en', onNavigateCenter, onCenterDetails, tracking = null, evacuationRoute = null }) {
+export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDENTS, userPosition, focusTarget, locationError, isLocating, onLocate, isFullscreen = false, isSheetOpen = false, t, lang = 'en', onNavigateCenter, onCenterDetails, tracking = null }) {
   // The popup buttons always call the latest handlers.
   const centerActionsRef = useRef({})
   centerActionsRef.current = { navigate: onNavigateCenter, details: onCenterDetails }
@@ -115,9 +112,6 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
   const historyFiltered = hasHistoryFilter(historyFilters)
   const historySites = history ? filterSites(history.sites, historyFilters) : []
   const userLayerRef = useRef(null)
-  const evacLayerRef = useRef(null)
-  const evacPartsRef = useRef({ route: null, target: null })
-  const framedEvacCenterRef = useRef(null)
   const trackLayerRef = useRef(null)
   const framedSosRef = useRef(null)
   // What the tracking layer shows, kept between updates so nothing is redrawn
@@ -140,8 +134,6 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
     map.on('zoomend', () => drawCentersRef.current())
     // Kept apart so frequent location updates don't redraw every marker.
     userLayerRef.current = L.layerGroup().addTo(map)
-    // Automatic route from the user's location to the nearest confirmed center.
-    evacLayerRef.current = L.layerGroup().addTo(map)
     // The rescuer coming to the person's open SOS, the route and the SOS spot.
     trackLayerRef.current = L.layerGroup().addTo(map)
     map.on('dragstart', () => { userMovedRef.current = true })
@@ -152,8 +144,6 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
       layerRef.current = null
       centersLayerRef.current = null
       userLayerRef.current = null
-      evacLayerRef.current = null
-      evacPartsRef.current = { route: null, target: null }
       trackLayerRef.current = null
       trackPartsRef.current.teams.forEach((marker) => cancelAnimationFrame(marker.ligtas?.frame ?? 0))
       trackPartsRef.current = { route: null, sos: null, teams: new Map() }
@@ -228,41 +218,6 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
   const trackingMode = tracking?.mode === 'tracking' || tracking?.mode === 'waiting' ? tracking.mode : null
   const isShown = (freshness) => freshness?.state === 'live' || freshness?.state === 'stale' || freshness?.state === 'lost'
 
-  // Automatic evacuation route: drawn from the user's current position to the
-  // nearest confirmed evacuation center (hidden while an active SOS rescue
-  // tracking overlay is displayed so SOS tracking always takes priority).
-  const activeEvacRoute = !trackingMode && evacuationRoute?.center && evacuationRoute?.route?.coords?.length > 1
-    ? evacuationRoute
-    : null
-  useEffect(() => {
-    const map = mapInstanceRef.current
-    const layer = evacLayerRef.current
-    if (!map || !layer) return
-    const parts = evacPartsRef.current
-    if (!activeEvacRoute) {
-      layer.clearLayers()
-      evacPartsRef.current = { route: null, target: null }
-      framedEvacCenterRef.current = null
-      return
-    }
-    const { center, route, alreadyNearby } = activeEvacRoute
-    const coords = route.coords
-    if (parts.route) updateEvacuationRoute(parts.route, coords, { nearby: Boolean(alreadyNearby) })
-    else parts.route = drawEvacuationRoute(layer, coords, { nearby: Boolean(alreadyNearby) })
-
-    if (parts.target) parts.target.setLatLng([center.latitude, center.longitude])
-    else parts.target = drawEvacuationTarget(layer, center, center.name)
-
-    // Frame the user and their nearest confirmed center once when the route
-    // first appears (or switches to a different center), unless they already
-    // dragged the map themselves.
-    if (!userMovedRef.current && framedEvacCenterRef.current !== center.id && mapRef.current) {
-      framedEvacCenterRef.current = center.id
-      const bounds = L.latLngBounds(coords).extend([center.latitude, center.longitude])
-      if (userPosition) bounds.extend([userPosition.latitude, userPosition.longitude])
-      map.fitBounds(bounds, { ...overlayPadding(mapRef.current), maxZoom: alreadyNearby ? 17 : 16 })
-    }
-  }, [activeEvacRoute?.center?.id, activeEvacRoute?.route, activeEvacRoute?.alreadyNearby])
   useEffect(() => {
     const map = mapInstanceRef.current
     const layer = trackLayerRef.current
@@ -317,8 +272,9 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
       parts.teams.delete(id)
     }
 
-    if (position && isShown(freshness) && citizen && framedSosRef.current !== report.id && mapRef.current) {
-      framedSosRef.current = report.id
+    const frameKey = `${report.id}:${responder?.rescuerId ?? ''}`
+    if (position && isShown(freshness) && citizen && framedSosRef.current !== frameKey && mapRef.current) {
+      framedSosRef.current = frameKey
       map.fitBounds(L.latLngBounds([[position.latitude, position.longitude], [citizen.latitude, citizen.longitude]]), { ...overlayPadding(mapRef.current), maxZoom: 16 })
     }
   }, [trackingMode, tracking?.report?.id, tracking?.position, tracking?.route, tracking?.citizen?.latitude, tracking?.citizen?.longitude, tracking?.freshness?.state, tracking?.freshness?.minutes, tracking?.responder, tracking?.otherTeams, lang])
@@ -359,7 +315,7 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
       text={{ title: t('legendTitle'), layers: t('legendLayers'), someHidden: t('legendSomeHidden') }}
       credit="© OpenStreetMap contributors"
       isHidden={isSheetOpen}
-      groups={citizenLegend({ t, points, centers, publicIncidents, history: shown.history && history ? { sites: historySites, squares: history.squares, filtered: historyFiltered } : null, userPosition, trackingMode, tracking, isShown, hasEvacRoute: Boolean(activeEvacRoute) })}
+      groups={citizenLegend({ t, points, centers, publicIncidents, history: shown.history && history ? { sites: historySites, squares: history.squares, filtered: historyFiltered } : null, userPosition, trackingMode, tracking, isShown })}
       extra={shown.history && history?.sites.length > 0 ? <HistoryFilters sites={history.sites} filters={historyFilters} onChange={setHistoryFilters} t={t} /> : null}
       note={!trackingMode ? t('legendSosNote') : teamsOnMap(tracking, isShown).length === 0 ? t('legendWaitingTeam') : ''}
       layers={[
@@ -388,7 +344,7 @@ function teamsOnMap(tracking, isShown) {
 // state a team is shown in gets its own line: coming (with the direction
 // arrow when the map shows one), a location a few minutes old, the last
 // known place.
-function citizenLegend({ t, points, centers, publicIncidents, history, userPosition, trackingMode, tracking, isShown, hasEvacRoute = false }) {
+function citizenLegend({ t, points, centers, publicIncidents, history, userPosition, trackingMode, tracking, isShown }) {
   const teams = trackingMode ? teamsOnMap(tracking, isShown) : []
   const has = (state) => teams.some((team) => team.state === state)
   // The map draws the arrow for a live or few-minutes-old team with a known
@@ -403,9 +359,6 @@ function citizenLegend({ t, points, centers, publicIncidents, history, userPosit
       tracking?.route?.coords?.length > 1 && { id: 'route', sample: SAMPLES.route(Boolean(tracking.route.old)), label: tracking.route.old ? t('legendRouteOld') : t('legendRoute') },
     ].filter(Boolean) },
     ...placeGroups(t, { points, centers }),
-    hasEvacRoute && { id: 'evac-route', title: t('legendGroupEvacRoute'), items: [
-      { id: 'evac-route', sample: SAMPLES.evacRoute(), label: t('legendEvacRoute') },
-    ] },
     publicIncidents.length > 0 && { id: 'verified-hazards', title: t('publicHazardTitle'), items: [
       { id: 'approximate', sample: SAMPLES.report(...reportMarkerColors.Urgent, { label: '!' }), label: t('publicHazardApproximate') },
     ] },

@@ -33,16 +33,18 @@ const UPDATE_ERRORS = [[/closed/i, 'sosUpdateClosed'], [/wait a few seconds/i, '
 // The database's refusals for an SOS for someone else, translated.
 const OTHER_ERRORS = [[/outside Santa Maria/i, 'sosOtherOutside'], [/3 open SOS for other people/i, 'sosOtherTooMany'], [/mark where they are/i, 'sosOtherWhereNeeded']]
 
-export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, ownerId = null, onClose, onSent, onSaved }) {
+export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openStep = null, ownerId = null, isSuspended = false, suspensionReason = null, onOpenStanding = null, onSuspended = null, onClose, onSent, onSaved }) {
   const [requested, setRequested] = useState(null)
   const [requestFailure, setRequestFailure] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [locationText, setLocationText] = useState('')
   const [note, setNote] = useState('')
-  const [phase, setPhase] = useState(openSos ? 'active' : 'confirm')
+  const [phase, setPhase] = useState(openSos ? 'active' : isSuspended ? 'suspended' : 'confirm')
   const [activeId, setActiveId] = useState(openSos?.id ?? null)
   const activeSos = openSos?.id === activeId ? openSos : null
-  const view = phase === 'active' && !activeSos ? 'closed' : phase
+  const view = phase === 'active' && !activeSos ? 'closed'
+    : isSuspended && ['confirm', 'sending', 'offline', 'unconfirmed', 'failed', 'queued'].includes(phase) ? 'suspended'
+      : phase
   const [update, setUpdate] = useState('')
   const [updating, setUpdating] = useState(false)
   const [updateStatus, setUpdateStatus] = useState(null)
@@ -142,6 +144,11 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   const send = async (event) => {
     event?.preventDefault()
     if (sentRef.current || sendingRef.current) return
+    if (isSuspended) {
+      submissionRef.current = null
+      setPhase('suspended')
+      return
+    }
     const sendMode = mode
     const landmark = locationText.replace(/\s+/g, ' ').trim()
     // For someone else, where they are is needed: a pin or a description.
@@ -205,6 +212,13 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         return
       }
       const message = sendError instanceof Error ? sendError.message : ''
+      if (/account is suspended/i.test(message)) {
+        submissionRef.current = null
+        setError('')
+        setPhase('suspended')
+        onSuspended?.()
+        return
+      }
       const known = sendMode === 'other' && OTHER_ERRORS.find(([pattern]) => pattern.test(message))
       setError(known ? t(known[1]) : message || t('sosFailed'))
       if (reportRetryable(sendError)) setPhase('failed')
@@ -299,7 +313,21 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
     if (event.target === event.currentTarget && phase !== 'sending') onClose()
   }}>
     <section ref={dialogRef} class={`alert-modal sos-dialog${isOther && phase !== 'sent' ? ' is-other' : ''}`} role="alertdialog" aria-modal="true" aria-labelledby="sos-title" aria-describedby="sos-text">
-      <div class={`sos-badge${phase === 'sent' ? ' is-sent' : ''}`} aria-hidden="true"><Icon name={phase === 'sent' ? 'check' : 'sos'} size={34} /></div>
+      <div class={`sos-badge${phase === 'sent' ? ' is-sent' : view === 'suspended' ? ' is-suspended' : ''}`} aria-hidden="true"><Icon name={phase === 'sent' ? 'check' : view === 'suspended' ? 'blocked' : 'sos'} size={34} /></div>
+      {view === 'suspended' && <div class="sos-result sos-suspended" ref={resultRef} tabIndex="-1">
+        <h2 id="sos-title">{t('sosSuspendedTitle')}</h2>
+        <p id="sos-text">{t('sosSuspendedText')}</p>
+        {suspensionReason && <p class="sos-suspended-reason">{t('sosSuspendedReason', { reason: suspensionReason })}</p>}
+        <p class="sos-offline">{t('sosSuspendedEmergency')}</p>
+        <div class="guest-call-row">
+          <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
+          <a class="guest-call-911" href={`tel:${nationalEmergency.number}`}><Icon name="phone" size={16} /> {t('sosCall911')}</a>
+        </div>
+        <div class="sos-actions">
+          {onOpenStanding && <button type="button" class="sos-retry" onClick={onOpenStanding}><Icon name="shield" size={15} /> {t('sosSuspendedAppeal')}</button>}
+          <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
+        </div>
+      </div>}
       {view === 'active' && <form class="sos-active" onSubmit={sendUpdate}>
         <h2 id="sos-title">{t('sosActiveTitle')}</h2>
         {activeSos.request_mode === 'other' && <p class="sos-other-note"><Icon name="users" size={15} /> {t('sosTrackOther')}{activeSos.victim_name ? `: ${activeSos.victim_name}` : ''}</p>}
@@ -320,9 +348,9 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
         </div>
         <SosOutcomeControls key={activeSos.id} report={activeSos} lang={lang} />
         {activeSos.request_mode === 'other' && <SosPlaceCorrection key={`place:${activeSos.id}`} report={activeSos} lang={lang} />}
-        {activeSos.request_mode === 'other'
+        {!isSuspended && (activeSos.request_mode === 'other'
           ? <button type="button" class="sos-other-switch" onClick={() => { setMode('self'); setUpdateStatus(null); setIsPinning(false); setPhase('confirm') }}><Icon name="user" size={15} /> {t('sosModeSelf')}</button>
-          : <button type="button" class="sos-other-switch" onClick={() => { setMode('other'); setUpdateStatus(null); setIsPinning(!otherPin); setPhase('confirm') }}><Icon name="users" size={15} /> {t('sosModeOther')}</button>}
+          : <button type="button" class="sos-other-switch" onClick={() => { setMode('other'); setUpdateStatus(null); setIsPinning(!otherPin); setPhase('confirm') }}><Icon name="users" size={15} /> {t('sosModeOther')}</button>)}
         <button type="button" class="sos-cancel sos-active-close" onClick={onClose}>{t('close')}</button>
       </form>}
       {view === 'closed' && <div class="sos-result" ref={resultRef} tabIndex="-1">
@@ -341,7 +369,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
           <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>
         </div>
       </div>}
-      {(phase === 'confirm' || phase === 'sending') && <form onSubmit={send}>
+      {(view === 'confirm' || view === 'sending') && <form onSubmit={send}>
         <h2 id="sos-title">{t('sosConfirmTitle')}</h2>
         <div class="guest-chips sos-mode" role="radiogroup" aria-label={t('sosModeLabel')}>
           {['self', 'other'].map((kind) => <button type="button" role="radio" aria-checked={mode === kind} class={`guest-chip${mode === kind ? ' is-on' : ''}`} onClick={() => chooseMode(kind)} disabled={phase === 'sending'} key={kind}>

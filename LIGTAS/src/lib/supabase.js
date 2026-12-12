@@ -149,6 +149,7 @@ function writeCache(key, data) {
 // Saved responses belong to whoever was signed in, so they are cleared on sign-out.
 export function clearCachedData() {
   cacheGeneration += 1
+  rescuerAvatarCache.clear()
   try {
     Object.keys(localStorage).filter((key) => key.startsWith(CACHE_PREFIX)).forEach((key) => localStorage.removeItem(key))
   } catch {
@@ -2115,21 +2116,32 @@ export async function getRescuerLocations() {
 // The database lets the person who sent an open SOS see only the rescuer
 // assigned to it (20261203090000_sos_tracking.sql); anyone else gets nothing.
 
-// The rescuer on my open SOS: { rescuerId, name, photoUrl }, or null.
+// In-memory cache of rescuer profile photos downloaded for active SOS tracking,
+// so repeated team refreshes never block position fetches or re-download files.
+const rescuerAvatarCache = new Map()
+
+export async function getRescuerAvatarUrl(avatarPath) {
+  if (!avatarPath) return null
+  if (rescuerAvatarCache.has(avatarPath)) return rescuerAvatarCache.get(avatarPath)
+  const { data: photo } = await requireClient().storage.from(AVATAR_BUCKET).download(avatarPath)
+  const url = photo ? await blobToDataUrl(photo).catch(() => null) : null
+  rescuerAvatarCache.set(avatarPath, url)
+  return url
+}
+
 // Every team on my open SOS, the lead first, then any backup teams:
-// [{ rescuerId, name, photoUrl, role: 'lead' | 'backup', stage }].
+// [{ rescuerId, name, avatarPath, photoUrl, role: 'lead' | 'backup', stage }].
+// Returns team metadata immediately without blocking on avatar file downloads.
 export async function getMySosTeams(reportId) {
   const { data, error } = await requireClient().rpc('my_sos_responder', { report: reportId })
   if (error) throw localError('failLoadYourRescuer', error.message)
-  return Promise.all((data ?? []).map(async (row) => {
-    let photoUrl = null
-    if (row.avatar_path) {
-      // Downloaded rather than linked, so it still shows if the signal drops.
-      const { data: photo } = await requireClient().storage.from(AVATAR_BUCKET).download(row.avatar_path)
-      photoUrl = photo ? await blobToDataUrl(photo).catch(() => null) : null
-    }
-    // Before the backup teams migration there is only the lead.
-    return { rescuerId: row.rescuer_id, name: (row.display_name ?? '').trim() || null, photoUrl, role: row.team_role ?? 'lead', stage: row.stage ?? null }
+  return (data ?? []).map((row) => ({
+    rescuerId: row.rescuer_id,
+    name: (row.display_name ?? '').trim() || null,
+    avatarPath: row.avatar_path ?? null,
+    photoUrl: row.avatar_path && rescuerAvatarCache.has(row.avatar_path) ? rescuerAvatarCache.get(row.avatar_path) : null,
+    role: row.team_role ?? 'lead',
+    stage: row.stage ?? null,
   }))
 }
 
@@ -2499,7 +2511,9 @@ export function onRealtimeRecovered(listener) {
 }
 
 // Calls onChange for every insert/update/delete the signed-in user may see.
-export function subscribeToTable(table, onChange) {
+// Optional onSubscribed runs each time the channel reaches SUBSCRIBED so
+// callers can close any gap between an initial REST read and live events.
+export function subscribeToTable(table, onChange, { onSubscribed } = {}) {
   if (!supabase) return () => {}
   const name = `ligtas-${table}-${++channelCount}`
   channelStates.set(name, 'JOINING')
@@ -2510,7 +2524,10 @@ export function subscribeToTable(table, onChange) {
     .subscribe((status) => {
       if (!channelStates.has(name)) return
       channelStates.set(name, status)
-      if (status === 'SUBSCRIBED') everSubscribed.add(name)
+      if (status === 'SUBSCRIBED') {
+        everSubscribed.add(name)
+        onSubscribed?.()
+      }
       announceHealth()
     })
   return () => {

@@ -144,6 +144,55 @@ export function travelHeading(previous, next, previousHeading = null) {
   return distanceM(from, to) < 8 ? previousHeading : Math.round(bearing(from, to))
 }
 
+// Only real, finite coordinates count as a rescuer or citizen position.
+export function isValidTrackedPoint(point) {
+  return Boolean(point)
+    && Number.isFinite(point.latitude)
+    && Number.isFinite(point.longitude)
+    && Math.abs(point.latitude) <= 90
+    && Math.abs(point.longitude) <= 180
+    && !(point.latitude === 0 && point.longitude === 0)
+}
+
+const positionTimestamp = (value) => {
+  const parsed = value ? Date.parse(value) : NaN
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+// Monotonically merges incoming rescuer positions into state without letting a
+// slower REST response overwrite a newer realtime fix, and keeps the same
+// object reference when nothing changed to avoid redundant map redraws.
+export function mergeTrackedPositions(current, incoming, allowedIds = null) {
+  let changed = false
+  const next = {}
+  const allowed = allowedIds ? new Set(allowedIds) : null
+
+  for (const [id, existing] of Object.entries(current ?? {})) {
+    if (allowed && !allowed.has(id)) {
+      changed = true
+      continue
+    }
+    next[id] = existing
+  }
+
+  for (const [id, candidate] of Object.entries(incoming ?? {})) {
+    if (allowed && !allowed.has(id)) continue
+    if (!isValidTrackedPoint(candidate)) continue
+    const existing = next[id]
+    if (existing && positionTimestamp(candidate.updated_at) < positionTimestamp(existing.updated_at)) continue
+    const updated = existing
+      && existing.updated_at === candidate.updated_at
+      && existing.latitude === candidate.latitude
+      && existing.longitude === candidate.longitude
+      ? existing
+      : { ...candidate, heading: travelHeading(existing, candidate, existing?.heading ?? null) }
+    if (updated !== existing) changed = true
+    next[id] = updated
+  }
+
+  return changed ? next : current
+}
+
 // The SOS the panel follows: the newest open one. A person has one open SOS
 // (pressing SOS again opens it); an older one still open, with or without a
 // rescuer, never hides the newest.

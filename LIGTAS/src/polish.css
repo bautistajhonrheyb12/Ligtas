@@ -452,11 +452,15 @@ p.corroboration-note .ui-icon { color: var(--ui-green-text); }
 .standing { display: grid; gap: 14px; }
 .standing-status { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--ui-border-line); border-radius: 14px; background: rgb(var(--green-97-bg)); color: var(--ui-ink-text); }
 .standing-status.is-warning, .standing-status.is-paused { border-color: rgb(var(--amber-88-line)); background: rgb(var(--amber-98-bg)); }
+.standing-status.is-suspended { border-color: rgb(var(--red-74-line)); background: rgb(var(--red-96-bg)); }
 .standing-status .ui-icon { flex: none; margin-top: 2px; color: var(--ui-green-text); }
 .standing-status.is-warning .ui-icon, .standing-status.is-paused .ui-icon { color: rgb(var(--amber-48-text)); }
+.standing-status.is-suspended .ui-icon { color: rgb(var(--red-56-2-text)); }
 .standing-status strong { display: block; font-size: 15px; }
 .standing-status p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.standing-reason-note { font-weight: 700; color: var(--ui-ink-text); }
 .standing-sos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-weight: 700; }
+.standing-sos.is-suspended { color: rgb(var(--red-56-2-text)); }
 .standing-sos a { display: inline-flex; align-items: center; min-height: 44px; color: rgb(var(--red-56-2-text)); font-weight: 800; }
 .standing-group h3 { margin: 0 0 6px; font-size: 14px; }
 .standing-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -472,8 +476,14 @@ p.corroboration-note .ui-icon { color: var(--ui-green-text); }
 .standing-appeal-status.is-error { color: rgb(var(--red-56-2-text)); }
 .standing-decided { margin: 6px 0 0; font-size: 13.5px; line-height: 1.45; }
 .standing-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px solid rgb(var(--amber-88-line)); border-radius: 12px; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); font-size: 13.5px; font-weight: 600; }
+.standing-banner.is-suspended { border-color: rgb(var(--red-74-line)); color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); }
 .standing-banner span { flex: 1 1 200px; }
+.standing-banner a { color: inherit; font-weight: 800; text-decoration: underline; }
 .standing-banner button { min-height: 44px; padding: 0 12px; border: 1px solid currentColor; border-radius: 10px; color: inherit; background: transparent; font: inherit; font-weight: 800; cursor: pointer; }
+.sos-badge.is-suspended { color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); }
+.sos-suspended-reason { margin: 8px 0; padding: 9px 12px; border: 1px solid rgb(var(--red-74-line)); border-radius: 10px; background: rgb(var(--red-96-bg)); color: rgb(var(--red-56-2-text)); font-size: 13.5px; font-weight: 700; line-height: 1.45; }
+.sos-suspended .guest-call-row { margin: 12px 0; }
+.report-limit-icon.is-suspended { color: rgb(var(--red-56-2-text)); background: rgb(var(--red-96-bg)); }
 
 /* Account standing for admins (Security page) and on report cards */
 .standing-panel { margin-top: 18px; }

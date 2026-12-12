@@ -307,6 +307,9 @@
 .sos-track-fresh.is-live { color: rgb(var(--green-47-2-text)); background: rgb(var(--green-97-bg)); }
 .sos-track-fresh.is-live i { width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--green-62-bg)); animation: live-pulse 1.6s ease-out infinite; }
 .sos-track-fresh.is-stale { color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); }
+.sos-track-fresh.is-loading,
+.sos-track-fresh.is-waiting { color: rgb(var(--blue-52-text)); background: rgb(var(--blue-95-bg)); }
+.sos-track-fresh .btn-spinner { width: 11px; height: 11px; margin: 0; }
 .sos-track-fresh.is-lost,
 .sos-track-fresh.is-none { color: rgb(var(--red-45-text)); background: rgb(var(--red-96-bg)); }
 .sos-track-metrics { margin: 0; color: var(--ui-ink-text); font: 800 18px/1.3 Manrope, sans-serif; }
@@ -382,6 +385,8 @@ path.evac-route.is-nearby { stroke-dasharray: 4 7; }
 .sos-track-status { font-weight: 700; }
 .sos-track-others li { display: block; }
 .sos-track-rescuer.is-nearby .sos-track-status, .sos-track-rescuer.is-arrived .sos-track-status { color: rgb(var(--green-47-2-text)); }
+.sos-track-waiting-location { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border: 1px solid rgb(var(--blue-88-line)); border-radius: 10px; color: rgb(var(--blue-52-text)); background: rgb(var(--blue-95-bg)); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+.sos-track-waiting-location .ui-icon { flex: none; margin-top: 2px; }
 .sos-track-signal { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: rgb(var(--red-45-text)); font-size: 12.5px; font-weight: 700; line-height: 1.4; }
 .sos-track-signal svg { flex: none; margin-top: 2px; }
 /* Details about a team coming */
@@ -567,6 +572,8 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
 .sos-peek-signal.is-unstable,
 .sos-peek-signal.is-reconnecting,
 .sos-peek-signal.is-offline { color: rgb(var(--amber-48-text)); }
+.sos-peek-signal.is-loading,
+.sos-peek-signal.is-waiting { color: rgb(var(--blue-52-text)); }
 .sos-peek-signal.is-lost,
 .sos-peek-signal.is-none,
 .sos-peek-signal.is-serverDown { color: rgb(var(--red-45-text)); }
