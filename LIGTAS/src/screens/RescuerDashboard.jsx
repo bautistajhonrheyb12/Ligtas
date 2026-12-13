@@ -1274,11 +1274,11 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       {activeTab === 'calls' && <NotificationPrompt role="rescuer" lang={lang} />}
 
       {/* Never "All clear" when the calls simply could not be loaded. */}
-      {activeTab === 'calls' && <section class={`rx-hero${unclaimedCount === 0 && !reportsLoading && !reportsLoadError ? ' is-clear' : ''}`} aria-live="polite">
+      {activeTab === 'calls' && <section class={`rx-hero${unclaimedCount === 0 && !reportsLoading && !reportsLoadError ? ' is-clear' : ''}`}>
         <span class="rx-hero-greeting">{(profileName || myName) ? t('rxGreetingName', { greeting, name: profileName || myName }) : t('rxGreetingTeam', { greeting })}</span>
         <div class="rx-hero-count">
           <strong>{reportsLoading || reportsLoadError ? '–' : <CountUp value={unclaimedCount} />}</strong>
-          <span>{reportsLoading ? t('rxCheckingCalls') : reportsLoadError ? t('callsLoadFailed') : unclaimedCount === 0 ? t('rxAllClearHero') : unclaimedCount === 1 ? t('rxCallNeedsTeam') : t('rxCallsNeedTeam')}</span>
+          <span aria-live="polite">{reportsLoading ? t('rxCheckingCalls') : reportsLoadError ? t('callsLoadFailed') : unclaimedCount === 0 ? t('rxAllClearHero') : unclaimedCount === 1 ? t('rxCallNeedsTeam') : t('rxCallsNeedTeam')}</span>
         </div>
         <div class="rx-hero-meta">
           <button type="button" onClick={() => setActiveTab('active')}><Icon name="navigate" size={14} /> {t('rxActiveForYou', { n: myReports.length })}</button>
@@ -1449,9 +1449,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           <div><h2 id="rx-alerts-title">{t('rxAlertsTitle')}</h2><small>{t('rxActiveUpdates', { n: alerts.length })}</small></div>
           <button type="button" class="rx-btn rx-btn--accent" onClick={() => { setAlertsError(''); setNewAlertPhoto(null); setIsAlertFormOpen(true) }}><Icon name="plus" size={18} /> {t('rxNewAlert')}</button>
         </div>
-        <div class="rx-segment" role="tablist" aria-label={t('rxAlertFilter')}>
-          <button type="button" role="tab" aria-selected={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{alerts.length}</b></button>
-          <button type="button" role="tab" aria-selected={alertFilter === 'urgent'} class={alertFilter === 'urgent' ? 'is-active' : ''} onClick={() => setAlertFilter('urgent')}>{t('filterWarnings')} <b>{alerts.filter((alert) => alert.severity !== 'Low Severity').length}</b></button>
+        <div class="rx-segment" role="group" aria-label={t('rxAlertFilter')}>
+          <button type="button" aria-pressed={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{alerts.length}</b></button>
+          <button type="button" aria-pressed={alertFilter === 'urgent'} class={alertFilter === 'urgent' ? 'is-active' : ''} onClick={() => setAlertFilter('urgent')}>{t('filterWarnings')} <b>{alerts.filter((alert) => alert.severity !== 'Low Severity').length}</b></button>
         </div>
         <LoadError error={alertsLoadError} onRetry={retryAlerts} text={t} />
         {alertsError && !isAlertFormOpen && <p class="admin-notice" role="alert">{alertsError}</p>}
@@ -1476,7 +1476,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
 
     {resolvingReport && <div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget && !updatingReportId) setResolvingReport(null) }}>
       <section ref={resolveDialogRef} class="alert-modal rx-resolve-dialog" role="dialog" aria-modal="true" aria-labelledby="resolve-title">
-        <div class="alert-modal-heading"><div><span class="ops-eyebrow">{typeName(resolvingReport)} · {resolvingReport.location}</span><h2 id="resolve-title">{t('rxResolveTitle')}</h2></div><button type="button" class="alert-modal-close" aria-label={t('close')} onClick={() => setResolvingReport(null)}>×</button></div>
+        <div class="alert-modal-heading"><div><span class="ops-eyebrow">{typeName(resolvingReport)} · {resolvingReport.location}</span><h2 id="resolve-title">{t('rxResolveTitle')}</h2></div><button type="button" class="alert-modal-close" aria-label={t('close')} disabled={Boolean(updatingReportId)} onClick={() => setResolvingReport(null)}>×</button></div>
         <form class="alert-form" onSubmit={submitResolution}>
           <fieldset class="rx-outcomes">
             <legend>{t('rxWhatCame')}</legend>
@@ -1492,17 +1492,17 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             ? <label>{t('rxReasonRequired')}<textarea rows="3" maxLength="500" aria-required="true" aria-describedby="resolve-reason-hint" value={resolutionNote} onInput={(event) => { setResolutionNote(event.currentTarget.value); setResolveError('') }} placeholder={t('rxReasonExample')} /><small id="resolve-reason-hint" class="rx-reason-hint">{t('rxReasonHint')}</small></label>
             : <label>{t('rxRemarks')}<textarea rows="3" maxLength="500" value={resolutionNote} onInput={(event) => setResolutionNote(event.currentTarget.value)} placeholder={t('rxRemarksExample')} /></label>}
           <div class="rx-quick-notes">
-            {t('rxResolveQuick').map((text) => <button type="button" key={text} onClick={() => setResolutionNote((current) => current ? `${current}. ${text}` : text)}>{text}</button>)}
+            {t('rxResolveQuick').map((text) => <button type="button" key={text} onClick={() => setResolutionNote((current) => (current ? `${current}. ${text}` : text).slice(0, 500))}>{text}</button>)}
           </div>
           {(resolveError || reportsError) && <p class="form-error" role="alert">{resolveError || reportsError}</p>}
-          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" onClick={() => setResolvingReport(null)}>{t('cancel')}</button><button type="submit" class="add-alert-button" disabled={Boolean(updatingReportId)}>{updatingReportId && <span class="btn-spinner" aria-hidden="true" />}{t('rxMarkResolved')}</button></div>
+          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" disabled={Boolean(updatingReportId)} onClick={() => setResolvingReport(null)}>{t('cancel')}</button><button type="submit" class="add-alert-button" disabled={Boolean(updatingReportId)}>{updatingReportId && <span class="btn-spinner" aria-hidden="true" />}{t('rxMarkResolved')}</button></div>
         </form>
       </section>
     </div>}
 
-    {isAlertFormOpen && <div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setIsAlertFormOpen(false) }}>
+    {isAlertFormOpen && <div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget && !isAlertSaving) setIsAlertFormOpen(false) }}>
       <section ref={alertDialogRef} class="alert-modal" role="dialog" aria-modal="true" aria-labelledby="alert-form-title">
-        <div class="alert-modal-heading"><div><span class="ops-eyebrow">{t('rxSituationUpdate')}</span><h2 id="alert-form-title">{t('rxNewAlert')}</h2></div><button type="button" class="alert-modal-close" aria-label={t('rxCloseAlertForm')} onClick={() => setIsAlertFormOpen(false)}>×</button></div>
+        <div class="alert-modal-heading"><div><span class="ops-eyebrow">{t('rxSituationUpdate')}</span><h2 id="alert-form-title">{t('rxNewAlert')}</h2></div><button type="button" class="alert-modal-close" aria-label={t('rxCloseAlertForm')} disabled={isAlertSaving} onClick={() => setIsAlertFormOpen(false)}>×</button></div>
         <form class="alert-form" onSubmit={addAlert}>
           <AlertTypeField type={newAlertType} onTypeChange={(value) => { setNewAlertType(value); setAlertsError('') }} other={newAlertTypeOther} onOtherChange={(value) => { setNewAlertTypeOther(value); setAlertsError('') }} lang={lang} />
           <label>{t('rxAlertTitle')}<input name="title" required minLength="2" maxLength="80" placeholder={t('rxAlertTitleExample')} /></label>
@@ -1533,7 +1533,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           <label>{t('rxDetails')}<textarea name="description" required maxLength="1000" rows="4" placeholder={t('rxDetailsExample')} /></label>
           <AlertPhotoField file={newAlertPhoto} onChange={(value) => { setNewAlertPhoto(value); setAlertsError('') }} disabled={isAlertSaving} lang={lang} />
           {alertsError && <p class="form-error" role="alert">{alertsError}</p>}
-          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" onClick={() => setIsAlertFormOpen(false)}>{t('cancel')}</button><button type="submit" class="add-alert-button" disabled={isAlertSaving}>{isAlertSaving && <span class="btn-spinner" aria-hidden="true" />}{isAlertSaving ? t('rxPublishing') : t('rxPublish')}</button></div>
+          <div class="alert-form-actions"><button type="button" class="alert-cancel-button" disabled={isAlertSaving} onClick={() => setIsAlertFormOpen(false)}>{t('cancel')}</button><button type="submit" class="add-alert-button" disabled={isAlertSaving}>{isAlertSaving && <span class="btn-spinner" aria-hidden="true" />}{isAlertSaving ? t('rxPublishing') : t('rxPublish')}</button></div>
         </form>
       </section>
     </div>}

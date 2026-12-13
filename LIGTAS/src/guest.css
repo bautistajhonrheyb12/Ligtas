@@ -341,7 +341,7 @@
    Emergency screen (#emergency, the home-screen shortcut) and the
    "Quick access in an emergency" card in Prepare (fixes brief, item 07)
    --------------------------------------------------------------- */
-.emergency-site { min-height: 100svh; overflow: visible; background: rgb(var(--gray-100-bg)); }
+.emergency-site { min-height: 100vh; min-height: 100svh; overflow: visible; background: rgb(var(--gray-100-bg)); }
 .emergency-top {
   display: flex;
   align-items: center;

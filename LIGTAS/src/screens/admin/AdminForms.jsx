@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { useDialogFocus } from '../../lib/ui.jsx'
 import { addMapPoint, saveEvacuationCenter } from '../../lib/supabase.js'
 import { PinPicker } from '../../components/PinPicker.jsx'
@@ -9,19 +9,22 @@ import { isInsideSantaMaria } from '../../lib/santaMaria.js'
 import { translate } from '../../lib/i18n.js'
 
 function Modal({ title, eyebrow, onClose, children, wide = false, closeLabel = 'Close' }) {
+  const titleId = useId()
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   useEffect(() => {
-    const closeOnEscape = (event) => { if (event.key === 'Escape') onClose() }
+    const closeOnEscape = (event) => { if (event.key === 'Escape') onCloseRef.current() }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [])
 
   const dialogRef = useRef(null)
   useDialogFocus(dialogRef)
-  return <Portal><div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section ref={dialogRef} class={`alert-modal${wide ? ' admin-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+  return <Portal><div class="alert-modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) onCloseRef.current() }}>
+    <section ref={dialogRef} class={`alert-modal${wide ? ' admin-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div class="alert-modal-heading">
-        <div><span class="ops-eyebrow">{eyebrow}</span><h2 id="admin-modal-title">{title}</h2></div>
-        <button type="button" class="alert-modal-close" aria-label={closeLabel} onClick={onClose}>×</button>
+        <div><span class="ops-eyebrow">{eyebrow}</span><h2 id={titleId}>{title}</h2></div>
+        <button type="button" class="alert-modal-close" aria-label={closeLabel} onClick={() => onCloseRef.current()}>×</button>
       </div>
       {children}
     </section>

@@ -28,8 +28,8 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
 .artifact{position:absolute;border:1px solid rgb(var(--green-94-line) / 0.42);border-radius:50%;}
 .trust { border-top:1px solid rgb(var(--teal-88-line) / 0.149); border-bottom:1px solid rgb(var(--teal-88-line) / 0.149); display:flex; justify-content:center; align-items:center; gap:32px; letter-spacing:.06em; text-transform:uppercase; }.trust div{height:20px;border-left:1px solid rgb(var(--teal-81-line) / 0.333)}.feature-strip{margin:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:28px}.feature-strip>div{border-top:1px solid rgb(var(--teal-84-line) / 0.184)}.feature-strip b{font-size:12px}.feature-strip h2{font:700 21px Manrope,sans-serif;margin:12px 0 5px}.feature-strip p{font-size:14px;margin:0}
 .how-it-works { width:min(1220px,calc(100% - 64px)); margin:0 auto; display:grid; grid-template-columns:.9fr 1.25fr; gap:90px; }.section-heading>span { font-size:var(--text-xs); font-weight:800; text-transform:uppercase; letter-spacing:.15em; }.section-heading h2 { font:800 clamp(34px,4vw,55px)/1.08 Manrope,sans-serif; letter-spacing:-.05em; margin:18px 0; }.section-heading p { max-width:360px; line-height:1.6; margin:0; }.steps { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; align-items:start; }.step-card { min-height:306px; padding:19px; position:relative; overflow:hidden; }.step-card>b { font-size:var(--text-xs); letter-spacing:.12em; }.step-card h3 { font:700 17px/1.2 Manrope,sans-serif; margin:25px 0 9px; }.step-card p { font-size:13px; line-height:1.5; margin:0; }.step-symbol { width:67px; height:67px; margin-top:27px; position:relative; }.step-card:after { content:''; position:absolute; width:105px;height:105px;border:1px solid rgb(var(--teal-88-line) / 0.118);border-radius:50%;right:-42px;bottom:-38px; }
-.auth-site { min-height:100svh; display:grid; place-items:center; padding:30px; }.auth-screen { position:relative; border:1px solid rgb(var(--teal-94-line) / 0.141); border-radius:28px; }.auth-top { display:flex; justify-content:space-between; align-items:center; }.auth-top .logo-slot { width:45px; height:45px; margin:0; font-size:var(--text-xs); }.back-button { border:0; background:transparent; font-weight:700; font-size:13px; padding:8px 0; }.auth-intro { text-align:center; max-width:500px; }.auth-intro>.logo-slot { margin:0 auto 11px; }.auth-intro h2 { margin:0; font:800 37px Manrope,sans-serif; letter-spacing:.25em; padding-left:.25em; }.auth-intro>span { display:block; color:rgb(var(--blue-82-text)); font-weight:700; margin:12px 0 14px; }.auth-intro p { font-size:15px; line-height:1.45; margin:0 auto; max-width:430px; }.role-list { margin:auto; }.role-card { grid-template-columns:52px 1fr 15px; }.role-card:hover { background:rgb(var(--teal-94-bg)); }.role-card i { display:grid; place-items:center; border-radius:50%; background:rgb(var(--teal-94-bg)); width:50px; height:50px; }.role-card svg { width:32px; height:32px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }.role-card b { display:block; font:700 17px Manrope,sans-serif; }.role-card small { display:block; font-weight:600; }.role-card em { font-size:31px; font-style:normal; color:rgb(var(--teal-60-text)); font-weight:300; }
-@media(max-width:720px){.site{min-height:100svh}.brand>span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap}.nav-links{display:none}.menu{display:block}.mobile-nav{left:21px;color:rgb(var(--blue-33-text))}.mobile-nav a,.mobile-nav button{font-size:14px;font-weight:700}.mobile-nav button{display:flex;justify-content:space-between}.mobile-nav a:active{background:rgb(var(--teal-84-bg))}.hero{display:flex;flex-direction:column;text-align:center;justify-content:flex-start}.hero-copy{display:flex;flex-direction:column;align-items:center}.kicker{font-size:var(--text-xs);margin-bottom:14px}.logo-slot{width:70px;height:70px;margin-bottom:15px;border-radius:0;font-size:var(--text-xs)}h1{font-size:42px}.hero-actions{display:none}.hero-art{width:100%;transform:scale(.77);transform-origin:top center;margin-top:-5px}.progress{position:fixed;left:50%;bottom:24px;margin:0;transform:translateX(-50%);z-index:20}.progress button{width:35px}.progress button.active{width:52px}.trust,.feature-strip{display:none}.island-visual{margin-top:-12px}.map-visual{margin-top:20px}.alert-visual{margin-top:17px}.artifact-two{display:none}.logout{flex:1 1 calc(50% - 6px);justify-content:center;text-align:center}.footer-controls button{flex:1 1 calc(33% - 6px);min-width:0}}
+.auth-site { min-height:100vh; min-height:100svh; display:grid; place-items:center; padding:30px; }.auth-screen { position:relative; border:1px solid rgb(var(--teal-94-line) / 0.141); border-radius:28px; }.auth-top { display:flex; justify-content:space-between; align-items:center; }.auth-top .logo-slot { width:45px; height:45px; margin:0; font-size:var(--text-xs); }.back-button { border:0; background:transparent; font-weight:700; font-size:13px; padding:8px 0; }.auth-intro { text-align:center; max-width:500px; }.auth-intro>.logo-slot { margin:0 auto 11px; }.auth-intro h2 { margin:0; font:800 37px Manrope,sans-serif; letter-spacing:.25em; padding-left:.25em; }.auth-intro>span { display:block; color:rgb(var(--blue-82-text)); font-weight:700; margin:12px 0 14px; }.auth-intro p { font-size:15px; line-height:1.45; margin:0 auto; max-width:430px; }.role-list { margin:auto; }.role-card { grid-template-columns:52px 1fr 15px; }.role-card:hover { background:rgb(var(--teal-94-bg)); }.role-card i { display:grid; place-items:center; border-radius:50%; background:rgb(var(--teal-94-bg)); width:50px; height:50px; }.role-card svg { width:32px; height:32px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }.role-card b { display:block; font:700 17px Manrope,sans-serif; }.role-card small { display:block; font-weight:600; }.role-card em { font-size:31px; font-style:normal; color:rgb(var(--teal-60-text)); font-weight:300; }
+@media(max-width:720px){.site{min-height:100vh;min-height:100svh}.brand>span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap}.nav-links{display:none}.menu{display:block}.mobile-nav{left:21px;color:rgb(var(--blue-33-text))}.mobile-nav a,.mobile-nav button{font-size:14px;font-weight:700}.mobile-nav button{display:flex;justify-content:space-between}.mobile-nav a:active{background:rgb(var(--teal-84-bg))}.hero{display:flex;flex-direction:column;text-align:center;justify-content:flex-start}.hero-copy{display:flex;flex-direction:column;align-items:center}.kicker{font-size:var(--text-xs);margin-bottom:14px}.logo-slot{width:70px;height:70px;margin-bottom:15px;border-radius:0;font-size:var(--text-xs)}h1{font-size:42px}.hero-actions{display:none}.hero-art{width:100%;transform:scale(.77);transform-origin:top center;margin-top:-5px}.progress{position:fixed;left:50%;bottom:24px;margin:0;transform:translateX(-50%);z-index:20}.progress button{width:35px}.progress button.active{width:52px}.trust,.feature-strip{display:none}.island-visual{margin-top:-12px}.map-visual{margin-top:20px}.alert-visual{margin-top:17px}.artifact-two{display:none}.logout{flex:1 1 calc(50% - 6px);justify-content:center;text-align:center}.footer-controls button{flex:1 1 calc(33% - 6px);min-width:0}}
 @media(min-width:721px) and (max-width:950px){.hero-art{transform:scale(.85)}.nav-links a{display:none}}
 @media(max-width:720px){
   .auth-site{display:block;padding:12px 12px 18px}
@@ -349,13 +349,13 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
 
 @media (max-width: 850px) {
   .admin-map-layout { grid-template-columns: minmax(0, 1fr); }
-  .admin-map-frame { height: 43svh; min-height: 310px; max-height: 460px; }
+  .admin-map-frame { height: 43vh; height: 43svh; min-height: 310px; max-height: 460px; }
   .admin-map-tools { display: grid; grid-template-columns: 1fr; }
   .admin-recent-points { margin-top: 14px; }
 }
 
 @media (max-width: 600px) {
-  .admin-ui { min-height: 100svh; padding: 0 12px calc(88px + env(safe-area-inset-bottom)); }
+  .admin-ui { min-height: 100vh; min-height: 100svh; padding: 0 12px calc(88px + env(safe-area-inset-bottom)); }
   .admin-ui .ops-header { height: 58px; }
   .admin-ui .ops-brand { gap: 7px; font-size: var(--text-xs); }
   .admin-ui .ops-brand .logo-slot { width: 32px; height: 32px; }
@@ -556,6 +556,7 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
 .map-frame {
   width: 100%;
   min-width: 0;
+  height: clamp(560px, calc(100vh - 230px), 740px);
   height: clamp(560px, calc(100svh - 230px), 740px);
   min-height: 560px;
   overflow: hidden;
@@ -746,6 +747,7 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
   }
 
   .map-frame {
+    height: clamp(560px, 78vh, 720px);
     height: clamp(560px, 78svh, 720px);
   }
 
@@ -1073,7 +1075,7 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
 /* Above the map controls (1000), the rescuer call panel (1100), the admin menu (1200) and a
    full-screen staff map (1250), so nothing shows through and forms opened from a map stay on top. */
 .alert-modal-backdrop { position: fixed; inset: 0; z-index: 1270; display: grid; place-items: center; overflow-y: auto; padding: 18px; }
-.alert-modal { width: min(100%, 500px); max-height: min(90svh, 700px); overflow-y: auto; padding: 22px; color: rgb(var(--blue-33-text)); }
+.alert-modal { width: min(100%, 500px); max-height: min(90vh, 700px); max-height: min(90svh, 700px); overflow-y: auto; padding: 22px; color: rgb(var(--blue-33-text)); }
 .alert-modal-heading { display: flex; justify-content: space-between; align-items: start; margin-bottom: 18px; }
 .alert-modal-heading h2 { margin: 3px 0 0; font: 700 21px/1.2 Manrope, sans-serif; }
 .alert-modal-close { width: 32px; height: 32px; border: 0; color: rgb(var(--blue-50-text)); font-size: 22px; line-height: 1; }
@@ -1091,7 +1093,7 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
 
 @media (max-width: 600px) {
   .citizen-report-backdrop { align-items: end; padding: 0; }
-  .citizen-report-dialog { width: 100%; max-height: 94dvh; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; }
+  .citizen-report-dialog { width: 100%; max-height: 94vh; max-height: 94dvh; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; }
 }
 
 @media (max-width: 850px) {
@@ -1120,7 +1122,7 @@ h1 { font: 700 clamp(45px, 5vw, 76px)/1.05 Manrope, sans-serif; letter-spacing: 
   .queue-heading { margin-bottom: 8px; }
   .ops-alert-item { grid-template-columns: 31px minmax(0, 1fr); gap: 8px; padding: 10px 8px; }
   .ops-alert-symbol { width: 30px; height: 30px; }
-  .ops-map-frame.is-fullscreen { inset: 8px; height: calc(100svh - 16px); max-height: none; }
+  .ops-map-frame.is-fullscreen { inset: 8px; height: calc(100vh - 16px); height: calc(100svh - 16px); max-height: none; }
 }
 
   .citizen-ui .alert-banner { background: rgb(var(--red-92-bg)); color: rgb(var(--blue-30-text)); }
@@ -1620,11 +1622,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .ops-stat { min-height: 74px; padding: 10px; }
   .ops-stat strong { font-size: 20px; }
   .map-section { gap: 12px; }
-  .map-frame { height: min(66svh, 580px); min-height: 430px; }
+  .map-frame { height: min(66vh, 580px); height: min(66svh, 580px); min-height: 430px; }
   .map-toolbar { padding: 11px 12px; }
   .map-toolbar span { max-width: 250px; font-size: var(--text-xs); }
   .ops-content { margin-top: 14px; }
-  .ops-map-frame { height: 42svh; min-height: 300px; max-height: 440px; }
+  .ops-map-frame { height: 42vh; height: 42svh; min-height: 300px; max-height: 440px; }
   .ops-alert-banner { gap: 8px; }
   .ops-alerts-panel { padding: 16px 12px; }
   .queue-heading h2 { font-size: 18px; }
@@ -1638,7 +1640,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     flex-direction: column;
     padding: 4px 2px;
   }
-  .admin-map-frame { height: 42svh; min-height: 300px; }
+  .admin-map-frame { height: 42vh; height: 42svh; min-height: 300px; }
   .admin-reports-panel, .admin-centers-panel { padding: 14px; }
   .admin-report-card { padding: 12px; }
   .admin-report-meta { width: 100%; min-width: 0; }
@@ -2052,7 +2054,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .admin-ui .ops-alert-meta { display: grid; gap: 4px; }
   .admin-ui .ops-stats { margin-bottom: 14px; }
   .admin-overview-content { gap: 12px; }
-  .admin-overview-map .ops-map-frame { height: 38svh; min-height: 260px; }
+  .admin-overview-map .ops-map-frame { height: 38vh; height: 38svh; min-height: 260px; }
   .admin-dashboard-side { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .admin-ui .admin-recent-alerts { padding: 14px; }
 }
@@ -2060,6 +2062,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .citizen-ui {
   position: relative;
   width: 100%;
+  height: 100vh;
   height: 100dvh;
   min-height: 520px;
   overflow: hidden;
@@ -2250,7 +2253,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .citizen-sheet.is-map-fullscreen { display: none; }
 
 @media (max-width: 600px) {
-  .citizen-ui { height: 100dvh; min-height: 480px; padding: 0; }
+  .citizen-ui { height: 100vh; height: 100dvh; min-height: 480px; padding: 0; }
   .citizen-ui > .citizen-header {
     top: calc(8px + env(safe-area-inset-top));
     width: calc(100% - 24px);
@@ -2276,6 +2279,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     left: 0;
     width: 100%;
     height: 168px;
+    max-height: calc(100vh - 76px - env(safe-area-inset-top));
     max-height: calc(100dvh - 76px - env(safe-area-inset-top));
     border-right: 0;
     border-bottom: 0;
@@ -2284,7 +2288,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     transition: height .28s cubic-bezier(.2, .75, .25, 1);
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .citizen-ui .citizen-sheet.is-expanded { height: min(82dvh, 720px); }
+  .citizen-ui .citizen-sheet.is-expanded { height: min(82vh, 720px); height: min(82dvh, 720px); }
   .citizen-sheet-handle { flex-basis: 26px; }
   /* SOS and Report, always in view above the tabs (styled in citizen.css). */
   .citizen-sheet-peek {

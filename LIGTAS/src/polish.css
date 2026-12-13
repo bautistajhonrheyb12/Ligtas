@@ -115,6 +115,7 @@
   align-items: flex-start;
   gap: 14px;
   padding: 24px 22px 20px;
+  background: rgb(var(--gray-100-bg));
   background: linear-gradient(180deg, color-mix(in srgb, var(--role-bg) 9%, rgb(var(--gray-100-bg))) 0, rgb(var(--gray-100-bg)) 62%);
 }
 .role-card .role-image-placeholder { width: 56px; height: 56px; flex: 0 0 auto; border-radius: 16px; }
@@ -132,6 +133,7 @@
   padding: 9px 14px;
   border-radius: 999px;
   color: var(--role-text);
+  background: rgb(var(--gray-96-bg));
   background: color-mix(in srgb, var(--role-bg) 11%, rgb(var(--gray-100-bg)));
   font-size: 13px;
   font-weight: 800;
@@ -284,6 +286,7 @@ nav.has-pill > button.active .tab-badge { color: rgb(var(--red-59-text)); backgr
 /* Session restore splash */
 .app-splash {
   display: grid;
+  min-height: 100vh;
   min-height: 100vh;
   min-height: 100dvh;
   place-content: center;

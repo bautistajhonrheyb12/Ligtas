@@ -1089,9 +1089,9 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
 
         {activeTab === 'alerts' && <div class="alerts-panel">
           <div class="alerts-header-row"><h2>{t('alertsTitle')}</h2><span class="severity-button">{areaAlerts.length}</span></div>
-          <div class="citizen-alert-filter" role="tablist" aria-label={t('alertFilterLabel')}>
-            <button type="button" role="tab" aria-selected={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{areaAlerts.length}</b></button>
-            <button type="button" role="tab" aria-selected={alertFilter === 'warnings'} class={alertFilter === 'warnings' ? 'is-active' : ''} onClick={() => setAlertFilter('warnings')}>{t('filterWarnings')} <b>{warningAlerts.length}</b></button>
+          <div class="citizen-alert-filter" role="group" aria-label={t('alertFilterLabel')}>
+            <button type="button" aria-pressed={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{areaAlerts.length}</b></button>
+            <button type="button" aria-pressed={alertFilter === 'warnings'} class={alertFilter === 'warnings' ? 'is-active' : ''} onClick={() => setAlertFilter('warnings')}>{t('filterWarnings')} <b>{warningAlerts.length}</b></button>
           </div>
           <p class="section-hint">{isGuest
             ? <>{t('guestAlertsHint')} <button type="button" class="inline-link" onClick={guest.onRegister}>{t('guestRegister')}</button></>
@@ -1172,7 +1172,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       onNavigate={(center) => { setDialog(null); setCentersFocus(null); navigateToCenter(center) }}
       onShowOnMap={(center) => { setDialog(null); setFocusTarget({ latitude: center.latitude, longitude: center.longitude }); setIsSheetExpanded(false) }}
     />}
-    {dialog === 'report' && <ReportDialog t={t} ownerId={myId} limit={reportLimitReached(myReports, queuedReports)} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onSos={() => setDialog('sos')} hasPhone={Boolean(profile?.phone)} onAddPhone={() => { setDialog(null); setProfileView('personal') }} onClose={() => setDialog(null)} onDone={(result) => {
+    {dialog === 'report' && <ReportDialog t={t} ownerId={myId} limit={reportLimitReached(myReports, queuedReports)} restriction={myRestriction} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onSos={() => setDialog('sos')} hasPhone={Boolean(profile?.phone)} onAddPhone={() => { setDialog(null); setProfileView('personal') }} onClose={() => setDialog(null)} onDone={(result) => {
       setDialog(null)
       setQueuedReports(getQueuedReports(myId))
       pushToast(t(result === 'queued' ? 'reportQueued' : result === 'paused' ? 'reportPaused' : 'reportSent'), result === 'sent' ? 'success' : 'info')

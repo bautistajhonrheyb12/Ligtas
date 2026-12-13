@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { translate } from '../../lib/i18n.js'
+import { useConfirm } from '../../components/ConfirmDialog.jsx'
 import { BARANGAYS } from '../../lib/centers.js'
 import { HAZARD_TYPES, incidentDateText } from '../../lib/hazardHistory.js'
 import { getStaffHazardHistory, saveHazardHistoryIncident, saveHazardHistorySite } from '../../lib/supabase.js'
@@ -23,6 +24,7 @@ export function HazardHistoryManager({ onSites, onPlacing, picked, lang = 'en' }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [confirm, confirmDialog] = useConfirm()
 
   useEffect(() => {
     let alive = true
@@ -68,8 +70,16 @@ export function HazardHistoryManager({ onSites, onPlacing, picked, lang = 'en' }
     const { incidents: _incidents, updated_at: _updatedAt, code: _code, ...fields } = site
     run(() => saveHazardHistorySite(fields), t('adHistorySaved'), (id) => setSite((current) => current && { ...current, id }))
   }
-  const removeSite = () => {
-    if (!window.confirm(t('adHistoryRemovePlaceConfirm', { name: site.name }))) return
+  const removeSite = async () => {
+    const sure = await confirm({
+      title: t('adHistoryRemovePlace'),
+      message: t('adHistoryRemovePlaceConfirm', { name: site.name }),
+      confirmLabel: t('adHistoryRemovePlace'),
+      cancelLabel: t('cancel'),
+      tone: 'danger',
+      icon: 'trash',
+    })
+    if (!sure) return
     run(() => saveHazardHistorySite({ id: site.id, delete: true }), t('adHistoryRemoved'), () => setSite(null))
   }
   const saveIncident = (event) => {
@@ -78,8 +88,16 @@ export function HazardHistoryManager({ onSites, onPlacing, picked, lang = 'en' }
     const sources = fields.sources.filter((source) => Object.values(source).some((value) => String(value ?? '').trim()))
     run(() => saveHazardHistoryIncident({ ...fields, site_id: site.id, sources }), t('adHistorySaved'), () => setIncident(null))
   }
-  const removeIncident = () => {
-    if (!window.confirm(t('adHistoryRemoveIncidentConfirm'))) return
+  const removeIncident = async () => {
+    const sure = await confirm({
+      title: t('adHistoryRemoveIncident'),
+      message: t('adHistoryRemoveIncidentConfirm'),
+      confirmLabel: t('adHistoryRemoveIncident'),
+      cancelLabel: t('cancel'),
+      tone: 'danger',
+      icon: 'trash',
+    })
+    if (!sure) return
     run(() => saveHazardHistoryIncident({ id: incident.id, delete: true }), t('adHistoryRemoved'), () => setIncident(null))
   }
 
@@ -209,5 +227,6 @@ export function HazardHistoryManager({ onSites, onPlacing, picked, lang = 'en' }
         {incident.id && <button type="button" class="admin-chip-button" onClick={removeIncident} disabled={busy}>{t('adHistoryRemoveIncident')}</button>}
       </div>
     </form>}
+    {confirmDialog}
   </section>
 }

@@ -243,7 +243,7 @@
 }
 .priority-form textarea { resize: vertical; }
 .priority-form > label input:focus,
-.priority-form textarea:focus { border-color: rgb(var(--green-69-line)); outline: none; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
+.priority-form textarea:focus { border-color: rgb(var(--green-69-line)); outline: 2px solid transparent; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
 .priority-category-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .priority-category-picker legend { margin-bottom: 8px; padding: 0; color: rgb(var(--green-43-text)); font-size: 13px; font-weight: 800; }
 .priority-category-picker label {
@@ -263,7 +263,11 @@
   cursor: pointer;
 }
 .priority-category-picker label.is-selected { border-color: var(--ui-green-line); color: var(--ui-green-dark-text); background: rgb(var(--green-97-bg)); box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
-.priority-category-picker label:has(input:focus-visible) { outline: 2px solid var(--ui-green-line); outline-offset: 2px; }
+.priority-category-picker label:focus-within { outline: 2px solid var(--ui-green-line); outline-offset: 2px; }
+@supports selector(:has(*)) {
+  .priority-category-picker label:focus-within { outline: none; }
+  .priority-category-picker label:has(input:focus-visible) { outline: 2px solid var(--ui-green-line); outline-offset: 2px; }
+}
 .priority-category-picker input { position: absolute; opacity: 0; pointer-events: none; }
 .priority-category-picker .ui-icon { flex: 0 0 auto; }
 .priority-proof-pick {
@@ -286,7 +290,11 @@
 .priority-proof-pick .ui-icon { flex: 0 0 auto; }
 .priority-proof-pick.has-file { border-style: solid; background: rgb(var(--green-97-bg)); }
 .priority-proof-pick input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.priority-proof-pick:has(input:focus-visible) { outline: 2px solid var(--ui-green-line); outline-offset: 2px; }
+.priority-proof-pick:focus-within { outline: 2px solid var(--ui-green-line); outline-offset: 2px; }
+@supports selector(:has(*)) {
+  .priority-proof-pick:focus-within { outline: none; }
+  .priority-proof-pick:has(input:focus-visible) { outline: 2px solid var(--ui-green-line); outline-offset: 2px; }
+}
 .priority-form-note { margin: 0; padding: 8px 10px; border-radius: 10px; color: rgb(var(--amber-48-text)); background: rgb(var(--amber-98-bg)); font-size: 12.5px; font-weight: 600; }
 .priority-form .form-error { margin: 0; }
 .priority-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
@@ -325,7 +333,7 @@
   background: rgb(var(--gray-100-bg));
   font: 500 15px 'DM Sans', sans-serif;
 }
-.priority-form > label select:focus { border-color: rgb(var(--green-69-line)); outline: none; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
+.priority-form > label select:focus { border-color: rgb(var(--green-69-line)); outline: 2px solid transparent; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
 .hh-needs > small { grid-column: 1 / -1; margin-top: -4px; }
 .hh-inline-link {
   display: inline-flex;

@@ -18,7 +18,7 @@ const LIVE_PHOTO_MS = 10 * 60 * 1000
 
 // limit: a report limit already reached (lib/limits.js); the form is replaced
 // by an explanation, with SOS and the hotline for emergencies.
-export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone, limit: limitNow = null, isSuspended = false, suspensionReason = null, onOpenStanding = null, onSuspended = null, onSos }) {
+export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone, limit: limitNow = null, restriction = null, isSuspended = false, suspensionReason = null, onOpenStanding = null, onSuspended = null, onSos }) {
   // Decided when the form opens, so it never changes while a report is being sent.
   const [limit] = useState(limitNow)
   const [suspendedNow, setSuspendedNow] = useState(false)
@@ -298,6 +298,13 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
       </div>}
       {!suspended && !limit && <>
       <p class="incident-report-prompt">{t('reportPrompt')}</p>
+      {(restriction?.level === 'reports_paused' || restriction?.level === 'review') && <p class="report-phone-hint" role="status">
+        <Icon name="alert" size={15} />
+        <span>{restriction.level === 'reports_paused' && restriction.until
+          ? t('reportPausedNotice', { date: new Date(restriction.until).toLocaleDateString() })
+          : t('reportReviewNotice')}</span>
+        {onOpenStanding && <button type="button" onClick={onOpenStanding}>{t('sosSuspendedAppeal')}</button>}
+      </p>}
       {!hasPhone &&<p class="report-phone-hint"><Icon name="phone" size={15} /><span>{t('phoneHint')}</span><button type="button" onClick={onAddPhone}>{t('addPhone')}</button></p>}
       <div class="report-type-grid" role="group" aria-label={t('reportTypeGroup')}>
         {REPORT_CATEGORIES.map((type) => {
@@ -316,24 +323,24 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
           </button>
         })}
       </div>
-      {reportType === 'Other' && <label class={`report-other-field${otherError ? ' has-error' : ''}`}>
-        {t('otherSpecifyLabel')}
-        <input
-          ref={otherRef}
-          name="report_type_other"
-          required
-          maxLength={OTHER_MAX}
-          autoComplete="off"
-          placeholder={t('otherSpecifyPlaceholder')}
-          value={otherType}
-          aria-invalid={otherError || undefined}
-          aria-describedby={otherError ? 'report-other-error' : undefined}
-          onInput={(event) => { setOtherType(event.currentTarget.value); if (otherError) setOtherError(false) }}
-        />
-        {otherError && <small id="report-other-error" class="field-error" role="alert">{t('otherSpecifyRequired')}</small>}
-      </label>}
       {error && <p class="form-error" role="alert" key={error}>{error}</p>}
       <form class="citizen-report-form" onSubmit={submit}>
+        {reportType === 'Other' && <label class={`report-other-field${otherError ? ' has-error' : ''}`}>
+          {t('otherSpecifyLabel')}
+          <input
+            ref={otherRef}
+            name="report_type_other"
+            required
+            maxLength={OTHER_MAX}
+            autoComplete="off"
+            placeholder={t('otherSpecifyPlaceholder')}
+            value={otherType}
+            aria-invalid={otherError || undefined}
+            aria-describedby={otherError ? 'report-other-error' : undefined}
+            onInput={(event) => { setOtherType(event.currentTarget.value); if (otherError) setOtherError(false) }}
+          />
+          {otherError && <small id="report-other-error" class="field-error" role="alert">{t('otherSpecifyRequired')}</small>}
+        </label>}
         <label>
           {t('locationLabel')}
           <div class="location-input">

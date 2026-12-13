@@ -66,8 +66,8 @@ export function RescueHistory({ calls, myId, staffName, notesFor, onLoadNotes, l
 
   return <>
     <div class="rx-filters">
-      <div class="rx-segment" role="tablist" aria-label={t('rxWhose')}>
-        {[['mine', t('rxMine')], ['all', t('rxAllTeams')]].map(([id, label]) => <button type="button" role="tab" key={id} aria-selected={scope === id} class={scope === id ? 'is-active' : ''} onClick={() => setScope(id)}>{label}</button>)}
+      <div class="rx-segment" role="group" aria-label={t('rxWhose')}>
+        {[['mine', t('rxMine')], ['all', t('rxAllTeams')]].map(([id, label]) => <button type="button" key={id} aria-pressed={scope === id} class={scope === id ? 'is-active' : ''} onClick={() => setScope(id)}>{label}</button>)}
       </div>
       <div class="rx-filter-row">
         <label class="rx-search"><Icon name="search" size={15} /><input type="search" value={search} placeholder={t('rxSearchHistory')} aria-label={t('rxSearchHistoryLabel')} onInput={(event) => setSearch(event.currentTarget.value)} /></label>

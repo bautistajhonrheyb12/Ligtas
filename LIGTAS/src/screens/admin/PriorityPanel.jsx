@@ -152,8 +152,8 @@ export function PriorityPanel({ members, loading, error, onRetry, busyId, onRevi
       <span><b>{count('rejected')}</b> {t('adRejectedWord')}</span>
     </div>
     <div class="priority-review-tools">
-      <div class="rx-segment" role="tablist" aria-label={t('adReviewStatus')}>
-        {FILTERS.map((id) => <button type="button" role="tab" key={id} aria-selected={filter === id} class={filter === id ? 'is-active' : ''} onClick={() => setFilter(id)}>
+      <div class="rx-segment" role="group" aria-label={t('adReviewStatus')}>
+        {FILTERS.map((id) => <button type="button" key={id} aria-pressed={filter === id} class={filter === id ? 'is-active' : ''} onClick={() => setFilter(id)}>
           {filterLabels[id]} <b>{id === 'all' ? members.length : count(id)}</b>
         </button>)}
       </div>

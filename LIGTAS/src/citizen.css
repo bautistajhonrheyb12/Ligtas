@@ -508,7 +508,7 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
   .citizen-ui .citizen-sheet:not(.is-expanded) { height: calc(161px + env(safe-area-inset-bottom)); }
   /* Half open: the content scrolls between the handle and the bar while the
      top half of the map stays in view (dragging the handle up opens it fully). */
-  .citizen-ui .citizen-sheet.is-expanded.is-partial { height: min(calc(52dvh + env(safe-area-inset-bottom)), 470px); }
+  .citizen-ui .citizen-sheet.is-expanded.is-partial { height: min(calc(52vh + env(safe-area-inset-bottom)), 470px); height: min(calc(52dvh + env(safe-area-inset-bottom)), 470px); }
 }
 
 /* The open SOS in the bar (in place of the SOS button): same size and place,
@@ -620,6 +620,7 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
   border-color: var(--tone-line);
   color: var(--tone-text);
   background: var(--tone-soft);
+  box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.15);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-line) 15%, transparent);
 }
 .citizen-report-dialog .report-type.active::before { content: none; }
@@ -795,7 +796,7 @@ p.sos-outside a { display: inline-flex; align-items: center; gap: 4px; min-heigh
   background: rgb(var(--gray-100-bg));
   font: 600 14px/1.3 'DM Sans', sans-serif;
 }
-.report-other-field input:focus { border-color: var(--ui-green-line); outline: none; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.14); }
+.report-other-field input:focus { border-color: var(--ui-green-line); outline: 2px solid transparent; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.14); }
 .report-other-field.has-error input { border-color: rgb(var(--red-56-line)); }
 .report-other-field .field-error { color: rgb(var(--red-53-text)); font-size: 12px; font-weight: 700; }
 
@@ -1019,9 +1020,11 @@ p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
+  border: 1px solid var(--tone-line, rgb(var(--gray-100-line)));
   border: 1px solid color-mix(in srgb, var(--tone-line) 25%, rgb(var(--gray-100-line)));
   border-radius: 14px;
   color: var(--ui-ink-text);
+  background: var(--tone-soft, rgb(var(--gray-100-bg)));
   background: color-mix(in srgb, var(--tone-soft) 60%, rgb(var(--gray-100-bg)));
   text-decoration: none;
   transition: scale .12s ease, box-shadow .2s ease;
@@ -1156,7 +1159,7 @@ p.sos-offline { color: rgb(var(--red-45-text)); font-weight: 700; }
   background: rgb(var(--gray-100-bg));
   font: 500 14px 'DM Sans', sans-serif;
 }
-.profile-form input:focus { border-color: rgb(var(--green-69-line)); outline: none; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
+.profile-form input:focus { border-color: rgb(var(--green-69-line)); outline: 2px solid transparent; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
 .profile-form input:user-invalid { border-color: rgb(var(--red-77-line)); }
 .profile-form .form-error { margin: 0; }
 .profile-form .secondary-action { display: inline-flex; min-height: 44px; align-items: center; gap: 6px; padding: 0 20px; }

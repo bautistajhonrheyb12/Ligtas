@@ -316,6 +316,7 @@
 
 /* Map */
 .rx-map .ops-map-frame {
+  height: calc(100vh - 200px - env(safe-area-inset-bottom));
   height: calc(100svh - 200px - env(safe-area-inset-bottom));
   min-height: 380px;
   max-height: none;
@@ -631,6 +632,7 @@ button.rx-duty.is-sharing i::after { animation: ligtas-ping 2.2s var(--ease-out)
   right: 12px;
   display: grid;
   width: min(380px, calc(100vw - 24px));
+  max-height: min(70vh, 560px);
   max-height: min(70dvh, 560px);
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
@@ -717,8 +719,8 @@ button.rx-duty.is-sharing i::after { animation: ligtas-ping 2.2s var(--ease-out)
 .rx-availability-option.is-available { --dot: rgb(var(--green-57)); --dot-bg: rgb(var(--green-57-bg)); --dot-line: rgb(var(--green-57-line)); }
 .rx-availability-option.is-responding { --dot: rgb(var(--orange-69)); --dot-bg: rgb(var(--orange-69-bg)); --dot-line: rgb(var(--orange-69-line)); }
 .rx-availability-option.is-unavailable { --dot: rgb(var(--green-67)); --dot-bg: rgb(var(--green-67-bg)); --dot-line: rgb(var(--green-67-line)); }
-.rx-availability-option.is-active { border-color: var(--dot-line); color: var(--ui-ink-text); background: color-mix(in srgb, var(--dot-bg) 12%, rgb(var(--gray-100-bg))); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-line) 15%, transparent); }
-.rx-availability-option.is-active i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-line) 25%, transparent); }
+.rx-availability-option.is-active { border-color: var(--dot-line); color: var(--ui-ink-text); background: rgb(var(--gray-97-bg)); background: color-mix(in srgb, var(--dot-bg) 12%, rgb(var(--gray-100-bg))); box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.15); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-line) 15%, transparent); }
+.rx-availability-option.is-active i { box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.25); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-line) 25%, transparent); }
 @media (max-width: 420px) {
   /* Each choice as wide as its word, so a longer Filipino label is never cut off. */
   .rx-availability-options { display: flex; }
@@ -764,7 +766,10 @@ button.rx-duty.is-sharing i::after { animation: ligtas-ping 2.2s var(--ease-out)
 .rx-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--ui-ink-text); background: transparent; font: 600 13.5px 'DM Sans', sans-serif; }
 .rx-search:focus-within { border-color: var(--rx-accent-line); }
 /* The field itself has no outline, so the box shows keyboard focus. */
-.rx-search:has(input:focus-visible) { outline: 2px solid var(--rx-accent-line); outline-offset: 2px; }
+@supports selector(:has(*)) {
+  .rx-search:focus-within { outline: none; }
+  .rx-search:has(input:focus-visible) { outline: 2px solid var(--rx-accent-line); outline-offset: 2px; }
+}
 .rx-list-count { display: flex; align-items: center; gap: 10px; margin: -2px 0 0; color: var(--ui-muted); font-size: 12.5px; font-weight: 700; }
 
 /* Progress: Pending → Accepted → En route → On scene → Resolved */
@@ -815,7 +820,7 @@ button.rx-duty.is-sharing i::after { animation: ligtas-ping 2.2s var(--ease-out)
 .rx-notes-form { display: grid; gap: 8px; }
 .rx-notes-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 8px; }
 .rx-notes-input textarea { min-height: 50px; padding: 9px 11px; border: 1.5px solid var(--ui-border-line); border-radius: 12px; color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); font: 500 14px/1.4 'DM Sans', sans-serif; resize: vertical; }
-.rx-notes-input textarea:focus { border-color: var(--rx-accent-line); outline: none; }
+.rx-notes-input textarea:focus { border-color: var(--rx-accent-line); outline: 2px solid transparent; }
 .rx-notes-input .rx-btn { min-height: 50px; }
 @media (max-width: 420px) {
   .rx-notes-input { grid-template-columns: minmax(0, 1fr); }
@@ -884,7 +889,11 @@ button.rx-duty.is-sharing i::after { animation: ligtas-ping 2.2s var(--ease-out)
   background: rgb(var(--green-57-bg));
   content: '';
 }
-.rx-outcomes label:has(input:focus-visible) { outline: 2px solid rgb(var(--green-57-line)); outline-offset: 2px; }
+.rx-outcomes label:focus-within { outline: 2px solid rgb(var(--green-57-line)); outline-offset: 2px; }
+@supports selector(:has(*)) {
+  .rx-outcomes label:focus-within { outline: none; }
+  .rx-outcomes label:has(input:focus-visible) { outline: 2px solid rgb(var(--green-57-line)); outline-offset: 2px; }
+}
 
 /* History */
 .rx-history-list { display: grid; gap: 10px; }

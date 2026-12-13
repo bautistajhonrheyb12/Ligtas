@@ -154,11 +154,11 @@ export function PreparePanel({ t, lang, household, checkin, part = 'all' }) {
 
     <section class="prepare-card">
       <h2><Icon name="shield" size={18} /> {t('tipsTitle')}</h2>
-      <div class="hazard-tabs" role="tablist" aria-label={t('tipsTitle')}>
-        {Object.entries(hazards).map(([key, value]) => <button type="button" role="tab" aria-selected={hazard === key} class={hazard === key ? 'is-active' : ''} onClick={() => setHazard(key)} key={key}>{value.name}</button>)}
+      <div class="hazard-tabs" role="group" aria-label={t('tipsTitle')}>
+        {Object.entries(hazards).map(([key, value]) => <button type="button" aria-pressed={hazard === key} class={hazard === key ? 'is-active' : ''} onClick={() => setHazard(key)} key={key}>{value.name}</button>)}
       </div>
-      <div class="rx-segment phase-tabs" role="tablist">
-        {['before', 'during', 'after'].map((key) => <button type="button" role="tab" aria-selected={phase === key} class={phase === key ? 'is-active' : ''} onClick={() => setPhase(key)} key={key}>{t(key)}</button>)}
+      <div class="rx-segment phase-tabs" role="group" aria-label={t('tipsTitle')}>
+        {['before', 'during', 'after'].map((key) => <button type="button" aria-pressed={phase === key} class={phase === key ? 'is-active' : ''} onClick={() => setPhase(key)} key={key}>{t(key)}</button>)}
       </div>
       <ul class="tip-list" key={`${hazard}-${phase}`}>
         {hazards[hazard][phase].map((tip) => <li key={tip}><Icon name="check" size={16} />{tip}</li>)}

@@ -220,6 +220,8 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
   const [until, setUntil] = useState(restriction?.until ? restriction.until.slice(0, 10) : '')
   const [reply, setReply] = useState('')
   const [appealError, setAppealError] = useState('')
+  const [deciding, setDeciding] = useState(false)
+  const todayManila = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   useEffect(() => {
     setLevel(restriction?.level ?? 'none')
     setUntil(restriction?.until ? restriction.until.slice(0, 10) : '')
@@ -233,16 +235,20 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
   const isSuspended = restriction?.level === 'suspended'
 
   const decide = async (accept) => {
+    if (deciding) return
     if (reply.trim().length < 3) {
       setAppealError(t('adReplyNeeded'))
       return
     }
+    setDeciding(true)
     setAppealError('')
     try {
       await onDecide(openAppeal.id, accept, reply.trim())
       setReply('')
     } catch (error) {
       setAppealError(error.message)
+    } finally {
+      setDeciding(false)
     }
   }
 
@@ -266,8 +272,8 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
       <p><b>{t('adAppealFrom', { date: day(openAppeal.created_at, lang) })}</b> {openAppeal.message}</p>
       <textarea rows="2" maxLength="500" aria-label={t('adAppealReply')} placeholder={t('adAppealReply')} value={reply} onInput={(event) => { setReply(event.currentTarget.value); setAppealError('') }} />
       <div>
-        <button type="button" class="standing-action is-good" onClick={() => decide(true)}><Icon name="check" size={13} /> {t('adAppealAccept')}</button>
-        <button type="button" class="standing-action is-warning" onClick={() => decide(false)}><Icon name="x" size={13} /> {t('adAppealDecline')}</button>
+        <button type="button" class="standing-action is-good" disabled={deciding} onClick={() => decide(true)}><Icon name="check" size={13} /> {t('adAppealAccept')}</button>
+        <button type="button" class="standing-action is-warning" disabled={deciding} onClick={() => decide(false)}><Icon name="x" size={13} /> {t('adAppealDecline')}</button>
       </div>
       {appealError && <p class="admin-inline-error" role="alert">{appealError}</p>}
     </div>}
@@ -296,7 +302,7 @@ function AccountCard({ account, standing, reports, onRevoke, onRestrict, onDecid
             {LEVELS.map((item) => <option value={item} key={item}>{levels[item]}</option>)}
           </select>
         </label>
-        {level === 'reports_paused' && <label>{t('adPauseUntil')}<input type="date" value={until} onInput={(event) => setUntil(event.currentTarget.value)} /></label>}
+        {level === 'reports_paused' && <label>{t('adPauseUntil')}<input type="date" min={todayManila} value={until} onInput={(event) => setUntil(event.currentTarget.value)} /></label>}
         <WithReason t={t} label={t('adApplyRestriction')} confirmLabel={t('adApplyRestrictionGo')} placeholder={t('adRestrictionPlaceholder')} tone={level === 'suspended' ? 'danger' : 'warning'} onConfirm={(reason) => onRestrict(userId, level, level === 'reports_paused' && until ? new Date(`${until}T23:59:00+08:00`).toISOString() : null, reason)} />
       </div>
       {level === 'suspended' && <p class="sec-suspend-hint" role="note"><Icon name="alert" size={14} /> <span>{t('adSecSuspendNotice')}</span></p>}

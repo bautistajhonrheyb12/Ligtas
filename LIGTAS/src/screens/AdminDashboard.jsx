@@ -945,7 +945,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
 
       {activeTab === 'reports' && <>
         {noticeBanner}
-        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} staff={staff} statuses={rescuerStatuses} updatingReportIds={updatingReportIds} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} standingReviewsById={standingReviewsById} onOpenStandingReview={openStandingReview} conversationFor={conversationFor} backups={backupRows} onAddBackup={handleAddBackup} onRemoveBackup={handleRemoveBackup} lang={lang} />
+        <ReportsPanel key={reportFilter} reports={reports} integrity={integrity} loading={reportsLoading} loadError={reportsLoadError} onRetry={retryReports} onRefresh={() => reloadReports.now()} staff={staff} statuses={rescuerStatuses} updatingReportIds={updatingReportIds} onUpdate={updateReport} initialFilter={reportFilter} falseReportIds={falseReportIds} onConfirmFalse={handleConfirmFalse} standingReviewsById={standingReviewsById} onOpenStandingReview={openStandingReview} conversationFor={conversationFor} backups={backupRows} onAddBackup={handleAddBackup} onRemoveBackup={handleRemoveBackup} lang={lang} />
       </>}
 
       {activeTab === 'centers' && <>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { exportIncidentReportSummary, getReportPhotoUrl } from '../../lib/supabase.js'
 import { PublishHazard } from './PublishHazard.jsx'
 import { LinkDuplicate } from './LinkDuplicate.jsx'
@@ -112,7 +112,7 @@ function BackupTeams({ report, rows, rescuers, teamLabel, staffName, confirm, on
 // Where the top of the page content starts: below the header while it shows.
 const contentTop = () => Math.max(0, document.querySelector('.ops-header')?.getBoundingClientRect().bottom ?? 0)
 
-export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, staff, statuses = [], updatingReportIds, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, standingReviewsById, onOpenStandingReview, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
+export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRetry, onRefresh = null, staff, statuses = [], updatingReportIds, onUpdate, initialFilter = 'All', falseReportIds = new Set(), onConfirmFalse = async () => {}, standingReviewsById, onOpenStandingReview, conversationFor = () => null, backups = [], onAddBackup = async () => {}, onRemoveBackup = async () => {}, lang = 'en' }) {
   // Reports of the same incident by different people (lib/clusters.js).
   const groups = incidentGroups(reports.filter((report) => report.status !== 'Paused'))
   // One verification label per report (lib/verification.js).
@@ -139,6 +139,21 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState('')
   const rescuers = staff.filter((person) => person.role === 'rescuer')
+  const activeCountsByRescuer = useMemo(() => {
+    const counts = new Map()
+    const openVerifiedIds = new Set()
+    for (const item of reports) {
+      if (item.status !== 'Verified') continue
+      openVerifiedIds.add(item.id)
+      if (item.assigned_to) counts.set(item.assigned_to, (counts.get(item.assigned_to) ?? 0) + 1)
+    }
+    for (const row of backups ?? []) {
+      if (openVerifiedIds.has(row.report_id)) {
+        counts.set(row.rescuer_id, (counts.get(row.rescuer_id) ?? 0) + 1)
+      }
+    }
+    return counts
+  }, [reports, backups])
   const staffName = (id) => staff.find((person) => person.id === id)?.display_name || t('adUnnamedRescuer')
   const fresh = useFreshIds(reports, reportSignature, { ready: !loading })
 
@@ -244,7 +259,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
   }, [reports])
   // Measured again after every other redraw too (a notice above the list, a
   // search), so the next live update is compared with what is on screen now.
-  useLayoutEffect(() => { captureAnchor() })
+  useLayoutEffect(() => { captureAnchor() }, [ordered.length, filter, category, labelFilter, sort, search, visibleCount])
   const showNewAbove = () => {
     setNewAbove(0)
     const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -291,8 +306,7 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
     // A team as the Assigned team menu names it: name, availability, active calls.
     const teamLabel = (person) => {
       const availability = availabilityOf(statuses, person.id)?.availability
-      const busy = reports.filter((item) => item.assigned_to === person.id && item.status === 'Verified').length
-        + (backups ?? []).filter((row) => row.rescuer_id === person.id && reports.some((item) => item.id === row.report_id && item.status === 'Verified')).length
+      const busy = activeCountsByRescuer.get(person.id) ?? 0
       return `${person.display_name || t('adUnnamedRescuer')}${availability ? ` · ${availabilityLabel(availability, lang)}` : ''}${busy ? ` · ${t('adBusyActive', { n: busy })}` : ''}`
     }
     const assignedPerson = report.assigned_to ? rescuers.find((person) => person.id === report.assigned_to) : null
@@ -392,8 +406,8 @@ export function ReportsPanel({ reports, integrity = {}, loading, loadError, onRe
         <ConfirmFalseReport report={report} isConfirmed={falseReportIds.has(report.id)} onConfirm={onConfirmFalse} review={standingReviewsById?.get(report.id)} onOpenReview={onOpenStandingReview} lang={lang} />
         <PublishHazard key={report.id} report={report} integrity={integrity[report.id]} lang={lang} />
         <LinkDuplicate key={`duplicate:${report.id}`} report={report} reports={reports} lang={lang} />
-        {report.report_type === 'SOS' && <SosOutcomeControls key={`outcome:${report.id}`} report={report} lang={lang} viewer="admin" onChanged={onRetry} />}
-        {report.report_type === 'SOS' && <SosPlaceCorrection key={`place:${report.id}`} report={report} lang={lang} onChanged={onRetry} />}
+        {report.report_type === 'SOS' && <SosOutcomeControls key={`outcome:${report.id}`} report={report} lang={lang} viewer="admin" onChanged={onRefresh ?? onRetry} />}
+        {report.report_type === 'SOS' && <SosPlaceCorrection key={`place:${report.id}`} report={report} lang={lang} onChanged={onRefresh ?? onRetry} />}
         {report.status === 'Resolved' && report.assigned_to && <small class="admin-report-by">{t('adByName', { name: staffName(report.assigned_to) })}{report.resolved_at ? ` · ${timeAgo(report.resolved_at, lang)}` : ''}</small>}
         {!isPaused && report.status !== 'Pending' && report.status !== 'Cancelled' && <label class="admin-status-override">
           <span>{t('adChangeStatus')}</span>

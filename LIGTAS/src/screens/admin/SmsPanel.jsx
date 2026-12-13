@@ -47,7 +47,10 @@ export function SmsPanel({ lang = 'en' }) {
     try {
       const saved = await saveSmsSettings(changes)
       setSettings(saved)
-      setDraft(saved)
+      const isModeOnly = 'mode' in changes && Object.keys(changes).length === 1
+      setDraft((current) => (isModeOnly && current
+        ? { ...current, mode: saved.mode, live_approved_at: saved.live_approved_at }
+        : saved))
       setNote({ key: 'adSmsSaved' })
     } catch (saveError) {
       setNote({ text: say(t, saveError), isError: true })
@@ -117,7 +120,10 @@ export function SmsPanel({ lang = 'en' }) {
         {note && <p class={note.isError ? 'admin-inline-error' : 'admin-field-help'} role="status">{note.key ? t(note.key) : note.text}</p>}
       </form>
 
-      <h3 class="sms-outbox-title">{t('adSmsRecent')}</h3>
+      <div class="queue-heading">
+        <h3 class="sms-outbox-title">{t('adSmsRecent')}</h3>
+        <button type="button" class="standing-action" onClick={load}>{t('adHhRefresh')}</button>
+      </div>
       {outbox.length === 0 ? <p class="admin-field-help">{t('adSmsNone')}</p> : <div class="sms-outbox-wrap"><table class="sms-outbox">
         <thead><tr><th>{t('adSmsWhen')}</th><th>{t('adSmsRef')}</th><th>{t('adSmsTo')}</th><th>{t('adSmsState')}</th><th><span class="sr-only">{t('adSmsActions')}</span></th></tr></thead>
         <tbody>

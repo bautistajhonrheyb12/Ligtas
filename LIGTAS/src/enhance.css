@@ -16,9 +16,18 @@ summary:focus-visible,
 button:disabled { cursor: not-allowed; }
 
 /* Compound fields suppress the input outline so it cannot be clipped by the frame. */
-:is(.input-group, .phone-field, .admin-report-search, .centers-search):has(input:focus-visible) {
+:is(.input-group, .phone-field, .admin-report-search, .centers-search):focus-within {
   outline: 2px solid rgb(var(--blue-56-text));
   outline-offset: 2px;
+}
+@supports selector(:has(*)) {
+  :is(.input-group, .phone-field, .admin-report-search, .centers-search):focus-within {
+    outline: none;
+  }
+  :is(.input-group, .phone-field, .admin-report-search, .centers-search):has(input:focus-visible) {
+    outline: 2px solid rgb(var(--blue-56-text));
+    outline-offset: 2px;
+  }
 }
 input:focus-visible,
 textarea:focus-visible {

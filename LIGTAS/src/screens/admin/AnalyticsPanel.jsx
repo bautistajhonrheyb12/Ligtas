@@ -39,7 +39,7 @@ function bucketsFor(start, end, lang) {
   }
   const items = []
   // Over a year, months carry the year too ("Nov 25", "Nov 26").
-  const monthLabel = days > 366 ? { month: 'short', year: '2-digit' } : { month: 'short' }
+  const monthLabel = days > 330 ? { month: 'short', year: '2-digit' } : { month: 'short' }
   const first = new Date(start + MANILA_OFFSET_MS)
   let year = first.getUTCFullYear()
   let month = first.getUTCMonth()
@@ -79,7 +79,7 @@ function DataTable({ caption, rows, valueLabel, lang }) {
     <table>
       <caption class="sr-only">{caption}</caption>
       <thead><tr><th scope="col">{rows.label}</th><th scope="col">{valueLabel}</th></tr></thead>
-      <tbody>{rows.items.map((row) => <tr key={row.label}><th scope="row">{row.label}</th><td>{row.value}</td></tr>)}</tbody>
+      <tbody>{rows.items.map((row) => <tr key={row.from ?? row.label}><th scope="row">{row.label}</th><td>{row.value}</td></tr>)}</tbody>
     </table>
   </details>
 }
@@ -103,7 +103,7 @@ function ColumnChart({ title, subtitle, items, unitLabel = 'Day', lang }) {
       <div class="chart-columns" style={{ '--count': items.length }} aria-hidden="true">
         {items.map((item, index) => <div
           class={`chart-column${active === index ? ' is-active' : ''}`}
-          key={item.label}
+          key={item.from ?? item.label}
           onPointerEnter={() => setActive(index)}
         >
           <i style={{ height: `${item.value / max * 100}%` }} />

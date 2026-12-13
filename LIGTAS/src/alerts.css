@@ -67,7 +67,7 @@
 .admin-create-alert.alert-compose select { height: 44px; margin: 0; }
 .admin-create-alert.alert-compose input:focus,
 .admin-create-alert.alert-compose select:focus,
-.admin-create-alert.alert-compose textarea:focus { border-color: rgb(var(--green-69-line)); outline: none; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
+.admin-create-alert.alert-compose textarea:focus { border-color: rgb(var(--green-69-line)); outline: 2px solid transparent; box-shadow: 0 0 0 3px rgb(var(--green-50-line) / 0.102); }
 .alert-type-field { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); align-items: start; min-width: 0; max-width: 100%; gap: 12px 16px; }
 
 /* Severity: three cards, each saying what it means. */
@@ -121,7 +121,11 @@
 .alert-compose .admin-audience label.alert-audience-chip .ui-icon { flex: 0 0 auto; }
 .alert-compose .admin-audience label.alert-audience-chip.is-checked { border-color: var(--ui-green-line); color: var(--ui-green-dark-text); background: var(--ui-green-soft); }
 .alert-audience-chip input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.alert-audience-chip:has(input:focus-visible) { outline: 3px solid rgb(var(--green-50-line) / 0.3); outline-offset: 2px; }
+.alert-audience-chip:focus-within { outline: 3px solid rgb(var(--green-50-line) / 0.3); outline-offset: 2px; }
+@supports selector(:has(*)) {
+  .alert-audience-chip:focus-within { outline: none; }
+  .alert-audience-chip:has(input:focus-visible) { outline: 3px solid rgb(var(--green-50-line) / 0.3); outline-offset: 2px; }
+}
 .alert-compose .admin-audience { grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; max-width: 100%; gap: 6px; }
 .alert-compose .admin-audience legend { max-width: 100%; overflow-wrap: break-word; }
 

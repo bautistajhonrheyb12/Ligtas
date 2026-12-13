@@ -74,7 +74,13 @@
     min-height: 44px !important;
   }
   .hh-proof summary { min-height: 44px; line-height: 44px; }
+  .admin-chip-button,
+  .standing-action,
+  .sos-chat-photo-button,
+  .sos-chat-quick button,
+  .admin-new-above button { min-height: 44px !important; }
   .hh-admin-panel .admin-chip-button { min-height: 44px !important; padding-inline: 12px; }
+  .standing-audit > summary { min-height: 44px; line-height: 44px; }
   .hh-admin-more > summary { min-height: 44px; line-height: 44px; }
 
   /* Text links and labels that are not flex boxes: centre the text in the taller box. */
