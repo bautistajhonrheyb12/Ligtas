@@ -59,7 +59,9 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
   // It fills the location field unless the person has typed their own text,
   // in which case it is offered instead.
   const [lookup, setLookup] = useState({ status: 'idle', label: '', filled: false })
+  const [lookupAttempt, setLookupAttempt] = useState(0)
   const autoFilledRef = useRef('')
+  const lookupSeqRef = useRef(0)
   const locationRef = useRef(location)
   locationRef.current = location
 
@@ -72,31 +74,50 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     return true
   }
 
-  useEffect(() => {
-    if (!position) {
-      if (autoFilledRef.current && locationRef.current === autoFilledRef.current) setLocation('')
+  const clearAutoFilledLocation = () => {
+    if (autoFilledRef.current && locationRef.current.trim() === autoFilledRef.current) {
       autoFilledRef.current = ''
+      locationRef.current = ''
+      setLocation('')
+    } else {
+      autoFilledRef.current = ''
+    }
+  }
+
+  const posLat = position?.latitude ?? null
+  const posLng = position?.longitude ?? null
+
+  useEffect(() => {
+    const seq = ++lookupSeqRef.current
+    if (posLat == null || posLng == null) {
+      clearAutoFilledLocation()
       setLookup({ status: 'idle', label: '', filled: false })
       return undefined
     }
-    const fallback = () => {
-      const label = coordinatesLabel(position.latitude, position.longitude)
-      setLookup({ status: 'failed', label, filled: fillLocation(label) })
+    const fallback = (status = 'failed') => {
+      if (lookupSeqRef.current !== seq) return
+      const label = coordinatesLabel(posLat, posLng)
+      setLookup({ status, label, filled: fillLocation(label) })
     }
     if (!navigator.onLine) {
-      fallback()
+      fallback('failed')
       return undefined
     }
     const controller = new AbortController()
+    clearAutoFilledLocation()
     setLookup({ status: 'looking', label: '', filled: false })
     const show = (result, isFinal) => {
-      if (!controller.signal.aborted) setLookup({ status: isFinal ? 'done' : 'looking', label: result.label, filled: fillLocation(result.label) })
+      if (controller.signal.aborted || lookupSeqRef.current !== seq) return
+      setLookup({ status: isFinal ? 'done' : 'looking', label: result.label, filled: fillLocation(result.label) })
     }
-    describeLocation(position.latitude, position.longitude, { signal: controller.signal, onPartial: (result) => show(result, false) })
+    describeLocation(posLat, posLng, { signal: controller.signal, onPartial: (result) => show(result, false) })
       .then((result) => show(result, true))
-      .catch((lookupError) => { if (!controller.signal.aborted && lookupError.name !== 'AbortError') fallback() })
+      .catch((lookupError) => {
+        if (controller.signal.aborted || lookupSeqRef.current !== seq || lookupError?.name === 'AbortError') return
+        fallback(lookupError?.code === 'TIMEOUT' ? 'timeout' : 'failed')
+      })
     return () => controller.abort()
-  }, [position])
+  }, [posLat, posLng, lookupAttempt])
 
   const useSuggestedAddress = () => {
     autoFilledRef.current = lookup.label
@@ -109,11 +130,14 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
 
   useEffect(() => {
     const closeOnEscape = (event) => { if (event.key === 'Escape' && !isSubmitting) onClose() }
-    const previousOverflow = document.body.style.overflow
+    const prevBodyOverflow = document.body.style.overflow
+    const prevHtmlOverflow = document.documentElement.style.overflow
     document.body.style.overflow = 'hidden'
+    document.documentElement.style.overflow = 'hidden'
     window.addEventListener('keydown', closeOnEscape)
     return () => {
-      document.body.style.overflow = previousOverflow
+      document.body.style.overflow = prevBodyOverflow
+      document.documentElement.style.overflow = prevHtmlOverflow
       window.removeEventListener('keydown', closeOnEscape)
     }
   }, [isSubmitting])
@@ -133,7 +157,6 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
         setLocateStatus({ state: 'failed', message: t('outsideAreaReport') })
         return
       }
-      fillLocation(coordinatesLabel(here.latitude, here.longitude))
       setPosition({ ...here, source: 'gps' })
       const distance = formatDistance((here.accuracy ?? 0) / 1000)
       setLocateStatus(isRoughFix(here.accuracy)
@@ -157,7 +180,6 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     setPinOutside(0)
     setLocateStatus({ state: 'idle', message: '' })
     if (pin) {
-      fillLocation(coordinatesLabel(pin.latitude, pin.longitude))
       setPosition({ ...pin, source: 'pin' })
     } else {
       setPosition(null)
@@ -205,7 +227,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
       otherRef.current?.focus()
       return
     }
-    const place = location.trim()
+    const place = location.trim() || (position ? coordinatesLabel(position.latitude, position.longitude) : '')
     const details = notes.trim()
     if (place.length < 2 || !details) {
       const needsPlace = place.length < 2
@@ -274,6 +296,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
         <div><span class="ops-eyebrow">{t('reportEyebrow')}</span><h2 id="citizen-report-title">{t('reportTitle')}</h2></div>
         <button type="button" class="alert-modal-close" aria-label={t('close')} disabled={isSubmitting} onClick={onClose}>×</button>
       </div>
+      <div class="citizen-report-body">
       {suspended && <div class="report-limit report-limit--suspended" role="alert">
         <span class="report-limit-icon is-suspended" aria-hidden="true"><Icon name="blocked" size={22} /></span>
         <h3>{t('sosSuspendedTitle')}</h3>
@@ -345,7 +368,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
           {t('locationLabel')}
           <div class="location-input">
             {/* Two lines, so a full address stays readable on a phone. */}
-            <textarea name="location" rows="2" required minLength="2" maxLength="160" placeholder={t('locationPlaceholder')} value={location} onInput={(event) => setLocation(event.currentTarget.value.replace(/\s*\n\s*/g, ' '))} />
+            <textarea name="location" rows="2" required={!position} minLength={position ? undefined : 2} maxLength="160" placeholder={t('locationPlaceholder')} value={location} onInput={(event) => setLocation(event.currentTarget.value.replace(/\s*\n\s*/g, ' '))} />
             <button type="button" class="location-button" onClick={locate} disabled={isLocating} aria-label={t('useMyLocation')} title={t('useMyLocation')}>
               {isLocating ? <span class="btn-spinner" aria-hidden="true" /> : <Icon name="locate" size={18} />}
             </button>
@@ -362,9 +385,12 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
           {(lookup.status === 'done' || (lookup.status === 'looking' && lookup.label)) && (lookup.filled
             ? <><Icon name="check" size={14} /> <span>{t('addressFilled')}</span></>
             : <><Icon name="pin" size={14} /> <span>{t('addressSuggest', { address: lookup.label })}</span> <button type="button" onClick={useSuggestedAddress}>{t('addressUse')}</button></>)}
-          {lookup.status === 'failed' && (lookup.filled
-            ? <><Icon name="alert" size={14} /> <span>{t('addressFailed')}</span></>
-            : <><Icon name="pin" size={14} /> <span>{t('addressSuggest', { address: lookup.label })}</span> <button type="button" onClick={useSuggestedAddress}>{t('addressUse')}</button></>)}
+          {(lookup.status === 'failed' || lookup.status === 'timeout') && <>
+            <Icon name={lookup.filled ? 'alert' : 'pin'} size={14} />
+            <span>{lookup.filled ? t(lookup.status === 'timeout' ? 'addressTimeout' : 'addressFailed') : t('addressSuggest', { address: lookup.label })}</span>
+            {!lookup.filled && <button type="button" onClick={useSuggestedAddress}>{t('addressUse')}</button>}
+            {navigator.onLine && <button type="button" onClick={() => setLookupAttempt((n) => n + 1)}>{t('addressRetry')}</button>}
+          </>}
         </p>}
         <div class="pin-picker-wrap">
           <PinPicker t={t} position={position} onChange={choosePin} onOutside={() => setPinOutside((count) => count + 1)} />
@@ -414,6 +440,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
         </button>
       </form>
       </>}
+      </div>
     </section>
   </div>
 }

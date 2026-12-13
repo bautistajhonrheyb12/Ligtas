@@ -10,7 +10,7 @@ import { requestNearbyRoads } from './routing.js'
 export const GEOCODER_URL = import.meta.env?.VITE_GEOCODER_URL || 'https://nominatim.openstreetmap.org/reverse'
 
 const MIN_GAP_MS = 1100
-const TIMEOUT_MS = 8000
+const TIMEOUT_MS = 6500
 // A named place this far from the pin (or closer) is mentioned as "near".
 const LANDMARK_RANGE_M = 150
 // A named road this far from the pin (or closer) is mentioned with its distance.
@@ -20,22 +20,37 @@ const MAX_LENGTH = 160
 const NOT_LANDMARKS = new Set(['highway', 'boundary', 'place', 'landuse', 'natural', 'waterway', 'railway'])
 
 let nextSlot = 0
+let slotQueue = Promise.resolve()
 const cache = new Map()
+
+export function resetGeocodeQueueForTest() {
+  nextSlot = 0
+  slotQueue = Promise.resolve()
+  cache.clear()
+}
 
 function abortError() {
   return new DOMException('The lookup was cancelled.', 'AbortError')
 }
 
-// Waits for this request's turn, so requests are at least MIN_GAP_MS apart.
+// Waits for this request's turn without penalizing the queue when cancelled
+// before dispatch, so dragging a pin repeatedly does not pile up delays.
 function takeSlot(signal) {
-  const now = Date.now()
-  const at = Math.max(now, nextSlot)
-  nextSlot = at + MIN_GAP_MS
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(abortError())
-    const timer = setTimeout(resolve, at - now)
-    signal?.addEventListener('abort', () => { clearTimeout(timer); reject(abortError()) }, { once: true })
+  if (signal?.aborted) return Promise.reject(abortError())
+  const wait = slotQueue.then(async () => {
+    if (signal?.aborted) throw abortError()
+    const delay = nextSlot - Date.now()
+    if (delay > 0) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, delay)
+        signal?.addEventListener('abort', () => { clearTimeout(timer); reject(abortError()) }, { once: true })
+      })
+    }
+    if (signal?.aborted) throw abortError()
+    nextSlot = Date.now() + MIN_GAP_MS
   })
+  slotQueue = wait.catch(() => {})
+  return wait
 }
 
 async function reverse(latitude, longitude, signal) {
@@ -43,7 +58,8 @@ async function reverse(latitude, longitude, signal) {
   const params = new URLSearchParams({ format: 'jsonv2', lat: latitude, lon: longitude, zoom: 18, addressdetails: 1, 'accept-language': 'en' })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  signal?.addEventListener('abort', () => controller.abort(), { once: true })
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
   try {
     const response = await fetch(`${GEOCODER_URL}?${params}`, { signal: controller.signal })
     if (!response.ok) throw new Error(`The address service answered ${response.status}.`)
@@ -53,9 +69,12 @@ async function reverse(latitude, longitude, signal) {
   } catch (error) {
     if (signal?.aborted) throw abortError()
     // A timeout is a failure the person should hear about, not a cancellation.
-    throw controller.signal.aborted ? new Error('The address service took too long to answer.') : error
+    throw controller.signal.aborted
+      ? Object.assign(new Error('The address service took too long to answer.'), { code: 'TIMEOUT' })
+      : error
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
   }
 }
 

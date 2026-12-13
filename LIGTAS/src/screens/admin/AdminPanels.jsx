@@ -2,7 +2,9 @@ import { Fragment } from 'preact'
 import { useState } from 'preact/hooks'
 import { createRescuerAccount, deleteEvacuationCenter, publishAlert, recordEvacuationCenterHeadcount, updateEvacuationCenterStatus } from '../../lib/supabase.js'
 import { AlertAttribution } from '../../components/AlertAttribution.jsx'
+import { BarangaySelect } from '../../components/BarangaySelect.jsx'
 import { BARANGAYS } from '../../lib/centers.js'
+import { isAllBarangaysSelected, resolveAlertBarangaysPayload, suggestAffectedArea } from '../../lib/barangaySelect.js'
 import { Icon, LoadingCards, PasswordChecklist, alertEndText, alertIcon, alertTypeLabel, passwordProblem, reportTypeLabel, reportTypeStyle, timeAgo, useFreshIds, useMinuteClock } from '../../lib/ui.jsx'
 import {
   MDRRMO_GUIDANCE,
@@ -533,11 +535,11 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [typeOther, setTypeOther] = useState('')
   const [severity, setSeverity] = useState('High')
   const [audience, setAudience] = useState(DEFAULT_ALERT_AUDIENCE)
-  // Where: '' (not chosen yet), 'all' (the whole town: sent with no barangay
-  // list, which also reaches residents who have not set a barangay) or 'some'
-  // (only the barangays chosen from the 24-barangay inventory).
-  const [scope, setScope] = useState('')
+  // Selected barangays from the 24-barangay inventory; selecting all 24 sends
+  // barangays: null so residents who have not set a barangay are also reached.
   const [barangays, setBarangays] = useState([])
+  const [affectedArea, setAffectedArea] = useState('')
+  const [barangayDropdownOpen, setBarangayDropdownOpen] = useState(false)
   const [confirm, confirmDialog] = useConfirm()
   const [expiryChoice, setExpiryChoice] = useState('')
   const [customEnd, setCustomEnd] = useState('')
@@ -546,19 +548,17 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
+  const allBarangaysSelected = isAllBarangaysSelected(barangays)
+
   const toggleAudience = (value) => {
     setAudience((current) => toggleAlertAudience(current, value))
     setError('')
   }
-  const toggleBarangay = (name) => {
-    const next = barangays.includes(name) ? barangays.filter((item) => item !== name) : [...barangays, name]
+  const handleBarangaysChange = (next) => {
     setBarangays(next)
-    setScope(next.length ? 'some' : '')
-    setError('')
-  }
-  const chooseWholeTown = () => {
-    setScope((current) => (current === 'all' ? '' : 'all'))
-    setBarangays([])
+    if (isAllBarangaysSelected(next)) {
+      setAffectedArea((current) => suggestAffectedArea(current, true))
+    }
     setError('')
   }
 
@@ -571,12 +571,14 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
     // is checked against the current time.
     const expiry = expiryFor(expiryChoice, customEnd, Date.now(), lang)
     const source = sourceFields(form)
-    const problem = typeProblem || expiry.error || (!scope ? t('adChooseWhere') : '') || (!targetRoles.length ? t('adChooseAudience') : '') || sourceProblem(source, false, t)
+    const targetBarangays = resolveAlertBarangaysPayload(barangays)
+    const hasBarangaySelection = targetBarangays === null || targetBarangays.length > 0
+    const problem = typeProblem || expiry.error || (!hasBarangaySelection ? t('adChooseWhere') : '') || (!targetRoles.length ? t('adChooseAudience') : '') || sourceProblem(source, false, t)
     if (problem) {
       setError(problem)
       return
     }
-    if (scope === 'all') {
+    if (targetBarangays === null) {
       const sure = await confirm({
         title: t('adWholeTownConfirmTitle'),
         message: t('adWholeTownConfirmText', { total: BARANGAYS.length, audience: audienceText(targetRoles, lang) }),
@@ -596,9 +598,9 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         severity,
         title: form.get('title').trim(),
         message: form.get('message').trim(),
-        location: form.get('location').trim(),
+        location: affectedArea.trim(),
         targetRoles,
-        barangays: scope === 'all' ? null : barangays,
+        barangays: targetBarangays,
         expiresAt: expiry.expiresAt,
         photo,
         authority: source.authority,
@@ -637,29 +639,16 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         <SourceFields lang={lang} />
       </section>
 
-      <section class="alert-compose-section" aria-labelledby="alert-step-where">
+      <section class={`alert-compose-section${barangayDropdownOpen ? ' is-dropdown-open' : ''}`} aria-labelledby="alert-step-where">
         <h3 id="alert-step-where"><span aria-hidden="true">3</span> {t('adStepWhere')}</h3>
-        <label>{t('adAffectedArea')}<small class="admin-field-help">{t('adAffectedAreaHelp')}</small><input name="location" required minLength="2" maxLength="160" placeholder={t('adAffectedAreaExample')} /></label>
+        <label>{t('adAffectedArea')}<small class="admin-field-help">{t('adAffectedAreaHelp')}</small><input name="location" value={affectedArea} onInput={(event) => { setAffectedArea(event.currentTarget.value); setError('') }} required minLength="2" maxLength="160" placeholder={t('adAffectedAreaExample')} /></label>
         <fieldset class="admin-audience">
           <legend>{t('adNotifyBarangays')}</legend>
           <small class="admin-field-help">{t('adNotifyBarangaysPick')}</small>
-          <div class="alert-audience-chips alert-scope-all">
-            <label class={`alert-audience-chip${scope === 'all' ? ' is-checked' : ''}`}>
-              <input type="checkbox" name="whole_town" checked={scope === 'all'} onChange={chooseWholeTown} />
-              {scope === 'all' && <Icon name="check" size={14} />}
-              {t('adAllBarangays')}
-            </label>
-          </div>
-          <p class={`alert-scope-status${scope ? '' : ' is-empty'}`} role="status">{scope === 'all'
+          <BarangaySelect selected={barangays} onChange={handleBarangaysChange} onOpenChange={setBarangayDropdownOpen} disabled={isSaving} lang={lang} />
+          <p class={`alert-scope-status${barangays.length ? '' : ' is-empty'}`} role="status">{allBarangaysSelected
             ? t('adScopeAll', { total: BARANGAYS.length })
-            : scope === 'some' ? t('adScopeSome', { count: barangays.length, total: BARANGAYS.length }) : t('adScopeNone')}</p>
-          <div class="alert-audience-chips">
-            {BARANGAYS.map((name) => <label class={`alert-audience-chip${barangays.includes(name) ? ' is-checked' : ''}`} key={name}>
-              <input type="checkbox" name="barangays" value={name} checked={barangays.includes(name)} onChange={() => toggleBarangay(name)} />
-              {barangays.includes(name) && <Icon name="check" size={14} />}
-              {name}
-            </label>)}
-          </div>
+            : barangays.length ? t('adScopeSome', { count: barangays.length, total: BARANGAYS.length }) : t('adScopeNone')}</p>
         </fieldset>
       </section>
 
@@ -668,12 +657,21 @@ export function AlertForm({ onCancel, onPublished, lang = 'en' }) {
         <div class="alert-compose-grid">
           <fieldset class="admin-audience">
             <legend>{t('adSendTo')}</legend>
-            <div class="alert-audience-chips">
-              {AUDIENCES.map((value) => <label class={`alert-audience-chip${audience.includes(value) ? ' is-checked' : ''}`} key={value}>
-                <input type="checkbox" name="audience" value={value} checked={audience.includes(value)} onChange={() => toggleAudience(value)} />
-                {audience.includes(value) && <Icon name="check" size={14} />}
-                {audienceLabels[value]}
-              </label>)}
+            <div class="alert-audience-chips" role="group" aria-label={t('adSendTo')}>
+              {AUDIENCES.map((value) => {
+                const selected = audience.includes(value)
+                return <button
+                  type="button"
+                  key={value}
+                  class={`alert-audience-chip${selected ? ' is-checked' : ''}`}
+                  aria-pressed={selected}
+                  disabled={isSaving}
+                  onClick={() => toggleAudience(value)}
+                >
+                  {selected && <Icon name="check" size={14} />}
+                  {audienceLabels[value]}
+                </button>
+              })}
             </div>
             <small class="admin-field-help">{t('adEveryoneHelp')}</small>
           </fieldset>

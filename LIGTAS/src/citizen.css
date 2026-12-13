@@ -600,14 +600,15 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
 }
 
 /* Report dialog */
-.citizen-report-dialog .report-type-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.citizen-report-dialog .report-type-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px; }
 .citizen-report-dialog .report-type {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 6px 4px;
+  justify-content: flex-start;
+  height: 100%;
+  gap: 5px;
+  padding: 10px 6px 8px;
   border: 1px solid var(--ui-border-line);
   border-radius: 12px;
   color: rgb(var(--green-43-text));
@@ -628,6 +629,7 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
   display: grid;
   width: 30px;
   height: 30px;
+  flex: 0 0 30px;
   place-items: center;
   border-radius: 9px;
   color: var(--tone-text);
@@ -649,9 +651,39 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
   background: rgb(var(--green-97-bg));
 }
 .location-button .btn-spinner { margin: 0; }
-.pin-picker-wrap { overflow: hidden; border: 1px solid var(--ui-border-line); border-radius: 12px; }
-.pin-picker { height: 170px; }
-.pin-picker-frame { position: relative; }
+.pin-picker-wrap {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  overflow: clip;
+  border: 1px solid var(--ui-border-line);
+  border-radius: 12px;
+  transform: translateZ(0);
+}
+.pin-picker {
+  position: relative;
+  z-index: 0;
+  height: 170px;
+  overflow: hidden;
+  overflow: clip;
+  isolation: isolate;
+  contain: layout paint;
+  clip-path: inset(0);
+  touch-action: none;
+}
+.pin-picker .leaflet-container {
+  width: 100%;
+  height: 100%;
+  overflow: hidden !important;
+  z-index: 0;
+}
+.pin-picker-frame {
+  position: relative;
+  overflow: hidden;
+  overflow: clip;
+  isolation: isolate;
+  contain: layout paint;
+}
 .pin-picker:focus-visible { outline: 2px solid var(--ui-green-dark-text); outline-offset: -2px; }
 .pin-picker-reticle {
   display: none;
@@ -710,7 +742,8 @@ path.sos-route.is-old { stroke-opacity: 0.45; stroke-dasharray: 2 10; }
 .address-status .ui-icon { flex: 0 0 auto; }
 .address-status .btn-spinner { width: 12px; height: 12px; margin: 0; color: var(--ui-green-text); }
 .address-status--looking { color: var(--ui-muted); }
-.address-status--failed { color: rgb(var(--amber-51-text)); }
+.address-status--failed,
+.address-status--timeout { color: rgb(var(--amber-51-text)); }
 .address-status { flex-wrap: nowrap; align-items: flex-start; }
 .address-status > .ui-icon,
 .address-status > .btn-spinner { margin-top: 2px; }
@@ -766,7 +799,7 @@ p.sos-outside a { display: inline-flex; align-items: center; gap: 4px; min-heigh
 .check-row input { width: 18px; height: 18px; flex: 0 0 18px; accent-color: var(--ui-green-bg); }
 @media (max-width: 420px) {
   .citizen-report-dialog .report-type-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .citizen-report-dialog .report-type { flex-direction: row; justify-content: flex-start; padding: 6px 10px; }
+  .citizen-report-dialog .report-type { flex-direction: row; align-items: center; justify-content: flex-start; padding: 8px 10px; }
 }
 /* Each category is named in English with the Filipino below it, e.g.
    "Flooding / Baha". Long names wrap inside the tile instead of overflowing. */
