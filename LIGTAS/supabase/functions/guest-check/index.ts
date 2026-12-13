@@ -46,10 +46,12 @@ function json(body: unknown, status = 200) {
   })
 }
 
-// The caller's address, as the database sees it (first x-forwarded-for entry).
+// The caller's address, preferring the trusted CDN header before X-Forwarded-For.
 function callerAddress(req: Request) {
+  const cfIp = (req.headers.get('cf-connecting-ip') ?? '').trim()
+  if (cfIp) return cfIp
   const forwarded = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim()
-  return forwarded || req.headers.get('cf-connecting-ip') || null
+  return forwarded || null
 }
 
 // The same hash the database keeps (never the address itself).

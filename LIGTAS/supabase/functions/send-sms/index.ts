@@ -46,9 +46,19 @@ function apiKey(newKeysName: string, legacyName: string) {
   return Deno.env.get(legacyName)
 }
 
-const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
-const admin = createClient(supabaseUrl, apiKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY') ?? '', { auth: { persistSession: false } })
-const callbackUrl = supabaseUrl ? `${supabaseUrl}/functions/v1/send-sms?callback=twilio` : null
+let adminClient: ReturnType<typeof createClient> | null = null
+function getAdmin() {
+  if (adminClient) return adminClient
+  const url = Deno.env.get('SUPABASE_URL') ?? ''
+  const key = apiKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY') ?? ''
+  if (!url || !key) return null
+  adminClient = createClient(url, key, { auth: { persistSession: false } })
+  return adminClient
+}
+function getCallbackUrl() {
+  const url = Deno.env.get('SUPABASE_URL') ?? ''
+  return url ? `${url}/functions/v1/send-sms?callback=twilio` : null
+}
 
 // The live provider from the secrets, or null (with why) when it is not set up.
 function liveProvider(): { provider: Provider | null; problem?: string } {
@@ -77,12 +87,12 @@ function liveProvider(): { provider: Provider | null; problem?: string } {
 
 type Row = { id: number; kind: string; recipient: string; body: string; mode: 'mock' | 'live'; attempts: number; provider: string | null; provider_message_id: string | null; status: string; created_at: string }
 
-async function mark(id: number, outcome: string, provider: string | null, providerId: string | null, error: string | null, retrySeconds: number) {
+async function mark(admin: ReturnType<typeof createClient>, id: number, outcome: string, provider: string | null, providerId: string | null, error: string | null, retrySeconds: number) {
   const { error: markError } = await admin.rpc('sms_mark', { message_id: id, outcome, provider_name: provider, provider_id: providerId, error, retry_seconds: retrySeconds })
   if (markError) console.error(`sms ${id}: could not record the result (${markError.message})`)
 }
 
-async function sendDue() {
+async function sendDue(admin: ReturnType<typeof createClient>) {
   const { data, error } = await admin.rpc('sms_claim', { batch: 20 })
   if (error) throw new Error(`sms_claim: ${error.message}`)
   const rows = (data ?? []) as Row[]
@@ -91,7 +101,7 @@ async function sendDue() {
   for (const row of rows) {
     const provider = row.mode === 'mock' ? mockProvider : live?.provider ?? null
     if (!provider) {
-      await mark(row.id, 'failed', null, null, live?.problem ?? 'Live SMS is not set up.', 60)
+      await mark(admin, row.id, 'failed', null, null, live?.problem ?? 'Live SMS is not set up.', 60)
       console.log(`sms ${row.id} ${row.kind} to ${maskNumber(row.recipient)}: not sent (live SMS not set up)`)
       continue
     }
@@ -101,7 +111,7 @@ async function sendDue() {
     } catch (sendError) {
       result = { outcome: 'unknown' as const, error: `${provider.name}: ${String((sendError as Error)?.message ?? sendError).slice(0, 120)}` }
     }
-    await mark(row.id, result.outcome, provider.name, result.providerId ?? null, result.error ?? null, result.retrySeconds ?? backoffSeconds(row.attempts))
+    await mark(admin, row.id, result.outcome, provider.name, result.providerId ?? null, result.error ?? null, result.retrySeconds ?? backoffSeconds(row.attempts))
     if (result.outcome === 'submitted' || result.outcome === 'delivered') sent += 1
     console.log(`sms ${row.id} ${row.kind} to ${maskNumber(row.recipient)} via ${provider.name}: ${result.outcome}${result.error ? ` (${result.error})` : ''}`)
   }
@@ -111,7 +121,7 @@ async function sendDue() {
 // Live messages still in doubt: their delivery, or (no clear answer when sent)
 // whether they went at all. One that is not found stays 'unknown' for an
 // admin to decide; it is never resent by itself.
-async function checkStatuses() {
+async function checkStatuses(admin: ReturnType<typeof createClient>) {
   const { data, error } = await admin.rpc('sms_to_check', { batch: 20 })
   if (error) throw new Error(`sms_to_check: ${error.message}`)
   const rows = (data ?? []) as Row[]
@@ -131,7 +141,7 @@ async function checkStatuses() {
       } else if (row.status === 'unknown') {
         const found = await provider.find(row.recipient, row.body, new Date(Date.parse(row.created_at) - 60000))
         if (found) {
-          await mark(row.id, found.outcome, provider.name, found.providerId, found.outcome === 'failed' ? `${provider.name}: failed` : null, 60)
+          await mark(admin, row.id, found.outcome, provider.name, found.providerId, found.outcome === 'failed' ? `${provider.name}: failed` : null, 60)
           changed += 1
           console.log(`sms ${row.id}: found at ${provider.name} after an unclear send (${found.outcome})`)
         }
@@ -145,7 +155,10 @@ async function checkStatuses() {
 
 async function twilioCallback(request: Request) {
   const token = Deno.env.get('TWILIO_AUTH_TOKEN')
+  const callbackUrl = getCallbackUrl()
   if (!token || !callbackUrl) return new Response('Not set up', { status: 404 })
+  const admin = getAdmin()
+  if (!admin) return new Response('Service unavailable', { status: 503 })
   const params = new URLSearchParams(await request.text())
   if (!(await verifyTwilioSignature(token, callbackUrl, params, request.headers.get('X-Twilio-Signature')))) {
     console.warn('sms callback refused: bad Twilio signature')
@@ -173,6 +186,8 @@ Deno.serve(async (request) => {
   if (!workerTicket) return json({ error: 'Forbidden.' }, 403)
   const payload = await request.json().catch(() => null)
   if (payload?.type !== 'process') return json({ error: 'Invalid request body.' }, 400)
+  const admin = getAdmin()
+  if (!admin) return json({ error: 'SMS service unavailable.' }, 503)
   try {
     const { data: authorized, error: authError } = await admin.rpc('notification_worker_authorized', {
       worker_name: 'send-sms', supplied_ticket: workerTicket, request_body: payload,
@@ -181,8 +196,8 @@ Deno.serve(async (request) => {
     if (!authorized) return json({ error: 'Forbidden.' }, 403)
     const { data: settings, error: settingsError } = await admin.rpc('sms_worker_settings')
     if (settingsError) throw settingsError
-    const result = await sendDue()
-    const checked = settings?.mode === 'live' ? await checkStatuses() : 0
+    const result = await sendDue(admin)
+    const checked = settings?.mode === 'live' ? await checkStatuses(admin) : 0
     return json({ mode: settings?.mode ?? null, ...result, checked })
   } catch (error) {
     console.error(`send-sms: ${String((error as Error)?.message ?? error)}`)

@@ -208,9 +208,13 @@ export function philsmsProvider(apiToken: string, senderId: string, fetcher: Fet
     async find(to, body, since) {
       const reply = await call(fetcher, PHILSMS, { method: 'GET', headers })
       if ('failure' in reply || !reply.response.ok) return null
-      const match = philsmsList(reply.data).find((m) => tenDigits(String(m.to ?? m.recipient ?? '')) === tenDigits(to)
-        && (m.message ?? m.body) === body
-        && !(Date.parse(String(m.created_at ?? '')) < since.getTime()))
+      const match = philsmsList(reply.data).find((m) => {
+        const createdAt = Date.parse(String(m.created_at ?? ''))
+        return tenDigits(String(m.to ?? m.recipient ?? '')) === tenDigits(to)
+          && (m.message ?? m.body) === body
+          && Number.isFinite(createdAt)
+          && createdAt >= since.getTime()
+      })
       const providerId = philsmsId(match ?? null)
       if (!providerId) return null
       return { providerId, outcome: philsmsOutcome(match?.status) ?? 'submitted' }

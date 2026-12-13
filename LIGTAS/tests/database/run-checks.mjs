@@ -1840,7 +1840,9 @@ if (process.env.ONLY !== 'old') {
   check('no one can overwrite a photo, not even its sender or an admin', overwritten === 0, String(overwritten))
   check('a citizen cannot remove alert photos', (await as('c1', `delete from storage.objects where bucket_id = 'alert-photos' returning name`)).rows.length === 0)
   check('a rescuer cannot remove another sender\'s photo', (await as('r2', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [photo('admin')])).rows.length === 0)
-  check('the sender can remove their own photo', (await as('r1', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [photo('r1')])).rows.length === 1)
+  check('the sender cannot remove an alert photo while an active alert uses it', (await as('r1', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [photo('r1')])).rows.length === 0)
+  await upload('r1', photo('r1', 'a0a0a0a0-0000-4000-8000-000000000004.jpg'))
+  check('the sender can remove their own unattached alert photo upload', (await as('r1', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [photo('r1', 'a0a0a0a0-0000-4000-8000-000000000004.jpg')])).rows.length === 1)
   check('an admin can remove any alert photo (when deleting an alert)', (await as('admin', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [photo('admin')])).rows.length === 1)
 
   // At most 10 uploads every 10 minutes.
@@ -3882,6 +3884,111 @@ if (process.env.ONLY !== 'old') {
   } finally {
     await db.exec('rollback')
   }
+}
+{
+  startSection('Audit Phase 5: Alerts, storage RLS, end_alert RPC & IP precedence (AUD-13, AUD-19, AUD-28, AUD-29, AUD-30)')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  globalThis.requestHeaders = {}
+  ids.p5cit = '80808080-0000-4000-8000-0000000000c1'
+  ids.p5sus = '80808080-0000-4000-8000-0000000000c2'
+  ids.p5res = '80808080-0000-4000-8000-0000000000e1'
+  ids.p5deact = '80808080-0000-4000-8000-0000000000e2'
+  await db.exec(`reset role;
+    delete from public.alerts; delete from storage.objects;
+    insert into auth.users (id, raw_user_meta_data, is_anonymous) values
+      ('${ids.p5cit}', '{"display_name":"Phase5 Citizen","barangay":"Poblacion"}', false),
+      ('${ids.p5sus}', '{"display_name":"Phase5 Suspended","barangay":"Poblacion"}', false),
+      ('${ids.p5res}', '{"display_name":"Phase5 Rescuer"}', false),
+      ('${ids.p5deact}', '{"display_name":"Phase5 ExRescuer"}', false);
+    insert into auth.sessions (id, user_id) values
+      ('${sessionOf('p5cit')}', '${ids.p5cit}'),
+      ('${sessionOf('p5sus')}', '${ids.p5sus}'),
+      ('${sessionOf('p5res')}', '${ids.p5res}'),
+      ('${sessionOf('p5deact')}', '${ids.p5deact}');
+    insert into public.profiles (id, role, display_name) values
+      ('${ids.p5res}', 'rescuer', 'Phase5 Rescuer'),
+      ('${ids.p5deact}', 'citizen', 'Phase5 ExRescuer')
+    on conflict (id) do update set role = excluded.role, display_name = excluded.display_name;
+    insert into public.account_restrictions (user_id, level, reason, manual, set_by)
+    values ('${ids.p5sus}', 'suspended', 'Test suspension', true, '${ids.admin}');`)
+
+  const future = (hours) => new Date(Date.now() + hours * 3600 * 1000).toISOString()
+
+  // 1. AUD-13: Rescuer expiry <= 24 h allowed, > 24 h rejected; admin > 24 h still allowed.
+  await expectError('rescuer alert >24 h expiry refused', 'p5res',
+    `insert into public.alerts (created_by, alert_type, severity, title, message, location, target_roles, expires_at)
+     values (auth.uid(), 'Flood', 'Moderate', 'Long alert', 'Details here', 'Poblacion', array['citizen'], '${future(30)}')`)
+  await expectOk('rescuer alert <=24 h expiry allowed', 'p5res',
+    `insert into public.alerts (created_by, alert_type, severity, title, message, location, target_roles, expires_at)
+     values (auth.uid(), 'Flood', 'Moderate', 'Short alert', 'Details here', 'Poblacion', array['citizen'], '${future(12)}')`)
+  const adminLong = (await expectOk('admin alert 72 h allowed', 'admin',
+    `insert into public.alerts (created_by, alert_type, severity, title, message, location, target_roles, expires_at)
+     values (auth.uid(), 'Flood', 'High', 'Admin advisory', 'Details here', 'Poblacion', array['citizen'], '${future(72)}') returning id`)).rows[0].id
+
+  // 2. AUD-28: revise_local_alert preserves photo_path on correction, clears on all_clear.
+  const aPhoto = `${ids.admin}/bbbbbbbb-0000-4000-8000-000000000001.jpg`
+  await expectOk('admin uploads alert photo', 'admin',
+    `insert into storage.objects (bucket_id, name) values ('alert-photos', $1)`, [aPhoto])
+  const origAlert = (await expectOk('admin publishes alert with photo', 'admin',
+    `insert into public.alerts (created_by, alert_type, severity, title, message, location, target_roles, photo_path)
+     values (auth.uid(), 'Flood', 'High', 'Bridge closed', 'Do not cross bridge', 'Catmon', array['citizen'], $1) returning id`, [aPhoto])).rows[0].id
+  const corrId = (await expectOk('admin revises alert with correction', 'admin',
+    `select public.revise_local_alert($1, 'correction', 'Bridge lane open', 'One lane open now', 'MDRRMO', 'Field check') as id`, [origAlert])).rows[0].id
+  const corrRow = await one(`select photo_path, alert_kind from public.alerts where id = '${corrId}'`)
+  check('correction preserves photo_path', corrRow.photo_path === aPhoto && corrRow.alert_kind === 'correction', JSON.stringify(corrRow))
+  const clearId = (await expectOk('admin issues all_clear revision', 'admin',
+    `select public.revise_local_alert($1, 'all_clear', 'Bridge cleared', 'Safe to cross now', 'MDRRMO', 'Field check') as id`, [corrId])).rows[0].id
+  const clearRow = await one(`select photo_path, alert_kind from public.alerts where id = '${clearId}'`)
+  check('all_clear sets photo_path to null', clearRow.photo_path === null && clearRow.alert_kind === 'all_clear', JSON.stringify(clearRow))
+
+  // 3. AUD-29: end_alert(uuid) server-clock RPC.
+  await expectError('citizen cannot call end_alert', 'p5cit', `select public.end_alert($1)`, [adminLong])
+  await expectError('rescuer cannot call end_alert', 'p5res', `select public.end_alert($1)`, [adminLong])
+  await expectError('AAL1 admin cannot call end_alert', 'admin:password-only', `select public.end_alert($1)`, [adminLong])
+  const endedOk = (await expectOk('AAL2 admin ends alert via RPC', 'admin', `select public.end_alert($1) as ok`, [adminLong])).rows[0].ok
+  const endedMissing = (await expectOk('end_alert returns false on missing alert', 'admin', `select public.end_alert($1) as ok`, ['00000000-0000-4000-8000-000000000099'])).rows[0].ok
+  const endedRow = await one(`select expires_at <= now() + interval '1 second' as expired from public.alerts where id = '${adminLong}'`)
+  check('end_alert expires alert using server clock and handles missing rows', endedOk === true && endedMissing === false && endedRow.expired === true, JSON.stringify({ endedOk, endedMissing, endedRow }))
+
+  // 4. AUD-19: request_ip_hash() and incident_reports_location_check() prefer cf-connecting-ip over x-forwarded-for.
+  await db.exec(`reset role; select set_config('request.headers', '{"cf-connecting-ip":"203.0.113.55","x-forwarded-for":"198.51.100.1, 203.0.113.55"}', false);`)
+  const hCf = (await one(`select public.request_ip_hash() as h`)).h
+  await db.exec(`select set_config('request.headers', '{"cf-connecting-ip":"203.0.113.55","x-forwarded-for":"1.2.3.4"}', false);`)
+  const hCfSpoofXff = (await one(`select public.request_ip_hash() as h`)).h
+  await db.exec(`select set_config('request.headers', '{"x-forwarded-for":"198.51.100.1, 10.0.0.1"}', false);`)
+  const hXffOnly = (await one(`select public.request_ip_hash() as h`)).h
+  await db.exec(`delete from public.security_flags where user_id = '${ids.p5cit}';`)
+  globalThis.requestHeaders = { 'cf-connecting-ip': '203.0.113.55', 'x-forwarded-for': '198.51.100.1' }
+  await as('p5cit', `insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority, latitude, longitude, location_source) values (auth.uid(), 'Flooding', 'Outside', 'Flood', 'Pending', 'Normal', 14.5995, 120.9842, 'gps')`)
+  const trigFlag = await one(`select ip_hash from public.security_flags where user_id = '${ids.p5cit}' limit 1`)
+  check('request_ip_hash and trigger prefer cf-connecting-ip and fall back to x-forwarded-for',
+    hCf === hCfSpoofXff && Boolean(hCf) && Boolean(hXffOnly) && hCf !== hXffOnly && trigFlag?.ip_hash === hCf,
+    JSON.stringify({ hCf, hCfSpoofXff, hXffOnly, trigIp: trigFlag?.ip_hash }))
+  globalThis.requestHeaders = {}
+  await db.exec(`reset role; select set_config('request.headers', '{}', false);`)
+
+  // 5. AUD-30: storage.objects path traversal, suspended uploads, unattached report cleanup, deactivated/AAL1 alert-photos delete.
+  await expectError('path traversal .. blocked in report-photos', 'p5cit',
+    `insert into storage.objects (bucket_id, name) values ('report-photos', '${ids.p5cit}/../evil.jpg')`)
+  await expectError('suspended citizen cannot upload to report-photos', 'p5sus',
+    `insert into storage.objects (bucket_id, name) values ('report-photos', '${ids.p5sus}/s1.jpg')`)
+  await expectError('suspended citizen cannot upload to priority-proofs', 'p5sus',
+    `insert into storage.objects (bucket_id, name) values ('priority-proofs', '${ids.p5sus}/p1.jpg')`)
+
+  const orphanRep = `${ids.p5cit}/cccccccc-0000-4000-8000-000000000001.jpg`
+  const linkedRep = `${ids.p5cit}/cccccccc-0000-4000-8000-000000000002.jpg`
+  await expectOk('active citizen uploads report photos', 'p5cit',
+    `insert into storage.objects (bucket_id, name) values ('report-photos', $1), ('report-photos', $2)`, [orphanRep, linkedRep])
+  await expectOk('citizen attaches one photo to report', 'p5cit',
+    `insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority, photo_path)
+     values (auth.uid(), 'Flooding', 'Poblacion', 'Flood water', 'Pending', 'Normal', $1)`, [linkedRep])
+  check('owner cannot delete attached report photo', (await as('p5cit', `delete from storage.objects where bucket_id = 'report-photos' and name = $1 returning name`, [linkedRep])).rows.length === 0)
+  check('owner can delete unattached report photo (rollback cleanup)', (await as('p5cit', `delete from storage.objects where bucket_id = 'report-photos' and name = $1 returning name`, [orphanRep])).rows.length === 1)
+
+  const deactPhoto = `${ids.p5deact}/dddddddd-0000-4000-8000-000000000001.jpg`
+  await db.exec(`reset role; insert into storage.objects (bucket_id, name) values ('alert-photos', '${deactPhoto}');`)
+  check('deactivated rescuer cannot delete own alert-photos object', (await as('p5deact', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [deactPhoto])).rows.length === 0)
+  check('AAL1 admin cannot delete alert-photos object', (await as('admin:password-only', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [aPhoto])).rows.length === 0)
 }
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)

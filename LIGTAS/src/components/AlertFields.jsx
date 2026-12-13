@@ -157,15 +157,22 @@ function toLocalInput(date) {
 }
 
 // The end time for a choice: { expiresAt, error }.
-export function expiryFor(choice, custom, now = Date.now(), lang = 'en') {
+export function expiryFor(choice, custom, now = Date.now(), lang = 'en', maxHours = null) {
   if (!choice) return { expiresAt: null, error: '' }
-  if (choice !== 'custom') return { expiresAt: new Date(now + Number(choice) * 3600000).toISOString(), error: '' }
+  const maxMs = maxHours ? maxHours * 3600000 : MAX_DAYS * 86400000
+  if (choice !== 'custom') {
+    const hours = Number(choice)
+    if (maxHours && hours > maxHours) return { expiresAt: null, error: translate(lang, 'adExpiryTooLateHours', { n: maxHours }) }
+    return { expiresAt: new Date(now + hours * 3600000).toISOString(), error: '' }
+  }
   if (!custom) return { expiresAt: null, error: translate(lang, 'adExpiryNeedCustom') }
   // A datetime-local value has no time zone, so it is read as local time.
   const end = new Date(custom)
   if (Number.isNaN(end.getTime())) return { expiresAt: null, error: translate(lang, 'adExpiryInvalid') }
   if (end.getTime() < now + MIN_MINUTES * 60000) return { expiresAt: null, error: translate(lang, 'adExpiryTooSoon', { n: MIN_MINUTES }) }
-  if (end.getTime() > now + MAX_DAYS * 86400000) return { expiresAt: null, error: translate(lang, 'adExpiryTooLate', { n: MAX_DAYS }) }
+  if (end.getTime() > now + maxMs) {
+    return { expiresAt: null, error: maxHours ? translate(lang, 'adExpiryTooLateHours', { n: maxHours }) : translate(lang, 'adExpiryTooLate', { n: MAX_DAYS }) }
+  }
   return { expiresAt: end.toISOString(), error: '' }
 }
 
@@ -173,22 +180,28 @@ export function expiryFor(choice, custom, now = Date.now(), lang = 'en') {
 // always says exactly when it will end. allowNoEnd: false leaves out "Does not
 // expire" (rescuer alerts always end; the database also ends them after 24 hours).
 // now: the screen's clock, if it has one.
-export function ExpiryField({ choice, onChoiceChange, custom, onCustomChange, now: screenNow, allowNoEnd = true, lang = 'en' }) {
+export function ExpiryField({ choice, onChoiceChange, custom, onCustomChange, now: screenNow, allowNoEnd = true, maxHours = null, lang = 'en' }) {
   const t = (key, vars) => translate(lang, key, vars)
   const clock = useMinuteClock()
   const now = screenNow ?? clock
-  const { expiresAt, error } = expiryFor(choice, custom, now, lang)
+  const maxMs = maxHours ? maxHours * 3600000 : MAX_DAYS * 86400000
+  const { expiresAt, error } = expiryFor(choice, custom, now, lang, maxHours)
   const presetLabels = t('adExpiryPresets')
+  const visiblePresets = PRESETS.filter((value) => {
+    if (!allowNoEnd && !value) return false
+    if (maxHours && value && value !== 'custom' && Number(value) > maxHours) return false
+    return true
+  })
   const choose = (value) => {
     onChoiceChange(value)
-    // A sensible starting point: this time tomorrow.
-    if (value === 'custom' && !custom) onCustomChange(toLocalInput(new Date(now + 24 * 3600000)))
+    // A sensible starting point: 24 h ahead, or half the allowed cap when capped.
+    if (value === 'custom' && !custom) onCustomChange(toLocalInput(new Date(now + (maxHours ? Math.min(12, maxHours) : 24) * 3600000)))
   }
   return <div class="alert-expiry-field">
     <label>
       {t('adEndsLabel')}
       <select name="expiresIn" value={choice} onChange={(event) => choose(event.currentTarget.value)}>
-        {PRESETS.filter((value) => allowNoEnd || value).map((value) => <option value={value} key={value}>{presetLabels[value]}</option>)}
+        {visiblePresets.map((value) => <option value={value} key={value}>{presetLabels[value]}</option>)}
       </select>
     </label>
     {choice === 'custom' && <label class="field-reveal">
@@ -198,7 +211,7 @@ export function ExpiryField({ choice, onChoiceChange, custom, onCustomChange, no
         name="expiresAt"
         required
         min={toLocalInput(new Date(now + MIN_MINUTES * 60000))}
-        max={toLocalInput(new Date(now + MAX_DAYS * 86400000))}
+        max={toLocalInput(new Date(now + maxMs))}
         value={custom}
         onInput={(event) => onCustomChange(event.currentTarget.value)}
       />

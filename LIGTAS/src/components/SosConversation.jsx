@@ -79,7 +79,16 @@ export function SosConversation({ messages = [], viewer = 'staff', canSend = tru
   const sendPhoto = async (event) => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
-    if (file) await send('photo', t('chatPhotoBody'), file)
+    if (!file || busy) return
+    if (!file.type.startsWith('image/')) {
+      setStatus({ text: t('photoNotImage'), isError: true })
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setStatus({ text: t('avatarTooLarge'), isError: true })
+      return
+    }
+    await send('photo', t('chatPhotoBody'), file)
   }
 
   const label = (message) => {
@@ -101,7 +110,7 @@ export function SosConversation({ messages = [], viewer = 'staff', canSend = tru
     {open && canSend && <>
       {isCitizen && (pending('location_request') || pending('photo_request')) && <div class="sos-chat-asked">
         {pending('location_request') && onShareLocation && <button type="button" class="sos-chat-share-location" disabled={busy} onClick={shareLocation}><Icon name="locate" size={15} /> {t('chatShareLocation')}</button>}
-        {pending('photo_request') && <label class="sos-chat-photo-input"><Icon name="camera" size={15} /> {t('chatSendPhoto')}<input type="file" accept="image/*" capture="environment" onChange={sendPhoto} /></label>}
+        {pending('photo_request') && <label class="sos-chat-photo-input"><Icon name="camera" size={15} /> {t('chatSendPhoto')}<input type="file" accept="image/*" capture="environment" disabled={busy} onChange={sendPhoto} /></label>}
       </div>}
       {!isCitizen && <div class="sos-chat-quick" role="group" aria-label={t('chatQuickLabel')}>
         {t('chatQuick').map((line) => <button type="button" key={line} disabled={busy} onClick={() => send('quick', line)}>{line}</button>)}

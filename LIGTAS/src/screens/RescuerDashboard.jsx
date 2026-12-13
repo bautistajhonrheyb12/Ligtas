@@ -335,6 +335,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   // When the new alert ends: a rescuer's alert always ends (24 hours unless they choose).
   const [newAlertExpiry, setNewAlertExpiry] = useState('24')
   const [newAlertCustomEnd, setNewAlertCustomEnd] = useState('')
+  const [newAlertScope, setNewAlertScope] = useState('')
+  const [newAlertBarangays, setNewAlertBarangays] = useState([])
   const [isMapFullscreen, setIsMapFullscreen] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -1101,15 +1103,40 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     await loadNotes([reportId])
   }
 
+  const toggleNewAlertBarangay = (name) => {
+    const next = newAlertBarangays.includes(name) ? newAlertBarangays.filter((item) => item !== name) : [...newAlertBarangays, name]
+    setNewAlertBarangays(next)
+    setNewAlertScope(next.length ? 'some' : '')
+    setAlertsError('')
+  }
+  const chooseNewAlertWholeTown = () => {
+    setNewAlertScope((current) => (current === 'all' ? '' : 'all'))
+    setNewAlertBarangays([])
+    setAlertsError('')
+  }
+
   const addAlert = async (event) => {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
+    const severity = formData.get('severity')
     const typeProblem = alertTypeProblem(newAlertType, newAlertTypeOther, lang)
-    // Checked against the time of sending, as on the admin form.
-    const expiry = expiryFor(newAlertExpiry, newAlertCustomEnd, Date.now(), lang)
-    if (typeProblem || expiry.error) {
-      setAlertsError(typeProblem || expiry.error)
+    // Checked against the time of sending, as on the admin form (24 h cap for rescuers).
+    const expiry = expiryFor(newAlertExpiry, newAlertCustomEnd, Date.now(), lang, 24)
+    const problem = typeProblem || expiry.error || (!newAlertScope ? t('rxChooseWhere') : '')
+    if (problem) {
+      setAlertsError(problem)
       return
+    }
+    if (newAlertScope === 'all' && severity === 'High') {
+      const sure = await confirm({
+        title: t('rxWholeTownConfirmTitle'),
+        message: t('rxWholeTownConfirmText', { total: BARANGAYS.length }),
+        confirmLabel: t('rxWholeTownConfirm'),
+        cancelLabel: t('cancel'),
+        tone: 'warning',
+        icon: 'bell',
+      })
+      if (!sure) return
     }
     setIsAlertSaving(true)
     setAlertsError('')
@@ -1117,11 +1144,12 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       await publishAlert({
         alertType: newAlertType,
         alertTypeOther: newAlertType === 'Other' ? newAlertTypeOther.trim() : null,
-        severity: formData.get('severity'),
+        severity,
         title: formData.get('title').trim(),
         message: formData.get('description').trim(),
         location: formData.get('location').trim(),
         targetRoles: ['citizen', 'rescuer'],
+        barangays: newAlertScope === 'all' ? null : newAlertBarangays,
         expiresAt: expiry.expiresAt,
         photo: newAlertPhoto,
       })
@@ -1131,6 +1159,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       setNewAlertPhoto(null)
       setNewAlertExpiry('24')
       setNewAlertCustomEnd('')
+      setNewAlertScope('')
+      setNewAlertBarangays([])
       loadAlerts()
     } catch (error) {
       setAlertsError(error?.messageKey ? t(error.messageKey) : error instanceof Error ? error.message : tr('rxPublishFailed'))
@@ -1478,7 +1508,28 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           <label>{t('rxAlertTitle')}<input name="title" required minLength="2" maxLength="80" placeholder={t('rxAlertTitleExample')} /></label>
           <label>{t('rxSeverity')}<select name="severity" required value={newAlertSeverity} onChange={(event) => setNewAlertSeverity(event.currentTarget.value)}><option value="Low">{t('sevLow')}</option><option value="Moderate">{t('sevModerate')}</option><option value="High">{t('sevHigh')}</option></select></label>
           <label>{t('rxLocation')}<input name="location" required minLength="2" maxLength="160" placeholder={t('rxLocationExample')} /></label>
-          <ExpiryField choice={newAlertExpiry} onChoiceChange={(value) => { setNewAlertExpiry(value); setAlertsError('') }} custom={newAlertCustomEnd} onCustomChange={(value) => { setNewAlertCustomEnd(value); setAlertsError('') }} allowNoEnd={false} lang={lang} />
+          <fieldset class="admin-audience">
+            <legend>{t('rxNotifyBarangays')}</legend>
+            <small class="admin-field-help">{t('rxNotifyBarangaysPick')}</small>
+            <div class="alert-audience-chips alert-scope-all">
+              <label class={`alert-audience-chip${newAlertScope === 'all' ? ' is-checked' : ''}`}>
+                <input type="checkbox" name="whole_town" checked={newAlertScope === 'all'} onChange={chooseNewAlertWholeTown} />
+                {newAlertScope === 'all' && <Icon name="check" size={14} />}
+                {t('rxAllBarangays')}
+              </label>
+            </div>
+            <p class={`alert-scope-status${newAlertScope ? '' : ' is-empty'}`} role="status">{newAlertScope === 'all'
+              ? t('rxScopeAll', { total: BARANGAYS.length })
+              : newAlertScope === 'some' ? t('rxScopeSome', { count: newAlertBarangays.length, total: BARANGAYS.length }) : t('rxScopeNone')}</p>
+            <div class="alert-audience-chips">
+              {BARANGAYS.map((name) => <label class={`alert-audience-chip${newAlertBarangays.includes(name) ? ' is-checked' : ''}`} key={name}>
+                <input type="checkbox" name="barangays" value={name} checked={newAlertBarangays.includes(name)} onChange={() => toggleNewAlertBarangay(name)} />
+                {newAlertBarangays.includes(name) && <Icon name="check" size={14} />}
+                {name}
+              </label>)}
+            </div>
+          </fieldset>
+          <ExpiryField choice={newAlertExpiry} onChoiceChange={(value) => { setNewAlertExpiry(value); setAlertsError('') }} custom={newAlertCustomEnd} onCustomChange={(value) => { setNewAlertCustomEnd(value); setAlertsError('') }} allowNoEnd={false} maxHours={24} lang={lang} />
           <label>{t('rxDetails')}<textarea name="description" required maxLength="1000" rows="4" placeholder={t('rxDetailsExample')} /></label>
           <AlertPhotoField file={newAlertPhoto} onChange={(value) => { setNewAlertPhoto(value); setAlertsError('') }} disabled={isAlertSaving} lang={lang} />
           {alertsError && <p class="form-error" role="alert">{alertsError}</p>}

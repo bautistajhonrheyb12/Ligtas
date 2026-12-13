@@ -732,12 +732,14 @@ export async function submitIncidentReport({
     delete row.location_accuracy
     ;({ data, error, status } = await insert())
   }
+  const removePhoto = () => (photoPath ? client.storage.from(PHOTO_BUCKET).remove([photoPath]).catch(() => {}) : Promise.resolve())
   // An earlier attempt may have committed even if the phone missed the reply.
   // RLS and the owner filter keep recovery limited to the caller's own report.
   if (requestKey && (error || !data?.length) && !isNetworkError(error) && ![502, 503, 504].includes(status)) {
     const { data: existing } = await client.from('incident_reports').select('id, status')
       .eq('id', requestKey).eq('reporter_id', userId).neq('report_type', 'SOS').maybeSingle()
     if (existing) {
+      await removePhoto()
       signReport(existing.id)
       requestPush('report', existing.id)
       return returnReceipt ? existing : existing.id
@@ -745,16 +747,19 @@ export async function submitIncidentReport({
   }
   // The new categories need the report categories migration.
   if (error?.code === '23514' && /report_type/.test(error.message)) {
+    await removePhoto()
     throw localError('failReportTypeNotAccepted')
   }
 
   if (error) {
+    await removePhoto()
     await failIfSessionEnded(error)
     throw Object.assign(localError('failSubmitReport', error.message), { code: error.code, status })
   }
   // The location check drops reports with an impossible position without an
   // error (so it can still record the problem), which leaves nothing returned.
   if (!data?.length) {
+    await removePhoto()
     throw localError('failLocationBlocked')
   }
   // Signed in the background: the report is already delivered, and an unsigned
@@ -1421,10 +1426,12 @@ export async function getSosMessages(reportIds) {
 // 'location' | 'photo' (photoFile is uploaded to their own folder first), or
 // staff's 'text' | 'quick' | 'location_request' | 'photo_request'.
 export async function sendSosMessage(reportId, kind, body, photoFile = null) {
+  const client = requireClient()
   const photo = photoFile ? await uploadReportPhoto(await currentUserId(), photoFile) : null
-  const { error } = await requireClient().rpc('send_sos_message', { sos: reportId, kind, body, photo })
-  if (error?.code === 'PGRST202') throw localError('failMessagesNeedUpdate')
+  const { error } = await client.rpc('send_sos_message', { sos: reportId, kind, body, photo })
   if (error) {
+    if (photo) await client.storage.from(PHOTO_BUCKET).remove([photo]).catch(() => {})
+    if (error.code === 'PGRST202') throw localError('failMessagesNeedUpdate')
     await failIfSessionEnded(error)
     throw new Error(error.message)
   }
@@ -1712,16 +1719,13 @@ export async function reviseAlert({ alertId, kind, title, message, authority, so
 const alertNotChanged = (what) => Object.assign(new Error(`Could not ${what} the alert: it was not changed. You may not have permission, or it was already removed.`), { messageKey: 'adAlertNotChanged' })
 
 export async function endAlert(alertId) {
-  const { data, error } = await requireClient()
-    .from('alerts')
-    .update({ expires_at: new Date().toISOString() })
-    .eq('id', alertId)
-    .select('id')
+  const { data, error } = await requireClient().rpc('end_alert', { target_alert: alertId })
 
   if (error) {
+    await failIfSessionEnded(error)
     throw localError('failEndAlert', error.message)
   }
-  if (!data?.length) throw alertNotChanged('end')
+  if (!data) throw alertNotChanged('end')
 }
 
 // photoPath: the alert's photo, removed with it (only admins delete alerts).
