@@ -29,7 +29,7 @@ function readStopped() {
 export function useSosLiveShare({ reports, position, isOnline }) {
   const [stopped, setStopped] = useState(readStopped)
   const [savedAt, setSavedAt] = useState(null)
-  const [, setTick] = useState(0)
+  const [tick, setTick] = useState(0)
   const live = useRef({ sosId: null, lastPoint: null, lastAt: 0, busy: false, unavailable: false })
 
   // Never to an SOS sent for someone else: it would move the rescue to this phone.
