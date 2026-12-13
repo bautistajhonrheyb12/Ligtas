@@ -1,23 +1,16 @@
 import { useEffect, useState } from 'preact/hooks'
 import { Icon } from '../../lib/ui.jsx'
 import { translate } from '../../lib/i18n.js'
+import { SECURITY_SECTIONS, buildSecurityTabMeta } from '../../lib/securityTabs.js'
 import { SecurityPanel } from './SecurityPanel.jsx'
 import { AccountStandingRecords, GuestSosSwitch, StandingReviews, buildStandingAccounts } from './StandingPanel.jsx'
 import { RescuerReviewPanel } from './RescuerReviewPanel.jsx'
 import { SmsPanel } from './SmsPanel.jsx'
 import { DrillPanel } from './DrillPanel.jsx'
 
-const SECTIONS = [
-  { id: 'monitoring', icon: 'shield' },
-  { id: 'abuse', icon: 'flag' },
-  { id: 'accounts', icon: 'blocked' },
-  { id: 'rescuer', icon: 'calls' },
-  { id: 'controls', icon: 'send' },
-]
-
-// Organizes the admin Security dashboard into a top summary strip and five
-// clearly separated sections so monitoring, abuse review, account suspensions,
-// rescuer oversight and emergency controls are easy to scan and act on.
+// Organizes the admin Security dashboard into five compact status-bearing tabs so
+// monitoring, abuse review, account suspensions, rescuer oversight and emergency
+// controls stay scannable without redundant summary cards above the tabs.
 export function SecurityWorkspace({
   security,
   securityLoading,
@@ -53,102 +46,85 @@ export function SecurityWorkspace({
     if (focusReportId) setSection('abuse')
   }, [focusReportId])
 
-  const openFlags = (security?.flags ?? []).filter((flag) => !flag.cleared_at)
-  const flaggedAccountsCount = new Set(openFlags.map((flag) => flag.user_id)).size
-  const pendingReviewsCount = standingReviews?.pending?.length ?? 0
   const standingAccounts = buildStandingAccounts(standing)
-  const suspendedCount = standingAccounts.filter((account) => account.restriction?.level === 'suspended').length
-  const openAppealsCount = standingAccounts.filter((account) => Boolean(account.openAppeal)).length
-  const accountAttentionCount = suspendedCount + openAppealsCount
-  const rescuerItems = Array.isArray(rescuerActions) ? rescuerActions : []
-  const openRescuerCount = rescuerItems.filter((item) => !item.verdict).length
-  const followUpRescuerCount = rescuerItems.filter((item) => item.verdict === 'follow_up').length
+  const guestSosPaused = standing?.settings?.guest_sos_enabled === false
+  const tabMeta = buildSecurityTabMeta({
+    security,
+    securityLoading,
+    networkCountry,
+    standingAccounts,
+    standingLoaded: standing !== undefined,
+    guestSosPaused,
+    standingReviews,
+    standingReviewError,
+    rescuerActions,
+  })
 
   const tabLabels = t('adSecTabs')
-  const tabBadges = {
-    monitoring: flaggedAccountsCount,
-    abuse: pendingReviewsCount,
-    accounts: accountAttentionCount,
-    rescuer: openRescuerCount,
-    controls: 0,
-  }
-  const tabTones = {
-    monitoring: flaggedAccountsCount > 0 ? 'danger' : '',
-    abuse: pendingReviewsCount > 0 ? 'warning' : '',
-    accounts: suspendedCount > 0 ? 'danger' : openAppealsCount > 0 ? 'warning' : '',
-    rescuer: openRescuerCount > 0 ? 'warning' : '',
-    controls: '',
-  }
 
-  const summaryCards = [
-    {
-      id: 'monitoring',
-      icon: 'shield',
-      title: t('adSecCardMonitoring'),
-      value: securityLoading ? '–' : flaggedAccountsCount,
-      sub: networkCountry ? t('adSecCardMonitoringOn') : t('adSecCardMonitoringOff'),
-      tone: flaggedAccountsCount > 0 ? 'danger' : !networkCountry ? 'warning' : 'good',
-    },
-    {
-      id: 'abuse',
-      icon: 'flag',
-      title: t('adSecCardAbuse'),
-      value: !standingReviews && !standingReviewError ? '–' : pendingReviewsCount,
-      sub: pendingReviewsCount > 0 ? t('adSecCardAbuseSub') : t('adSecCardAbuseClear'),
-      tone: pendingReviewsCount > 0 ? 'warning' : 'good',
-    },
-    {
-      id: 'accounts',
-      icon: 'blocked',
-      title: t('adSecCardSuspensions'),
-      value: standing === undefined ? '–' : accountAttentionCount,
-      sub: accountAttentionCount > 0
-        ? t('adSecCardSuspensionsSub', { suspended: suspendedCount, appeals: openAppealsCount })
-        : t('adSecCardSuspensionsClear'),
-      tone: suspendedCount > 0 ? 'danger' : openAppealsCount > 0 ? 'warning' : 'good',
-    },
-    {
-      id: 'rescuer',
-      icon: 'calls',
-      title: t('adSecCardRescuer'),
-      value: rescuerActions === undefined ? '–' : openRescuerCount,
-      sub: followUpRescuerCount > 0
-        ? t('adSecCardRescuerSub', { followUp: followUpRescuerCount })
-        : t('adSecCardRescuerClear'),
-      tone: openRescuerCount > 0 || followUpRescuerCount > 0 ? 'warning' : 'good',
-    },
-  ]
+  const getTabDetails = (id) => {
+    const meta = tabMeta[id]
+    if (id === 'monitoring') {
+      const statusText = meta.monitoringOn ? t('adSecTabMonitoringOn') : t('adSecTabMonitoringOff')
+      const fullStatus = meta.monitoringOn ? t('adSecCardMonitoringOn') : t('adSecCardMonitoringOff')
+      return {
+        secondary: meta.loading ? t('adSecTabLoading') : statusText,
+        tooltip: meta.loading ? tabLabels[id] : t('adSecTabTooltipMonitoring', { count: meta.count, status: fullStatus }),
+      }
+    }
+    if (id === 'abuse') {
+      const secondary = meta.loading ? t('adSecTabLoading') : meta.count > 0 ? t('adSecTabAbusePending') : t('adSecTabAbuseClear')
+      return {
+        secondary,
+        tooltip: meta.loading ? tabLabels[id] : meta.count > 0 ? t('adSecTabTooltipAbuse', { count: meta.count }) : t('adSecCardAbuseClear'),
+      }
+    }
+    if (id === 'accounts') {
+      const subText = t('adSecTabSuspensionsSub', { suspended: meta.suspendedCount, appeals: meta.openAppealsCount })
+      const fullSub = t('adSecCardSuspensionsSub', { suspended: meta.suspendedCount, appeals: meta.openAppealsCount })
+      return {
+        secondary: meta.loading ? t('adSecTabLoading') : meta.count > 0 ? subText : t('adSecTabSuspensionsClear'),
+        tooltip: meta.loading ? tabLabels[id] : meta.count > 0 ? fullSub : t('adSecCardSuspensionsClear'),
+      }
+    }
+    if (id === 'rescuer') {
+      const secondary = meta.loading
+        ? t('adSecTabLoading')
+        : meta.followUpCount > 0
+          ? t('adSecTabRescuerFollowUp', { followUp: meta.followUpCount })
+          : meta.count > 0
+            ? t('adSecTabRescuerPending')
+            : t('adSecTabRescuerClear')
+      const tooltip = meta.loading
+        ? tabLabels[id]
+        : (meta.count > 0 || meta.followUpCount > 0)
+          ? t('adSecTabTooltipRescuer', { open: meta.count, followUp: meta.followUpCount })
+          : t('adSecCardRescuerClear')
+      return { secondary, tooltip }
+    }
+    const secondary = meta.guestSosPaused ? t('adSecTabControlsPaused') : t('adSecTabControlsReady')
+    return { secondary, tooltip: `${tabLabels[id]} · ${secondary}` }
+  }
 
   const onTabKeyDown = (event, index) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+    let nextIndex = -1
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % SECURITY_SECTIONS.length
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + SECURITY_SECTIONS.length) % SECURITY_SECTIONS.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = SECURITY_SECTIONS.length - 1
+    if (nextIndex < 0) return
     event.preventDefault()
-    const next = SECTIONS[(index + (event.key === 'ArrowRight' ? 1 : -1) + SECTIONS.length) % SECTIONS.length]
+    const next = SECURITY_SECTIONS[nextIndex]
     setSection(next.id)
     document.getElementById(`sec-tab-${next.id}`)?.focus()
   }
 
   return <div class="sec-workspace">
-    <div class="sec-summary" role="group" aria-label={t('adSecOverviewLabel')}>
-      {summaryCards.map((card) => <button
-        type="button"
-        key={card.id}
-        class={`sec-summary-card is-${card.tone}${section === card.id ? ' is-current' : ''}`}
-        onClick={() => setSection(card.id)}
-      >
-        <div class="sec-summary-top">
-          <span class="sec-summary-icon" aria-hidden="true"><Icon name={card.icon} size={17} /></span>
-          <strong class="sec-summary-value">{card.value}</strong>
-        </div>
-        <span class="sec-summary-title">{card.title}</span>
-        <small class="sec-summary-sub">{card.sub}</small>
-      </button>)}
-    </div>
-
     <div class="sec-tabs" role="tablist" aria-label={t('adSecSectionsLabel')}>
-      {SECTIONS.map((item, index) => {
+      {SECURITY_SECTIONS.map((item, index) => {
         const active = section === item.id
-        const badge = tabBadges[item.id]
-        const tone = tabTones[item.id]
+        const meta = tabMeta[item.id]
+        const details = getTabDetails(item.id)
         return <button
           type="button"
           key={item.id}
@@ -157,13 +133,24 @@ export function SecurityWorkspace({
           aria-selected={active}
           aria-controls={`sec-panel-${item.id}`}
           tabIndex={active ? 0 : -1}
+          title={details.tooltip}
           class={`sec-tab${active ? ' is-active' : ''}`}
           onClick={() => setSection(item.id)}
           onKeyDown={(event) => onTabKeyDown(event, index)}
         >
-          <Icon name={item.icon} size={15} />
-          <span>{tabLabels[item.id]}</span>
-          {badge > 0 && <b class={`sec-tab-badge${tone ? ` is-${tone}` : ''}`}>{badge}</b>}
+          <span class={`sec-tab-icon is-${meta.statusTone}`} aria-hidden="true">
+            <Icon name={item.icon} size={15} />
+          </span>
+          <span class="sec-tab-copy">
+            <span class="sec-tab-top">
+              <span class="sec-tab-label">{tabLabels[item.id]}</span>
+              {meta.badgeText !== null && <b class={`sec-tab-badge is-${meta.badgeTone}`}>{meta.badgeText}</b>}
+            </span>
+            <span class="sec-tab-meta">
+              {meta.statusTone !== 'neutral' && <span class={`sec-tab-dot is-${meta.statusTone}`} aria-hidden="true" />}
+              <span class="sec-tab-meta-text">{details.secondary}</span>
+            </span>
+          </span>
         </button>
       })}
     </div>
