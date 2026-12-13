@@ -46,7 +46,7 @@ export function FieldNotes({ call, notes, staffName, myId, canAdd, onAdd, lang =
     {canAdd && !isAdding && <button type="button" class="rx-chip-button rx-notes-add" onClick={() => setIsAdding(true)}><Icon name="plus" size={15} /> {t('rxAddNote')}</button>}
     {canAdd && isAdding && <form class="rx-notes-form" onSubmit={submit}>
       <div class="rx-quick-notes">
-        {t('rxQuickNotes').map((quick) => <button type="button" key={quick} onClick={() => { setText((current) => (current ? `${current}. ${quick}` : quick)); setError('') }}>{quick}</button>)}
+        {t('rxQuickNotes').map((quick) => <button type="button" key={quick} onClick={() => { setText((current) => (current ? `${current}. ${quick}` : quick).slice(0, 500)); setError('') }}>{quick}</button>)}
       </div>
       <div class="rx-notes-input">
         <textarea rows="2" maxLength="500" value={text} placeholder={t('rxNotePlaceholder')} aria-label={t('rxNoteLabel')} autoFocus onInput={(event) => { setText(event.currentTarget.value); if (error) setError('') }} />

@@ -113,7 +113,7 @@ function useHeaderClearance(isShown) {
       window.removeEventListener('scroll', measure, { capture: true })
     }
   }, [isShown])
-  return top == null ? undefined : { top: `${top}px` }
+  return top == null ? undefined : { '--offline-notice-top': `${top}px` }
 }
 
 const BACK_ONLINE_MS = 4000

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { Icon, distanceKm, formatDistance, useDialogFocus } from '../lib/ui.jsx'
 import { Portal } from './Portal.jsx'
 import { EmptyState } from './States.jsx'
+import { barangayKey } from '../lib/barangays.js'
 import {
   BARANGAYS,
   addressParts,
@@ -87,8 +88,6 @@ export function CenterDetails({ center, t, lang }) {
   </dl>
 }
 
-const sameText = (a, b) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase()
-
 // Every evacuation center, official ones first, then the resident's own
 // barangay, then by distance when the location is known. Filters: official or
 // temporary, and barangay.
@@ -116,15 +115,18 @@ export function CentersDirectory({ centers, userPosition, homeBarangay, focusId 
 
   const summary = centerSummary(centers)
   const counts = { all: centers.length, official: summary.official, temporary: summary.temporary }
-  const barangays = BARANGAYS.filter((name) => centers.some((center) => center.barangay === name))
+  const centerBarangays = new Set(centers.map((center) => barangayKey(center.barangay)))
+  const barangays = BARANGAYS.filter((name) => centerBarangays.has(barangayKey(name)))
+  const selectedBarangayKey = barangayKey(barangay)
+  const homeBarangayKey = barangayKey(homeBarangay)
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const visible = centers
     .filter((center) => kind === 'all' || classificationOf(center) === kind)
-    .filter((center) => !barangay || center.barangay === barangay)
+    .filter((center) => !selectedBarangayKey || barangayKey(center.barangay) === selectedBarangayKey)
     .filter((center) => words.every((word) => `${center.name} ${center.barangay ?? ''} ${center.location}`.toLowerCase().includes(word)))
     .map((center) => ({ ...center, distance: userPosition && hasPin(center) ? distanceKm(userPosition, center) : null }))
     .sort((a, b) => {
-      const rank = (center) => (classificationOf(center) === 'official' ? 0 : 1) * 2 + (sameText(center.barangay, homeBarangay) ? 0 : 1)
+      const rank = (center) => (classificationOf(center) === 'official' ? 0 : 1) * 2 + (barangayKey(center.barangay) === homeBarangayKey ? 0 : 1)
       if (rank(a) !== rank(b)) return rank(a) - rank(b)
       if (userPosition && (a.distance ?? Infinity) !== (b.distance ?? Infinity)) return (a.distance ?? Infinity) - (b.distance ?? Infinity)
       return (a.barangay ?? '').localeCompare(b.barangay ?? '') || a.name.localeCompare(b.name)

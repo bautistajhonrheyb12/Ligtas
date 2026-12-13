@@ -1,6 +1,6 @@
 # LIGTAS technical implementation
 
-This describes what the code on the `Ligtas2` and `main` branches does, as of 11 December 2026. File paths are relative to `LIGTAS/`. Numbers below are the values in the code, not measured accuracy. The migrations dated `20261211…` and the changed Edge Functions are live on the Supabase project (applied 10–11 December 2026); `LIGTAS/SETUP.md` section 24 lists them in order.
+This describes the code on `Ligtas2` as of 13 December 2026. File paths are relative to `LIGTAS/`. Figures describe application settings and local test results. See [LIGTAS setup](../LIGTAS/SETUP.md) for migration and Edge Function order.
 
 ## Stack
 
@@ -10,8 +10,8 @@ This describes what the code on the `Ligtas2` and `main` branches does, as of 11
 
 ## Geographic tagging
 
-- Every report and SOS carries a latitude and longitude (GPS or a pin the person places) and a text place.
-- The database checks the position with `inside_santa_maria()`. This is a polygon of the municipal boundary from OpenStreetMap relation 17642564, with about 500 m of slack (`20261107090000_location_checks.sql`). A position outside it is not stored. Impossible jumps from the same person's last GPS report are recorded as security flags.
+- Reports and SOS can carry a latitude and longitude (GPS or a pin the person places) and a text place. A self SOS can be saved while the phone is still finding its location.
+- The database checks the position with `inside_santa_maria()`. This is a polygon of the municipal boundary from OpenStreetMap relation 17642564, with about 500 m of slack (`20261107090000_location_checks.sql`). Out-of-area positions and impossible travel can block ordinary reports. For self SOS, these location checks flag the request for staff. A third-party SOS pin must be inside the service area.
 - There are no barangay boundary polygons in the system. Authoritative boundaries were not available, and none were drawn. Barangays are stored as names. Alerts accept only the 24 names in the Santa Maria inventory (`validate_alert_barangays`, `src/lib/centers.js` `BARANGAYS`). "Sto. Tomas" and "Tabing Bakod" are treated as the same barangay.
 
 ## Household hazard exposure detection
@@ -200,7 +200,7 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
 
 ## Self SOS and third-party SOS
 
-- **Self SOS:** the phone's position is sent with the SOS and, while it is open, refreshed through `share_sos_location`. `submit_citizen_sos` takes a request key, so a retry after a dropped connection returns the same SOS instead of creating a second one. A second SOS while one is open is linked as a repeat (`repeat_of`), not refused.
+- **Self SOS:** the phone's position is sent with the SOS and, while it is open, refreshed through `share_sos_location`. `submit_citizen_sos` uses a request key so a retry after a dropped connection returns the same SOS. A new self request also reuses an existing open self SOS.
 - **Third-party SOS** (`request_mode = 'other'`): the reporter places a pin for the person in danger and names them. The reporter's own phone position is not used. The emergency location can be corrected later by:
   - the reporter;
   - the team on the call;
@@ -243,17 +243,17 @@ If data could not be refreshed, a "list may be out of date" notice is shown. Not
 
 ## Anti-prank mechanisms
 
-None of these blocks or hides an SOS.
+Ordinary-report restrictions leave SOS available. A clear admission of fabrication places a submission in **Paused**. An admin uses **Verify** to release a paused SOS for dispatch or **Reject** to record the review reason. A full citizen account suspension blocks new ordinary reports and SOS. Open SOS requests, emergency calling and account appeals remain available.
 
 | Mechanism | What it does | Where |
 | --- | --- | --- |
 | Report limits | 3 ordinary reports in 10 minutes, 10 a day, at most 3 waiting for review. SOS: 3 new requests in 10 minutes. | `20261119110000_report_limits.sql` |
-| Content flags | Test words, prank phrases, keyboard gibberish, repeated and copied messages are flagged for staff. Never refused. English, Filipino and Taglish. | `20261203120000_report_checks.sql` |
+| Content flags | Test words, prank phrases, keyboard gibberish, repeated and copied messages are flagged for staff in English, Filipino and Taglish. Explicit fabrication goes to the Paused queue. | `20261203120000_report_checks.sql`, `20261211212000_pause_explicit_prank_reports.sql` |
 | Clustering | Same kind within 300 m and 2 hours from different people is grouped as corroboration. | `20261203130000_trust_and_clustering.sql` |
-| Trust and strikes | Only admin-confirmed false reports count. Defaults: 1 warning; 2 pauses ordinary reports for 7 days; 3 pauses until review. Appeals revoke. | same |
-| Device code | A random code per app install, not a fingerprint. A shared phone is marked, never refused. | same |
-| Location checks | Outside Santa Maria is not stored. Impossible jumps are flagged. | `20261107090000_location_checks.sql` |
-| Integrity | Reports are signed on the server, and changed fields show as tampered to staff. | `report-integrity` function |
+| Trust and strikes | Only admin-confirmed false reports count. By default the first triggers a warning, the second pauses ordinary reports for 7 days, and the third pauses them until review. Admins can also suspend an account manually. | `20261203130000_trust_and_clustering.sql`, `20261212090000_block_suspended_citizen_sos.sql` |
+| Device code | A random code per app install, not a fingerprint. A shared phone is marked, never refused. | `20261203130000_trust_and_clustering.sql` |
+| Location checks | Out-of-area locations and impossible GPS jumps are flagged. A flagged self SOS can still be saved. | `20261107090000_location_checks.sql`, `20261211080000_third_party_sos.sql` |
+| Integrity | Server signatures detect changes to submitted report fields. v3 excludes mutable priority needs and the reporter account link. Verification also reads legacy signatures. | `report-integrity` function |
 
 ## Automated SMS triggers
 
@@ -278,6 +278,7 @@ None of these blocks or hides an SOS.
   - admins.
 - Household information is shared by consent, and every staff look is logged.
 - Exports (`export_incident_report_summary`) leave out names, notes and places, and are recorded in `account_audit`.
+- Deleting an account clears the account links from retained incident reports and specified compliance logs. Retained reports can still contain details supplied at submission.
 - Public map data (guest map, public hazards, flood history) is generalized on the server, not just hidden in the app.
 
 ## Simulation isolation
@@ -293,13 +294,13 @@ None of these blocks or hides an SOS.
 
 `LIGTAS/tests/`, run with `npm test` (setup steps in `LIGTAS/SETUP.md`, "Running the checks"). No testing framework is added: the checks use Node's built-in test runner and PGlite, an in-memory PostgreSQL that is installed locally and not listed in `package.json`.
 
-- `tests/*.test.js`, `tests/*.test.mjs`: the pure logic (evacuation advice, route checks, call locations, hazard history filters and popups, the marked safe list's search and counts) and the headcount rules on a migrated test database. 18 tests.
-- `tests/database/run-checks.mjs`: applies all migrations in order, then checks row-level security, the server functions and the triggers as test admins (with and without two-step sign-in), rescuers, residents, guests, signed-out tokens and the service role. 1,105 checks in 24 topics, from profiles and reports through SOS tracking, messaging, guest mode, the SMS outbox, household evacuation, the remediation features, hazard history and the marked safe list.
-- Auth, Storage and pg_net are small stand-ins, so the checks send nothing. They do not cover Edge Functions, the browser or real phones.
+- The 75 unit tests cover client logic, evacuation headcount queries in PGlite, and mocked requests to `report-integrity` and `send-push`.
+- `tests/database/run-checks.mjs` applies all 83 migrations in order and runs 1,440 checks across 38 topics. It exercises row-level security, database functions and triggers as admins with and without two-step sign-in, rescuers, residents, guests, signed-out users and the service role.
+- Automated checks use local stand-ins for Auth, Storage and pg_net. Hosted Edge Functions and real-device delivery require separate verification.
 
 ## Known limitations
 
-- The `20261211…` migrations and the updated Edge Functions are live (10–11 December 2026) and were checked there without side effects, but nothing has been tried on real phones yet.
+- The 10–11 December 2026 rollout is documented in the [final remediation report](FINAL_REMEDIATION_REPORT.md). The 13 December QA changes were verified locally. Hosted deployment and real-phone verification are pending for this QA batch.
 - No barangay boundary polygons or official flood-susceptibility layer. Exposure uses staff map points and verified reports.
 - Routing depends on a free public Valhalla server and OpenStreetMap road data.
 - Real SMS needs provider credits and an approved sender ID. Delivery has not been verified.

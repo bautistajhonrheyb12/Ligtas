@@ -26,8 +26,8 @@ export const CHILD_MAX_AGE = 17
 // A pregnancy with no due date counts for this long after it was last saved.
 const PREGNANCY_NO_DUE_DAYS = 300
 
-export function ageFromBirthYear(birthYear) {
-  return birthYear ? new Date().getFullYear() - Number(birthYear) : null
+export function ageFromBirthYear(birthYear, year = new Date().getFullYear()) {
+  return birthYear ? year - Number(birthYear) : null
 }
 
 // Age in whole years from a birth date (YYYY-MM-DD) or, failing that, a year.
@@ -38,7 +38,7 @@ export function ageOf({ birth_date: birthDate = null, birth_year: birthYear = nu
     if (today.getMonth() < born.getMonth() || (today.getMonth() === born.getMonth() && today.getDate() < born.getDate())) years -= 1
     return years
   }
-  return ageFromBirthYear(birthYear)
+  return ageFromBirthYear(birthYear, today.getFullYear())
 }
 
 // The categories that apply to a member now (as public.member_categories does).
@@ -86,7 +86,7 @@ export function splitPriority(report) {
 // (before the household migration) one per category listed.
 export const priorityPeopleOf = (report) => report.priority_people ?? report.priority_needs?.length ?? 0
 
-const isoOffset = (days) => {
+export const isoOffset = (days) => {
   const date = new Date()
   date.setDate(date.getDate() + days)
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`

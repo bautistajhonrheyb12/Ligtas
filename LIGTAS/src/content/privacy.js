@@ -131,19 +131,19 @@ export const privacy = {
       { id: 'keep', title: 'How long we keep it', blocks: [
         { retention: [
           ['Account and profile', 'Until your account is deleted.'],
-          ['Reports, SOS and photos', 'Until your account is deleted. They are kept as records of incidents that help later response and planning.'],
+          ['Reports, SOS and attached photos', 'Kept as incident records for response and planning. If your account is deleted, the account link is removed from the retained reports.'],
           ['Profile photo', 'Until you remove or replace it, or your account is deleted.'],
           ['Priority entries and proofs', 'Until you remove them, withdraw consent, or your account is deleted.'],
           ['Safety check-ins', 'Only your latest check-in is kept.'],
           ['Live location after an SOS', 'Only your latest position, removed 7 days after the SOS is closed. The place you sent the SOS from stays with the report.'],
           ['Rescuer locations', 'Only the latest position, removed when the rescuer stops sharing or after 12 hours without an update.'],
-          ['Security records', 'Until your account is deleted, so misuse can be investigated and reports can be trusted.'],
-          ['Account standing (violations, appeals, decision records)', 'Until your account is deleted. A violation that is revoked stays in the record, marked as revoked.'],
+          ['Security and compliance records', 'Kept to investigate misuse and document access and decisions. Retained audit records are unlinked from the deleted account.'],
+          ['Account standing (violations, appeals, decision records)', 'Violations and appeals tied to your account are kept until account deletion. Review decisions may be retained without the account link. A revoked violation is marked as revoked.'],
           ['Notification subscriptions', 'Until you turn notifications off. Deleted after you sign out on that phone, or when the subscription stops working.'],
           ['Family links', 'Until you leave the family, are removed from it, or your account is deleted.'],
           ['Information on your phone', 'Saved data until you sign out; settings until you clear the app\'s data.'],
         ] },
-        { p: 'When your account is deleted, your profile, reports, check-ins, priority entries, security records, photos and proofs are deleted with it. Information is kept longer only where the law requires it.' },
+        { p: 'When your account is deleted, your profile, safety check-in and priority entries are deleted. Retained incident and audit records are unlinked from the deleted account. Details already saved in those records, such as contact details, incident locations, notes or attached photos, may still identify someone.' },
       ] },
       { id: 'protect', title: 'How we protect it', blocks: [
         { list: [
@@ -171,7 +171,7 @@ export const privacy = {
           ['Damages', 'if you are harmed by inaccurate or unlawfully processed information.'],
           ['Complain', 'to the {npc} if you believe your rights were violated.'],
         ] },
-        { p: '**In the app**, you can change your name, number and barangay in Profile → Personal information, withdraw a report still waiting for review, and remove priority entries or withdraw consent in Prepare → Priority rescue.' },
+        { p: '**In the app**, you can change your name, number and barangay in Profile → Personal information, withdraw a report still waiting for review, and remove priority entries or withdraw consent in Profile → My household.' },
         { p: '**For anything else**, such as a copy of your information or deleting your account, email {email}. We may ask you to confirm your identity first. We will act without undue delay, and tell you if we need more time. These requests are free.' },
       ] },
       { id: 'children', title: 'Children', blocks: [
@@ -307,19 +307,19 @@ export const privacy = {
       { id: 'keep', title: 'Gaano katagal namin ito iniingatan', blocks: [
         { retention: [
           ['Account at profile', 'Hanggang mabura ang account mo.'],
-          ['Mga ulat, SOS at litrato', 'Hanggang mabura ang account mo. Iniingatan ang mga ito bilang tala ng mga insidente na nakakatulong sa mga susunod na pagtugon at pagpaplano.'],
+          ['Mga ulat, SOS at kalakip na litrato', 'Iniingatan bilang tala ng insidente para sa pagtugon at pagpaplano. Kapag nabura ang account mo, inaalis ang ugnayan nito sa mga ulat na iniingatan.'],
           ['Larawan sa profile', 'Hanggang alisin o palitan mo ito, o mabura ang account mo.'],
           ['Mga priority entry at patunay', 'Hanggang tanggalin mo, bawiin mo ang pahintulot, o mabura ang account mo.'],
           ['Mga safety check-in', 'Ang pinakahuling check-in mo lang ang iniingatan.'],
           ['Live na lokasyon pagkatapos ng SOS', 'Ang pinakahuling posisyon mo lang, binubura 7 araw matapos maisara ang SOS. Nananatili sa ulat ang lugar kung saan mo ipinadala ang SOS.'],
           ['Lokasyon ng rescuer', 'Ang pinakahuling posisyon lang, binubura kapag tumigil sa pagbabahagi ang rescuer o pagkalipas ng 12 oras na walang update.'],
-          ['Rekord pangseguridad', 'Hanggang mabura ang account mo, para maimbestigahan ang pang-aabuso at mapagkatiwalaan ang mga ulat.'],
-          ['Katayuan ng account (paglabag, apela, tala ng desisyon)', 'Hanggang mabura ang account mo. Nananatili sa tala ang binawing paglabag, may markang binawi.'],
+          ['Mga rekord ng seguridad at pagsunod sa mga patakaran', 'Iniingatan para maimbestigahan ang pang-aabuso at maitala ang pag-access at mga desisyon. Inaalis ang ugnayan ng mga rekord ng audit sa naburang account.'],
+          ['Katayuan ng account (paglabag, apela, tala ng desisyon)', 'Iniingatan ang mga paglabag at apelang nakaugnay sa account mo hanggang mabura ito. Maaaring itago ang mga desisyon sa pagsusuri nang walang ugnayan sa account. Minamarkahang binawi ang paglabag na binawi.'],
           ['Mga notification subscription', 'Hanggang isara mo ang notifications. Binubura ito pagkatapos mong mag-sign out sa teleponong iyon, o kapag hindi na ito gumagana.'],
           ['Ugnayan sa pamilya', 'Hanggang umalis ka sa pamilya, alisin ka rito, o mabura ang account mo.'],
           ['Impormasyon sa telepono mo', 'Ang naka-save na data, hanggang mag-sign out ka; ang mga setting, hanggang burahin mo ang data ng app.'],
         ] },
-        { p: 'Kapag nabura ang account mo, kasamang nabubura ang profile, mga ulat, check-in, priority entry, rekord pangseguridad, litrato at patunay mo. Mas matagal lang itong iingatan kung hinihingi ng batas.' },
+        { p: 'Kapag nabura ang account mo, kasamang nabubura ang profile, safety check-in at mga priority entry mo. Inaalis ang ugnayan ng mga iniingatang tala ng insidente at audit sa naburang account. Maaari pa ring makilala ang isang tao sa mga detalyeng naitala na, gaya ng contact details, lokasyon ng insidente, mga tala o kalakip na litrato.' },
       ] },
       { id: 'protect', title: 'Paano namin ito pinoprotektahan', blocks: [
         { list: [
@@ -347,7 +347,7 @@ export const privacy = {
           ['Danyos', 'kung napinsala ka ng mali o labag sa batas na pagproseso ng impormasyon.'],
           ['Magreklamo', 'sa {npc} kung naniniwala kang nalabag ang mga karapatan mo.'],
         ] },
-        { p: '**Sa app**, mababago mo ang pangalan, numero at barangay mo sa Profile → Personal na impormasyon, mababawi ang ulat na hinihintay pa ang pagsusuri, at matatanggal ang mga priority entry o mababawi ang pahintulot sa Maghanda → Priority rescue.' },
+        { p: '**Sa app**, mababago mo ang pangalan, numero at barangay mo sa Profile → Personal na impormasyon, mababawi ang ulat na hinihintay pa ang pagsusuri, at matatanggal ang mga priority entry o mababawi ang pahintulot sa Profile → Aking sambahayan.' },
         { p: '**Para sa iba pa**, gaya ng kopya ng impormasyon mo o pagbura ng account mo, mag-email sa {email}. Puwede naming hilingin na kumpirmahin mo muna ang pagkakakilanlan mo. Kikilos kami nang walang hindi makatwirang pagkaantala, at sasabihan ka namin kung kailangan namin ng mas mahabang panahon. Libre ang mga kahilingang ito.' },
       ] },
       { id: 'children', title: 'Mga bata', blocks: [

@@ -1,8 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { householdFormProblem } from '../src/lib/priority.js'
+import { ageOf, householdFormProblem, isoOffset, memberCategories } from '../src/lib/priority.js'
 
 const t = (key) => key
+
+test('age and categories use the supplied date for year-only records', () => {
+  const today = new Date(2050, 0, 1)
+  const member = { birth_year: 1990 }
+  assert.equal(ageOf(member, today), 60)
+  assert.deepEqual(memberCategories(member, today), ['senior'])
+})
+
+test('household dates use the local calendar after midnight in Manila', (testContext) => {
+  const originalTimeZone = process.env.TZ
+  process.env.TZ = 'Asia/Manila'
+  testContext.after(() => {
+    if (originalTimeZone === undefined) delete process.env.TZ
+    else process.env.TZ = originalTimeZone
+  })
+  testContext.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-12T16:10:00Z') })
+
+  assert.equal(isoOffset(0), '2026-12-13')
+  assert.equal(isoOffset(-1), '2026-12-12')
+  assert.equal(isoOffset(1), '2026-12-14')
+  assert.equal(householdFormProblem({ fullName: 'Ana Reyes', birthDate: '2026-12-13' }, t), '')
+})
 
 test('householdFormProblem validates only active birth field and enforces date/due bounds (AUD-36)', () => {
   // Hidden invalid birthYear must not block a valid birthDate entry when useYear is false.

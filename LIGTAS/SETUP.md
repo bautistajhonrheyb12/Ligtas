@@ -11,7 +11,7 @@ npm run dev
 
 ## 2. Database
 
-The app needs every migration in `supabase/migrations/`, in order.
+The app needs all 83 migrations in `supabase/migrations/`, in order.
 
 `20261102090000_field_operations.sql` adds:
 
@@ -57,11 +57,11 @@ the server should:
 
 `20261107090000_location_checks.sql` checks every report's position (see section 10):
 
-- positions outside Santa Maria's border are refused
+- ordinary reports with positions outside Santa Maria's boundary are refused
 - a GPS report impossibly far from the same person's last GPS report (faster than
   150 km/h, ignoring hops under 3 km) is refused; pinned and offline reports skip
   this, since a pin may be anywhere in town
-- an SOS is never refused: it goes through marked, so rescuers call first
+- location and network problems on a self SOS are flagged so rescuers can call first
 - reports from networks outside the Philippines are marked (when Supabase passes on
   the network country)
 - every problem is saved as a security flag for admins (*Security* page)
@@ -95,7 +95,7 @@ and creating rescuers fails. Each function gets only what it needs.
 
 `20261119110000_report_limits.sql` tightens the limits on ordinary reports against
 spam: at most 3 waiting for review at once (an admin checking one frees a place),
-3 per 10 minutes and 10 per 24 hours. SOS keeps its own limit and is never blocked.
+3 per 10 minutes and 10 per 24 hours. SOS has a separate limit of 3 new requests per 10 minutes.
 The same numbers are in `src/lib/limits.js`, which the report form checks first.
 
 `20261119120000_family_safety.sql` adds family safety (section 15): the `families`
@@ -181,8 +181,8 @@ from long ago (app closed at home yesterday) is never revealed.
 
 `20261203110000_one_open_sos.sql` makes one open SOS per person (section 22): a new
 SOS from someone who already has one open, or sent one in the last 10 minutes, is
-still saved, never refused, and marked `repeat_of` that earlier SOS so rescuers and
-admins see "Repeat SOS"; and `add_sos_update()` lets the person add a short update
+marked `repeat_of` if a new row is created, so rescuers and admins see "Repeat SOS".
+`add_sos_update()` lets the person add a short update
 to their open SOS, which rescuers get live and as a notification. After running it,
 deploy `send-push` again (section 14) so updates are notified. Until it is run,
 pressing SOS again still opens the open SOS, but **Send update** says the database
@@ -546,12 +546,12 @@ rotate it under *Project Settings → API Keys*.
 A web app cannot detect GPS-spoofing apps on a phone, so the database checks whether
 each position makes sense instead (migration `20261107090000`). What happens:
 
-| Situation | Ordinary report | SOS |
+| Situation | Ordinary report | Self SOS |
 |---|---|---|
 | Position outside Santa Maria | refused, flagged | sent, marked, flagged |
 | GPS position impossibly far from the last GPS report | refused, flagged | sent, marked, flagged |
 | Network outside the Philippines | sent, marked, flagged | sent, marked, flagged |
-| 3 open flags within a day | paused until an admin clears them | always sent |
+| 3 open flags within a day | paused until an admin clears them | remains available under this rule |
 
 Admins review flags on the **Security** page, call the person if needed, and clear
 them. The Security page also shows whether the network-country check is working:
@@ -563,7 +563,7 @@ Only a one-way hash of the IP is stored, to spot one person using several accoun
 The database allows about 540 m of slack at the border for GPS error, and the app
 uses the same rule (`inServiceArea()` in `lib/santaMaria.js`) wherever a GPS position
 decides something, so someone just over the border is treated alike on both. Map
-pins stay strictly inside. When an SOS's position is outside, the confirmation and
+pins stay strictly inside. When a self SOS's position is outside, the confirmation and
 the "sent" screen tell the person their SOS is still sent but LIGTAS rescuers may
 not reach them, with a **Call 911** link (the national emergency hotline,
 Executive Order No. 56, 2018) next to the MDRRMO call.
@@ -645,22 +645,24 @@ earlier confirmation, so sending an SOS still takes one tap after opening it.
 Migration `20261203130000_trust_and_clustering.sql`. Design:
 `docs/superpowers/specs/2026-12-03-trust-and-clustering-design.md`.
 
-**An SOS is never blocked or hidden by any of this.** Nothing counts on its own:
-only an admin's **Confirm as false report**, with a reason, on a rejected report or
-one resolved as a *False alarm* (not a cancelled SOS, an honest mistake, an
-unverified report or a resolved emergency).
+Only an admin's **Confirm as false report** decision counts toward account standing.
+The admin records a reason on a rejected report or a report resolved as *False alarm*.
 
 | Confirmed false reports | What happens (thresholds editable on the Security page) |
 |---|---|
 | 1 | a warning, shown to the person |
 | 2 | ordinary reports paused for 7 days |
 | 3 | ordinary reports paused until an admin reviews the account |
-| any, after review | an admin may suspend the account by hand |
+| any, after review | an admin may suspend the account and block new reports and SOS |
 
-While paused, an ordinary report is refused with the reason, the date and the
-hotline; an SOS goes through, marked *this account has confirmed false reports* for
-staff. The person sees their standing in **Profile → Account standing** (each
-reason, the restriction, an **Appeal** form; one open appeal at a time) and a short
+An ordinary-report pause gives the reason, the date and the hotline. SOS remains
+available under that restriction and carries the account's confirmed false report
+flag for staff. A full suspension blocks new citizen SOS and ordinary reports
+immediately, including on an active session
+(`20261212090000_block_suspended_citizen_sos.sql`). Existing open SOS, emergency
+calling and appeals remain available. The person sees each reason and restriction
+in **Profile → Account standing**, with an **Appeal** form and up to one open
+appeal at a time. The app shows a short
 banner on their home screen. On the **Security** page admins see every account with
 violations, a restriction or an open appeal: revoke a violation, accept or decline
 an appeal (accepting revokes it), set or lift a restriction by hand, see other
@@ -697,9 +699,10 @@ npx supabase secrets set REPORT_SIGNING_KEY=<the value printed above>
 npx supabase functions deploy report-integrity
 ```
 
-Keep the key secret and never change it: changing it makes every signed report look
-tampered. Without the function deployed, reports still work; they just show as not
-signed.
+Keep the key secret and stable so earlier signatures remain verifiable. Apply
+`20261213111000_qa_report_integrity_v3.sql` before deploying the version of
+`report-integrity` that writes v3 signatures. It also verifies legacy signatures.
+Unsigned reports remain available and display **Not signed**.
 
 ### Stolen logins (instant sign-out)
 
@@ -849,7 +852,7 @@ rescue?* before using the app. SOS and the MDRRMO Rescue number stay on that
 screen, so the question never blocks an emergency, and it is skipped when the
 profile cannot load (for example, offline).
 
-- **No:** answered. People can be added later under *Prepare → Priority rescue*.
+- **No:** answered. People can be added later under *Profile → My household*.
 - **Yes:** the person agrees to the privacy terms, then adds each person with a
   full name, a birth year (required for seniors and children), an expected due
   date for a pregnancy, optional details, and a photo or PDF of a proof:
@@ -912,16 +915,18 @@ screen. Each acceptance is saved on the profile (`terms_version`,
 **Changing the documents.** Edit the text, then set `LEGAL_VERSION` in
 `src/lib/legal.js` to the new date (the pages show it as "Last updated").
 Everyone is asked to accept again. For typo fixes, leave the version as it is.
-Current version: **2026-12-04** (message checks and photo source, the device code,
-report grouping, SOS updates, and false reports, restrictions and appeals).
+The current acceptance version is **2026-12-10**.
 
 **Requests the policy promises to handle** (by email):
 
 - *A copy of someone's information:* export their rows from `profiles`,
   `incident_reports`, `safety_checkins` and `priority_members` (Table Editor →
   filter by their user ID → Export to CSV).
-- *Deleting an account:* *Authentication → Users → Delete user*. This deletes
-  the profile, reports, check-ins, priority entries and security records. Then,
+- *Deleting an account:* *Authentication → Users → Delete user*. This removes the
+  profile, check-ins and priority entries. Incident reports and specified
+  compliance logs are retained with their deleted account links cleared
+  (`20261213103000_audit_phase8_integrity_and_privacy.sql`). Retained reports may
+  still contain details originally submitted with the report. Then,
   in *Storage*, delete the folder named after their user ID in both
   `report-photos` and `priority-proofs`, since files are not removed
   automatically.
@@ -1483,9 +1488,11 @@ npx supabase functions deploy report-integrity --use-api
 npx supabase functions deploy drill-sms --use-api
 ```
 
-Put the app on the new code only after the migrations: from then on every SOS
-goes through `submit_citizen_sos` and the rescuer call list through
-`get_rescuer_dispatch_queue`.
+Apply the migrations before deploying the app. Citizen SOS submissions use
+`submit_citizen_sos` and the rescuer call list uses `get_rescuer_dispatch_queue`.
+For the 13 December QA update, apply all new migrations before redeploying
+`report-integrity` and `send-push`. The v3 signature migration must be in place
+before the Edge Function begins writing v3 signatures.
 
 What changes for the people running LIGTAS (details in
 `docs/TECHNICAL_IMPLEMENTATION.md`):
@@ -1593,13 +1600,12 @@ SMS credits. Run them from the `LIGTAS/` folder:
 
 `npm test` runs two parts, which can also be run alone:
 
-- `npm run test:unit`: the `tests/*.test.js` and `tests/*.test.mjs` files
-  (evacuation advice, routing safety, call locations, hazard history, and
-  evacuation headcount rules on a test database).
-- `npm run test:database`: `tests/database/run-checks.mjs`. It applies every
-  file in `supabase/migrations` to an empty in-memory database, then signs in as
+- `npm run test:unit` runs 75 tests covering client logic, evacuation headcount
+  rules and mocked requests to `report-integrity` and `send-push`.
+- `npm run test:database` runs `tests/database/run-checks.mjs`. It applies all 83
+  migration files in `supabase/migrations` to an empty in-memory database, then signs in as
   test admins, rescuers, residents and guests and checks what each can and
-  cannot do (about 1,100 checks, ending with a count per topic). Add new checks
+  cannot do (1,440 checks across 38 topics). Add new checks
   to the end of the matching topic, or start a new topic with
   `startSection('…')`. A migration that fails to apply stops the run and names
   the file.
@@ -1643,8 +1649,10 @@ PGlite instead of step 1.
   (new SOS, a call assigned to your team) are always in English: they are written
   by the `send-push` Edge Function, which does not know the person's language.
   Alert notifications already follow each person's language.
-- **SOS reports skip admin review** so they reach rescuers immediately. They have
-  their own limit of 3 per person every 10 minutes.
+- **Citizen SOS normally goes straight to dispatch.** Clear admissions of
+  fabrication enter **Reports → Paused** for admin review before dispatch.
+  Suspended accounts cannot submit new SOS. SOS has its own limit of 3 new
+  requests per person every 10 minutes.
 - **SOS is always in reach and never waits for GPS.** On phones, SOS and Report sit
   in a bar just above the tabs, on every tab, with the sheet open or closed; on
   larger screens they lead the Home panel and the bar shows on the other tabs.

@@ -40,6 +40,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
   const [locationText, setLocationText] = useState('')
   const [note, setNote] = useState('')
   const [phase, setPhase] = useState(openSos ? 'active' : isSuspended ? 'suspended' : 'confirm')
+  const [victimContactOmitted, setVictimContactOmitted] = useState(false)
   const [activeId, setActiveId] = useState(openSos?.id ?? null)
   const activeSos = openSos?.id === activeId ? openSos : null
   const view = phase === 'active' && !activeSos ? 'closed'
@@ -236,6 +237,8 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
 
   const saveForLater = () => {
     if (sentRef.current) return
+    const sendMode = mode
+    const landmark = locationText.replace(/\s+/g, ' ').trim()
     const currentPlace = sendMode === 'other' ? (otherPin ? { ...otherPin, source: 'pin' } : null) : ownPlace
     const coordinates = currentPlace && `${currentPlace.source === 'pin' ? 'Pin' : 'GPS'} ${currentPlace.latitude.toFixed(5)}, ${currentPlace.longitude.toFixed(5)}`
     const noPositionText = landmark
@@ -261,6 +264,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
     try {
       queueReport(payload, ownerId)
       setError('')
+      setVictimContactOmitted(Boolean(payload.victimName || payload.victimPhone))
       setPhase('queued')
       onSaved?.()
     } catch {
@@ -483,6 +487,7 @@ export function SosDialog({ t, lang = 'en', livePosition, openSos = null, openSt
       {['offline', 'unconfirmed', 'failed', 'queued'].includes(view) && <div class="sos-result" ref={resultRef} tabIndex="-1">
         <h2 id="sos-title">{t(view === 'unconfirmed' ? 'sosUnconfirmedTitle' : view === 'queued' ? 'sosSavedTitle' : 'sosTitle')}</h2>
         <p id="sos-text" class="sos-offline">{view === 'failed' ? t('sosRateLimited') : t({ offline: 'sosOffline', unconfirmed: 'sosSubmissionPending', queued: 'sosSavedDevice' }[view])}</p>
+        {view === 'queued' && victimContactOmitted && <p class="section-hint">{t('sosSavedContactOmitted')}</p>}
         <div class="sos-actions">
           <a class="sos-call" href={`tel:${rescueHotline.number}`}><Icon name="phone" size={18} /> {t('sosCall')}</a>
           <button type="button" class="sos-cancel" onClick={onClose}>{t('close')}</button>

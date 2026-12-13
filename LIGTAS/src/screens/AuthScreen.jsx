@@ -7,6 +7,7 @@ import { LEGAL_VERSION, privacyUrl, termsUrl } from '../lib/legal.js'
 import { EmailCheck } from '../components/EmailCheck.jsx'
 import { GOOGLE_CLIENT_ID, loadGoogleButton, makeNonce } from '../lib/googleSignIn.js'
 import { isDarkLook } from '../lib/theme.js'
+import { BARANGAYS } from '../lib/centers.js'
 
 // Names and descriptions are in lib/i18n.js.
 const roles = [
@@ -391,7 +392,10 @@ export function AuthScreen({
     <label>
       {t('barangayLabel')}
       <div class="input-group input-group--plain">
-        <input type="text" name="barangay" autoComplete="address-level3" maxLength="80" placeholder={t('barangayExample')} value={barangay} onInput={(e) => setBarangay(e.currentTarget.value)} />
+        <select name="barangay" autoComplete="address-level3" value={barangay} onChange={(e) => setBarangay(e.currentTarget.value)}>
+          <option value="">{lang === 'tl' ? 'Pumili ng barangay' : 'Choose a barangay'}</option>
+          {BARANGAYS.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
       </div>
     </label>
     <label>

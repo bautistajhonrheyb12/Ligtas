@@ -2191,6 +2191,8 @@ if (process.env.ONLY !== 'old') {
   check('guests cannot start a family', failed(await attempt('g1', 'select public.create_family()')))
   check('guests cannot add household members', failed(await attempt('g1', `insert into public.priority_members (user_id, full_name) values ('${ids.g1}', 'X')`)))
   check('guests cannot change their role', failed(await attempt('g1', `update public.profiles set role = 'citizen' where id = '${ids.g1}'`)) || (await one(`select role from public.profiles where id = '${ids.g1}'`)).role === 'guest')
+  check('guests cannot edit their own profile details',
+    (await as('g1', "update public.profiles set display_name = 'Guest QA' where id = auth.uid() returning id")).rows.length === 0)
 
   const guestSos = (extra = {}) => {
     const row = { report_type: 'SOS', location: 'GPS 14.81860, 120.95720', notes: 'Test: flood, need help', status: 'Verified', priority: 'Critical', latitude: 14.8186, longitude: 120.9572, location_source: 'gps', ...extra }
@@ -4095,6 +4097,141 @@ if (process.env.ONLY !== 'old') {
   check('third-party submit_citizen_sos persists priority_needs',
     p8sosRow.request_mode === 'other' && JSON.stringify(p8sosRow.priority_needs) === JSON.stringify(['pwd', 'senior']),
     JSON.stringify(p8sosRow))
+}
+{
+  startSection('Targeted QA: dispatch, alerts, account writes and storage paths')
+  const weakAdmin = 'admin:password-only'
+  const resident = 'p5cit'
+  const suspended = 'p5sus'
+  const rescuer = 'p5res'
+
+  const claimPolicy = await one(`select qual from pg_policies
+    where schemaname = 'public' and tablename = 'incident_reports'
+      and policyname = 'Rescuers can claim and progress verified reports'`)
+  check('rescuer direct updates target assigned reports only',
+    /assigned_to\s*=\s*\(\s*select auth\.uid\(\)/i.test(claimPolicy.qual) && !/assigned_to is null/i.test(claimPolicy.qual),
+    claimPolicy.qual)
+
+  const aliasKeys = await one(`select public.alert_barangay_key('  Brgy. Sta. Clara  ') as clara,
+    public.alert_barangay_key('Barangay Sta Cruz') as cruz,
+    public.alert_barangay_key('Barangay Sto. Tomas') as tabing`)
+  check('SQL normalizes barangay prefixes and Sta. while preserving the Sto. Tomas alias',
+    aliasKeys.clara === 'santaclara' && aliasKeys.cruz === 'santacruz' && aliasKeys.tabing === 'tabingbakod')
+  await expectOk('citizen can have a legacy barangay spelling', resident,
+    "update public.profiles set barangay = 'Brgy. Sta. Clara' where id = auth.uid()")
+  const photo = `${ids[rescuer]}/10000000-0000-4000-8000-000000000001.jpg`
+  await expectOk('rescuer uploads their alert photo', rescuer,
+    "insert into storage.objects (bucket_id, name) values ('alert-photos', $1)", [photo])
+  const advisory = (await expectOk('rescuer sends a barangay alert with a photo', rescuer,
+    `insert into public.alerts (created_by, alert_type, severity, title, message, location, target_roles, barangays, photo_path)
+     values (auth.uid(), 'Flood', 'High', 'Road closed', 'Use another road', 'Santa Clara',
+       array['citizen'], array['Barangay Santa Clara'], $1) returning id`, [photo])).rows[0].id
+  const readAlert = (who, id) => as(who, 'select id from public.alerts where id = $1', [id])
+  check('legacy barangay spelling matches localized alert RLS', (await readAlert(resident, advisory)).rows.length === 1)
+  check('localized alert stays outside other barangays', (await readAlert(suspended, advisory)).rows.length === 0)
+  const correction = (await expectOk('admin corrects an alert with another author’s photo', 'admin',
+    "select public.revise_local_alert($1, 'correction', 'One lane open', 'Cross carefully', 'MDRRMO', 'Field check') as id",
+    [advisory])).rows[0].id
+  const corrected = await one(`select photo_path, created_by from public.alerts where id = '${correction}'`)
+  check('cross-author correction keeps the canonical photo', corrected.photo_path === photo && corrected.created_by === ids.admin)
+  check('rescuer cannot read the citizen-only correction', (await readAlert(rescuer, correction)).rows.length === 0)
+  const deletePhoto = () => as(rescuer, "delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name", [photo])
+  check('rescuer cannot remove the photo while the correction uses it', (await deletePhoto()).rows.length === 0)
+  await expectOk('admin ends the photo correction', 'admin', 'select public.end_alert($1)', [correction])
+  check('rescuer can remove their photo after the active reference ends', (await deletePhoto()).rows.length === 1)
+
+  check('password-only admin can read their own profile for MFA',
+    (await as(weakAdmin, 'select id from public.profiles where id = auth.uid()')).rows[0]?.id === ids.admin)
+  check('password-only admin cannot write their profile',
+    (await as(weakAdmin, "update public.profiles set display_name = 'Unverified' where id = auth.uid() returning id")).rows.length === 0)
+  const uploadAvatar = "insert into storage.objects (bucket_id, name) values ('avatars', $1)"
+  const adminAvatar = `${ids.admin}/qa.jpg`
+  await expectError('password-only admin cannot upload an avatar', weakAdmin, uploadAvatar, [adminAvatar])
+  await expectOk('verified admin can upload their avatar', 'admin', uploadAvatar, [adminAvatar])
+  const deleteAvatar = "delete from storage.objects where bucket_id = 'avatars' and name = $1 returning name"
+  check('password-only admin cannot delete their avatar', (await as(weakAdmin, deleteAvatar, [adminAvatar])).rows.length === 0)
+  check('verified admin can delete their avatar', (await as('admin', deleteAvatar, [adminAvatar])).rows.length === 1)
+  await expectError('suspended citizen cannot upload an avatar', suspended, uploadAvatar, [`${ids[suspended]}/qa.jpg`])
+  const saveCheckin = "insert into public.safety_checkins (user_id, status) values (auth.uid(), 'Safe')"
+  await expectError('password-only admin cannot create a check-in', weakAdmin, saveCheckin)
+  await expectOk('verified admin can create a check-in', 'admin', saveCheckin)
+  check('password-only admin cannot change their check-in',
+    (await as(weakAdmin, "update public.safety_checkins set status = 'Need help' where user_id = auth.uid() returning user_id")).rows.length === 0)
+  await expectError('password-only admin cannot clear priority information', weakAdmin, 'select public.clear_priority_information()')
+  await expectError('password-only admin cannot leave a family', weakAdmin, 'select public.leave_family()')
+  await expectError('password-only admin cannot accept terms', weakAdmin, "select public.accept_terms('2026-11-17')")
+  await expectError('password-only admin cannot remove push subscriptions', weakAdmin,
+    "select public.remove_push_subscription('https://notifications.example.test/qa')")
+
+  await expectError('citizen cannot supply report_id on a direct check-in insert', resident,
+    "insert into public.safety_checkins (user_id, status, report_id) values (auth.uid(), 'Safe', null)")
+  await expectOk('citizen can still save an unlinked check-in directly', resident, saveCheckin)
+  await expectError('citizen cannot update report_id directly', resident,
+    'update public.safety_checkins set report_id = null where user_id = auth.uid()')
+  const family = (await expectOk('active citizen can start a family', resident, 'select public.create_family() as code')).rows[0].code
+  await expectError('suspended citizen cannot start a family', suspended, 'select public.create_family()')
+  await expectError('suspended citizen cannot join a family', suspended, 'select public.join_family($1)', [family])
+  check('suspended citizen can still see their standing',
+    (await as(suspended, 'select level from public.account_restrictions where user_id = auth.uid()')).rows[0]?.level === 'suspended')
+  await expectOk('suspended citizen can still file an appeal', suspended,
+    "select public.submit_appeal('Please review this QA suspension.', null)")
+
+  const sos = (await expectOk('citizen opens a personal SOS', resident,
+    ...insert({ report_type: 'SOS', status: 'Verified', priority: 'Critical' }))).rows[0].id
+  await expectOk('citizen enables household consent', resident, 'select public.give_priority_consent()')
+  const proofStatement = "insert into public.priority_members (full_name, proof_path, proof_kind) values ('Test Member', $1, 'document') returning id"
+  const photoStatement = "select public.send_sos_message($1, 'photo', 'Test photo', $2)"
+  const setAvatar = 'update public.profiles set avatar_path = $1 where id = auth.uid()'
+  const localPath = (basename) => `${ids[resident]}/${basename}`
+  for (const basename of ['extra/photo.jpg', 'double..dot.jpg', 'back\\slash.jpg']) {
+    const path = localPath(basename)
+    for (const [name, args] of [
+      ['profile avatar', [setAvatar, [path]]],
+      ['report photo', insert({ photo_path: path })],
+      ['priority proof', [proofStatement, [path]]],
+      ['SOS message photo', [photoStatement, [sos, path]]],
+    ]) {
+      const error = await as(resident, ...args).then(() => null, (e) => e)
+      check(`${name} rejects malformed basename ${basename}`, error?.code === '23514' && error.message === 'Invalid storage path.', error?.message)
+    }
+  }
+  await expectOk('profile accepts a valid avatar path', resident, setAvatar, [localPath('avatar.jpg')])
+  await expectOk('incident accepts a valid report photo path', resident, ...insert({ photo_path: localPath('report.png') }))
+  const member = (await expectOk('household accepts a valid PDF proof path', resident,
+    proofStatement, [localPath('proof.pdf')])).rows[0].id
+  await expectOk('SOS message accepts a valid photo path', resident, photoStatement, [sos, localPath('message.webp')])
+  await expectOk('mark_safe RPC still writes the active SOS link', resident, 'select public.mark_safe(null, null)')
+  check('the check-in stores the RPC-written link',
+    (await one(`select report_id from public.safety_checkins where user_id = '${ids[resident]}'`)).report_id === sos)
+
+  // Seed a historical file reference as it existed before the new trigger.
+  const oldProof = localPath('legacy/proof.pdf')
+  await db.exec('alter table public.priority_members disable trigger validate_storage_path')
+  try {
+    await db.query('update public.priority_members set proof_path = $2 where id = $1', [member, oldProof])
+  } finally {
+    await db.exec('alter table public.priority_members enable trigger validate_storage_path')
+  }
+  const updated = await expectOk('citizen can edit a member with an unchanged historical proof path', resident,
+    "update public.priority_members set details = 'Updated details', proof_path = $2 where id = $1 returning proof_path",
+    [member, oldProof])
+  check('historical proof reference is preserved', updated?.rows[0]?.proof_path === oldProof)
+
+  const setSignature = async (sig) => {
+    await db.exec('begin')
+    try {
+      return await db.query('update public.incident_reports set integrity_sig = $2 where id = $1 returning integrity_sig', [sos, sig])
+    } finally {
+      await db.exec('rollback')
+    }
+  }
+  for (const prefix of ['', 'v1:', 'v2:', 'v3:']) {
+    const sig = prefix + 'a'.repeat(64)
+    const result = await setSignature(sig).catch((error) => ({ rows: [], error }))
+    check(`report integrity accepts ${prefix || 'unprefixed'} signatures`, result.rows[0]?.integrity_sig === sig, result.error?.message)
+  }
+  const unknownSignature = await setSignature('v4:' + 'a'.repeat(64)).then(() => null, (error) => error)
+  check('report integrity rejects unknown signature versions', unknownSignature?.code === '23514', unknownSignature?.message)
 }
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)

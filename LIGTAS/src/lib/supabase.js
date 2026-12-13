@@ -60,6 +60,13 @@ async function withReportColumns(run) {
 }
 const PHOTO_BUCKET = 'report-photos'
 const PROOF_BUCKET = 'priority-proofs'
+const PRIVATE_STORAGE_PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpe?g|png|webp|pdf)$/
+
+function isPrivateStoragePath(path, allowPdf = false) {
+  return typeof path === 'string' && PRIVATE_STORAGE_PATH.test(path) && !path.includes('..')
+    && (allowPdf || !path.endsWith('.pdf'))
+}
+
 const PRIORITY_COLUMNS_OLD = 'id, user_id, category, full_name, birth_year, due_date, details, proof_path, status, review_note, reviewed_at, created_at, updated_at'
 // Household members (household information migration): relationship, birth
 // date and the declared needs.
@@ -307,7 +314,7 @@ function blobToDataUrl(blob) {
 
 // The picture for a profile's avatar_path, or null (show initials).
 export async function getAvatarUrl(path) {
-  if (!path) return null
+  if (!isPrivateStoragePath(path)) return null
   const userId = await currentUserId()
   if (!path.startsWith(`${userId}/`)) return null
   const saved = readCache(`avatar:${userId}`)?.data
@@ -339,7 +346,7 @@ export async function saveAvatar(file, oldPath = null) {
     await client.storage.from(AVATAR_BUCKET).remove([path]).catch(() => {})
     throw localError('failSavePhoto', error.message)
   }
-  if (oldPath) await client.storage.from(AVATAR_BUCKET).remove([oldPath]).catch(() => {})
+  if (isPrivateStoragePath(oldPath)) await client.storage.from(AVATAR_BUCKET).remove([oldPath]).catch(() => {})
   writeCache(`avatar:${userId}`, { path, url: await blobToDataUrl(file) })
   return path
 }
@@ -351,7 +358,7 @@ export async function removeAvatar(path) {
   const userId = await currentUserId()
   const { error } = await client.from('profiles').update({ avatar_path: null }).eq('id', userId)
   if (error) throw localError('failRemovePhoto', error.message)
-  if (path) await client.storage.from(AVATAR_BUCKET).remove([path]).catch(() => {})
+  if (isPrivateStoragePath(path)) await client.storage.from(AVATAR_BUCKET).remove([path]).catch(() => {})
   try {
     localStorage.removeItem(`${CACHE_PREFIX}avatar:${userId}`)
   } catch {
@@ -850,7 +857,7 @@ function signReport(reportId, attempt = 0) {
     })
 }
 
-// Checks report signatures; returns { [reportId]: 'valid' | 'unsigned' | 'tampered' }.
+// Checks report signatures; returns { [reportId]: 'valid' | 'unsigned' | 'unverifiable' | 'tampered' }.
 export async function verifyReports(ids) {
   const statuses = {}
   for (let start = 0; start < ids.length; start += 300) {
@@ -1115,6 +1122,7 @@ export async function withdrawIncidentReport(reportId) {
 }
 
 export async function getReportPhotoUrl(path) {
+  if (!isPrivateStoragePath(path)) throw localError('failLoadPhoto')
   const { data, error } = await requireClient().storage.from(PHOTO_BUCKET).createSignedUrl(path, 300)
 
   if (error) {
@@ -2137,7 +2145,7 @@ export async function getRescuerLocations() {
 const rescuerAvatarCache = new Map()
 
 export async function getRescuerAvatarUrl(avatarPath) {
-  if (!avatarPath) return null
+  if (!isPrivateStoragePath(avatarPath)) return null
   if (rescuerAvatarCache.has(avatarPath)) return rescuerAvatarCache.get(avatarPath)
   const { data: photo } = await requireClient().storage.from(AVATAR_BUCKET).download(avatarPath)
   const url = photo ? await blobToDataUrl(photo).catch(() => null) : null
@@ -2251,7 +2259,7 @@ async function uploadPriorityProof(userId, original) {
 }
 
 function removeProofs(paths) {
-  const list = paths.filter(Boolean)
+  const list = paths.filter((path) => isPrivateStoragePath(path, true))
   if (list.length) requireClient().storage.from(PROOF_BUCKET).remove(list).catch(() => {})
 }
 
@@ -2364,6 +2372,7 @@ export async function clearPriorityInformation() {
 
 // Short-lived link, for the household or an admin checking the proof.
 export async function getPriorityProofUrl(path) {
+  if (!isPrivateStoragePath(path, true)) throw localError('failOpenProof')
   const { data, error } = await requireClient().storage.from(PROOF_BUCKET).createSignedUrl(path, 300)
   if (error) throw localError('failOpenProof', error.message)
   return data.signedUrl

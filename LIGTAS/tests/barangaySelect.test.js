@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { BARANGAYS } from '../src/lib/centers.js'
+import { barangayKey } from '../src/lib/barangays.js'
 import {
   MUNICIPALITY_WIDE_AREA,
   barangaySummaryKey,
@@ -21,6 +22,15 @@ test('all 24 canonical barangays are selectable and preserved in order', () => {
   assert.deepEqual(selected, ['Bagbaguin', 'Tumana'])
   assert.equal(isAllBarangaysSelected(selected), false)
   assert.deepEqual(resolveAlertBarangaysPayload(selected), ['Bagbaguin', 'Tumana'])
+})
+
+test('localized barangay keys match prefixes, abbreviations and the historical name', () => {
+  assert.equal(barangayKey(' Brgy. Sta. Clara '), barangayKey('Santa Clara'))
+  assert.equal(barangayKey('Barangay Sta Cruz'), barangayKey('Santa Cruz'))
+  assert.equal(barangayKey('BRGY.Poblacion'), barangayKey('Poblacion'))
+  assert.equal(barangayKey('Barangay Sto. Tomas'), barangayKey('Tabing Bakod'))
+  assert.equal(barangayKey('Bagbaguin'), 'bagbaguin')
+  assert.equal(barangayKey(null), '')
 })
 
 test('selecting All barangays selects all 24 and returns whole-town payload null', () => {

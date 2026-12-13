@@ -131,6 +131,7 @@ const strings = {
     capBusy: 'Filling up',
     capCritical: 'Near capacity',
     noCenters: 'No evacuation centers have been added yet.',
+    noEligibleCenters: 'No evacuation centers meet the current requirements. Check All evacuation centers for details.',
     loadingCenters: 'Loading evacuation centers…',
 
     // Evacuation center details
@@ -407,7 +408,8 @@ const strings = {
     reportPaused: 'Your report was received and paused for review.',
     reportPausedNotice: 'Ordinary reporting on your account is paused until {date}. For emergencies, send an SOS.',
     reportReviewNotice: 'Your ordinary reports are currently held for administrator review. For emergencies, send an SOS.',
-    reportQueued: 'Your report is saved on this device and will be retried when LIGTAS reconnects. Photos are excluded from the saved copy.',
+    reportQueued: 'Your report is saved on this device and will be retried when LIGTAS reconnects.',
+    reportQueuedPhotoOmitted: 'Your photo was left out of the saved report.',
     queuedSent: 'Saved reports sent: {count}',
     queuedHeld: '{count} saved report(s) are more than 2 hours old and were not sent by themselves. Check My reports.',
     queuedStillWaiting: 'Still saved on this device. Check your connection and try again shortly.',
@@ -437,6 +439,7 @@ const strings = {
     sosSubmissionPending: 'LIGTAS has yet to confirm your SOS. You can retry this same request. Call MDRRMO Rescue now if you need immediate help.',
     sosSavedTitle: 'SOS saved on this device',
     sosSavedDevice: 'There is no new server confirmation yet. Open My reports to send the saved request when connected if help is still needed. Call MDRRMO Rescue for immediate help.',
+    sosSavedContactOmitted: 'The name and phone number for the person needing help were left out of the saved SOS.',
     sosSaveDevice: 'Save on this device',
     sosSaveDeviceHint: 'Saving keeps the entered location and notes on this device. The separate victim name and phone fields stay out of the saved report.',
     sosRateLimited: 'This request could not be submitted yet. Call MDRRMO Rescue now if you need help.',
@@ -1614,6 +1617,7 @@ const strings = {
     capBusy: 'Napupuno na',
     capCritical: 'Halos puno na',
     noCenters: 'Wala pang naidagdag na evacuation center.',
+    noEligibleCenters: 'Walang evacuation center na pasok sa kasalukuyang mga kailangan. Tingnan ang lahat ng evacuation center para sa detalye.',
     loadingCenters: 'Kinukuha ang mga evacuation center…',
 
     // Evacuation center details
@@ -1890,7 +1894,8 @@ const strings = {
     reportPaused: 'Natanggap ang ulat mo at pansamantalang inihinto para suriin.',
     reportPausedNotice: 'Pansamantalang nakahinto ang ordinaryong pag-uulat ng account mo hanggang {date}. Para sa emergency, magpadala ng SOS.',
     reportReviewNotice: 'Kasalukuyang sinusuri ng administrator ang mga ordinaryong ulat mo. Para sa emergency, magpadala ng SOS.',
-    reportQueued: 'Naka-save ang ulat sa device na ito at susubukang ipadala muli kapag nakakonekta na ang LIGTAS. Walang kasamang larawan ang naka-save na kopya.',
+    reportQueued: 'Naka-save ang ulat sa device na ito at susubukang ipadala muli kapag nakakonekta na ang LIGTAS.',
+    reportQueuedPhotoOmitted: 'Hindi isinama ang iyong larawan sa naka-save na ulat.',
     queuedSent: 'Naipadala ang mga naka-save na ulat: {count}',
     queuedHeld: '{count} naka-save na ulat ang mahigit 2 oras na at hindi kusang naipadala. Tingnan ang Aking mga ulat.',
     queuedStillWaiting: 'Naka-save pa rin ito sa device. Suriin ang koneksyon at subukan ulit mamaya.',
@@ -1920,6 +1925,7 @@ const strings = {
     sosSubmissionPending: 'Wala pang kumpirmasyon mula sa LIGTAS. Puwede mong subukang ipadala ulit ang parehong SOS. Tumawag sa MDRRMO Rescue kung kailangan agad ng tulong.',
     sosSavedTitle: 'Na-save ang SOS sa device na ito',
     sosSavedDevice: 'Wala pang bagong kumpirmasyon mula sa server. Kapag may koneksyon na at kailangan pa ng tulong, buksan ang Aking mga ulat para ipadala ito. Tumawag sa MDRRMO Rescue kung kailangan agad ng tulong.',
+    sosSavedContactOmitted: 'Hindi isinama sa naka-save na SOS ang pangalan at numero ng telepono ng taong nangangailangan ng tulong.',
     sosSaveDevice: 'I-save sa device na ito',
     sosSaveDeviceHint: 'Mananatili sa device na ito ang lokasyon at mga tala. Hindi isasama ang hiwalay na pangalan at numero ng taong nangangailangan ng tulong.',
     sosRateLimited: 'Hindi pa naipadala ang SOS na ito. Tumawag ngayon sa MDRRMO Rescue kung kailangan mo ng tulong.',

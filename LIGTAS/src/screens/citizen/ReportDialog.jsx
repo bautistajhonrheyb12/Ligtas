@@ -194,7 +194,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     event.currentTarget.value = ''
     if (!file) return
     if (!file.type.startsWith('image/') || file.size > MAX_PHOTO_BYTES) {
-      setError(t('photoTooLarge'))
+      setError(t(file.type.startsWith('image/') ? 'photoTooLarge' : 'photoNotImage'))
       return
     }
     setError('')
@@ -259,7 +259,7 @@ export function ReportDialog({ t, ownerId, hasPhone, onAddPhone, onClose, onDone
     const saveForLater = () => {
       try {
         queueReport(report, ownerId)
-        onDone('queued')
+        onDone('queued', Boolean(report.photoFile))
       } catch {
         setError(t('queueStorageFailed'))
       }

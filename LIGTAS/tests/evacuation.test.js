@@ -35,6 +35,12 @@ test('center availability distinguishes documented, estimated, unknown, full and
   assert.equal(centerAvailabilityKey(makeCenter('estimated', { capacity_status: 'estimated', capacity_max: 125 })), 'capAvailableEstimated')
 })
 
+test('a zero-capacity center is full without a fullness percentage', () => {
+  const load = centerLoad(makeCenter('zero-capacity', { capacity: 0, occupants: 0 }))
+  assert.equal(load.availability, 'full')
+  assert.equal(load.percent, null)
+})
+
 test('the nearest open center comes first; an unknown capacity or headcount does not rule it out', () => {
   const origin = [14.85, 120.99]
   const far = makeCenter('far', { latitude: 14.86 })

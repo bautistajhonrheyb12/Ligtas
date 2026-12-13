@@ -172,7 +172,8 @@ Deno.serve(async (req) => {
     // "Need help" is saved with every SOS; the family already hears about the SOS.
     if (row.status !== 'Safe') {
       const { count } = await admin.from('incident_reports').select('id', { count: 'exact', head: true })
-        .eq('reporter_id', personId).eq('report_type', 'SOS').gte('created_at', new Date(Date.now() - RECENT_MS).toISOString())
+        .eq('reporter_id', personId).eq('report_type', 'SOS').eq('request_mode', 'self')
+        .gte('created_at', new Date(Date.now() - RECENT_MS).toISOString())
       if (count) return
     }
     const { family, name } = await familyOf(personId)

@@ -8,14 +8,17 @@ const SIGNING_GRACE_MS = 10 * 60 * 1000
 // wait before trying again instead of calling it on every refresh.
 const RETRY_AFTER_MS = 5 * 60 * 1000
 
-// The fields the signature protects; a report is checked again when they change.
+// Recheck when a field protected by any supported signature version changes.
 const fingerprint = (report) => JSON.stringify([
-  report.report_type, report.location, report.notes, report.latitude, report.longitude,
-  report.photo_path, report.contact_name, report.contact_phone, report.created_at,
+  report.reporter_id, report.reporter_kind, report.report_type, report.report_type_other ?? null,
+  report.location, report.notes, report.latitude, report.longitude, report.photo_path,
+  report.contact_name, report.contact_phone, report.request_mode ?? null, report.victim_name ?? null,
+  report.victim_phone ?? null, report.people_affected ?? null, report.priority_needs ?? [],
+  report.guest_check ?? null, report.created_at,
 ])
 
 // Checks the signatures of the given reports with the report-integrity
-// function. Returns { [reportId]: 'valid' | 'unsigned' | 'tampered' }.
+// function. Returns { [reportId]: 'valid' | 'unsigned' | 'unverifiable' | 'tampered' }.
 export function useReportIntegrity(reports) {
   const [statuses, setStatuses] = useState({})
   const checkedRef = useRef(new Map())

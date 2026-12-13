@@ -50,7 +50,7 @@ export function centerLoad(center) {
   const { status, low, high } = centerCapacity(center)
   const occupancyRecorded = Boolean(center.occupancy_updated_at)
   if (status === 'unverified') return { status, level: 'unknown', availability: center.is_open ? 'unknown' : 'closed', occupancyRecorded, percent: null, spaceLow: null, spaceHigh: null }
-  const ratio = center.occupants / low
+  const ratio = low > 0 ? center.occupants / low : null
   const spaceLow = Math.max(low - center.occupants, 0)
   const spaceHigh = Math.max(high - center.occupants, 0)
   const availability = !center.is_open ? 'closed' : !spaceHigh ? 'full' : !occupancyRecorded ? 'unknown' : ratio >= 0.85 ? 'nearFull' : 'available'
@@ -59,7 +59,7 @@ export function centerLoad(center) {
     availability,
     occupancyRecorded,
     level: { closed: 'closed', full: 'critical', nearFull: 'busy', available: 'open', unknown: 'unknown' }[availability],
-    percent: Math.min(100, Math.round(ratio * 100)),
+    percent: ratio === null ? null : Math.min(100, Math.round(ratio * 100)),
     spaceLow,
     spaceHigh,
   }

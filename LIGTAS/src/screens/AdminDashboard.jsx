@@ -45,6 +45,7 @@ import {
   getStaffProfiles,
   reviewPriorityMember,
   onRealtimeRecovered,
+  subscribeToTable,
   subscribeToTables,
   updateIncidentReport,
 } from '../lib/supabase.js'

@@ -356,7 +356,7 @@ export function GuestSosDialog({ t, lang = 'en', enabled, livePosition, onClose,
           <input type="checkbox" checked={confirmed} onChange={(event) => { setConfirmed(event.currentTarget.checked); setFormError('') }} />
           <span>{t('guestConfirmText')}</span>
         </label>
-        <p class="guest-legal">{t('guestLegalBefore')} <a href={termsUrl}>{t('navTerms')}</a> · <a href={privacyUrl}>{t('navPrivacy')}</a></p>
+        <p class="guest-legal">{t('guestLegalBefore')} <a href={termsUrl} target="_blank" rel="noopener">{t('navTerms')}</a> · <a href={privacyUrl} target="_blank" rel="noopener">{t('navPrivacy')}</a></p>
 
         {session === 'failed' && <p class="form-error" role="alert">{t('guestSessionFailed')} {sessionError} <a href={`tel:${rescueHotline.number}`}><Icon name="phone" size={13} /> {rescueHotline.display}</a></p>}
         {formError && <p class="form-error" role="alert" key={formError}>{formError}</p>}

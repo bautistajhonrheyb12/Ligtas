@@ -11,6 +11,7 @@ import { useTheme } from '../lib/theme.js'
 import { privacyUrl, termsUrl } from '../lib/legal.js'
 import { AccountStanding } from './AccountStanding.jsx'
 import { translate } from '../lib/i18n.js'
+import { BARANGAYS } from '../lib/centers.js'
 
 // The profile: who is signed in, their photo (optional: initials by default),
 // details, password, notifications, language, installing the app, privacy and
@@ -84,7 +85,7 @@ const TEXT = {
     phoneHelp: 'Responders call this number about your reports and SOS.',
     phoneInvalid: 'Enter the 10 digits after +63, for example 917 123 4567',
     barangayLabel: 'Home barangay',
-    barangayPlaceholder: 'e.g. Poblacion',
+    barangayPlaceholder: 'Choose a barangay',
     barangayHelp: 'Alerts for this barangay reach you.',
     emailLabel: 'Email',
     emailHelp: 'Used to sign in. It cannot be changed here.',
@@ -169,7 +170,7 @@ const TEXT = {
     phoneHelp: 'Tatawagan ka ng mga rescuer sa numerong ito tungkol sa ulat at SOS mo.',
     phoneInvalid: 'Ilagay ang 10 numero pagkatapos ng +63, halimbawa 917 123 4567',
     barangayLabel: 'Barangay na tinitirhan',
-    barangayPlaceholder: 'hal. Poblacion',
+    barangayPlaceholder: 'Pumili ng barangay',
     barangayHelp: 'Dadating sa iyo ang mga alerto para sa barangay na ito.',
     emailLabel: 'Email',
     emailHelp: 'Ginagamit sa pag-sign in. Hindi ito mapapalitan dito.',
@@ -219,8 +220,10 @@ export function useAvatar(path) {
 }
 
 export function ProfileAvatar({ name, email, role = 'citizen', size = 'small', photo = null }) {
-  return <span class={`profile-avatar profile-avatar--${role} profile-avatar--${size}${photo ? ' has-photo' : ''}`} aria-hidden="true">
-    {photo ? <img src={photo} alt="" /> : initialsOf(name, email)}
+  const [failedPhoto, setFailedPhoto] = useState(null)
+  const showPhoto = photo && photo !== failedPhoto
+  return <span class={`profile-avatar profile-avatar--${role} profile-avatar--${size}${showPhoto ? ' has-photo' : ''}`} aria-hidden="true">
+    {showPhoto ? <img key={photo} src={photo} alt="" onError={() => setFailedPhoto(photo)} /> : initialsOf(name, email)}
   </span>
 }
 
@@ -253,7 +256,8 @@ function PersonalForm({ t, role, profile, email, onSaved }) {
   const isCitizen = role === 'citizen'
   const [name, setName] = useState(profile?.display_name ?? '')
   const [phone, setPhone] = useState(toStoredMobile(profile?.phone))
-  const [barangay, setBarangay] = useState(profile?.barangay ?? '')
+  const savedBarangay = profile?.barangay ?? ''
+  const [barangay, setBarangay] = useState(savedBarangay)
   const [state, setState] = useState('idle')
   const [error, setError] = useState('')
   const edited = (setter) => (value) => { setter(value); setState('idle'); setError('') }
@@ -292,7 +296,11 @@ function PersonalForm({ t, role, profile, email, onSaved }) {
     </label>}
     {isCitizen && <label>
       {t.barangayLabel}
-      <input name="barangay" autoComplete="address-level3" maxLength="80" value={barangay} placeholder={t.barangayPlaceholder} onInput={(event) => edited(setBarangay)(event.currentTarget.value)} />
+      <select name="barangay" autoComplete="address-level3" value={barangay} onChange={(event) => edited(setBarangay)(event.currentTarget.value)}>
+        <option value="">{t.barangayPlaceholder}</option>
+        {savedBarangay && !BARANGAYS.includes(savedBarangay) && <option value={savedBarangay}>{savedBarangay}</option>}
+        {BARANGAYS.map((name) => <option key={name} value={name}>{name}</option>)}
+      </select>
       <small>{t.barangayHelp}</small>
     </label>}
     <div class="profile-readonly">

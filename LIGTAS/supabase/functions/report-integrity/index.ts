@@ -13,11 +13,10 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-// Every field that never changes after a report is sent. Status, priority and
-// assignment change during the response, so they are not signed.
-// v2 covers the extended report and third-party/guest fields; v1 signatures are
-// still accepted for historical reports signed before v2 rollout.
-const SIGNED_COLUMNS = 'id, reporter_id, report_type, report_type_other, location, notes, latitude, longitude, photo_path, contact_name, contact_phone, request_mode, victim_name, victim_phone, people_affected, priority_needs, guest_check, created_at, status, integrity_sig'
+// Verification also reads the attribution and household fields signed by older versions.
+const SIGNED_COLUMNS = 'id, reporter_id, reporter_kind, report_type, report_type_other, location, notes, latitude, longitude, photo_path, contact_name, contact_phone, request_mode, victim_name, victim_phone, people_affected, priority_needs, guest_check, created_at, status, integrity_sig'
+// Legacy personal reports received a sorted set of these categories from the database.
+const LEGACY_HOUSEHOLD_NEEDS = ['bedridden', 'child', 'infant', 'mobility', 'pregnant', 'pwd', 'senior']
 // A report can only be signed shortly after it was sent (offline reports are
 // sent, then signed, as soon as the connection returns).
 const SIGN_WINDOW_MS = 10 * 60 * 1000
@@ -54,13 +53,24 @@ function canonicalV1(row: SignedRow) {
   ])
 }
 
-// Current v2 text covering third-party, Other type, people count, and guest check fields.
-function canonicalV2(row: SignedRow) {
+// Legacy v2 text covering the extended report and household fields.
+function canonicalV2(row: SignedRow, priorityNeeds = row.priority_needs ?? []) {
   return JSON.stringify([
     row.id, row.reporter_id, row.report_type, row.report_type_other ?? null, row.location, row.notes,
     row.latitude, row.longitude, row.photo_path, row.contact_name, row.contact_phone,
     row.request_mode ?? null, row.victim_name ?? null, row.victim_phone ?? null,
-    row.people_affected ?? null, row.priority_needs ?? [], row.guest_check ?? null, row.created_at,
+    row.people_affected ?? null, priorityNeeds, row.guest_check ?? null, row.created_at,
+  ])
+}
+
+// v3 covers the submitted report content. Household updates can change priority_needs,
+// and account deletion clears reporter_id.
+function canonicalV3(row: SignedRow) {
+  return JSON.stringify([
+    row.id, row.report_type, row.report_type_other ?? null, row.location, row.notes,
+    row.latitude, row.longitude, row.photo_path, row.contact_name, row.contact_phone,
+    row.request_mode ?? null, row.victim_name ?? null, row.victim_phone ?? null,
+    row.people_affected ?? null, row.guest_check ?? null, row.created_at,
   ])
 }
 
@@ -69,21 +79,35 @@ async function signText(key: CryptoKey, text: string) {
   return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-async function signRowV2(key: CryptoKey, row: SignedRow) {
-  return `v2:${await signText(key, canonicalV2(row))}`
-}
-
-async function expectedSig(key: CryptoKey, row: SignedRow) {
-  if (row.integrity_sig?.startsWith('v2:')) return signRowV2(key, row)
-  return signText(key, canonicalV1(row))
-}
-
 // Compares in constant time so the check does not leak how much matched.
 function sameText(a: string, b: string) {
   if (a.length !== b.length) return false
   let difference = 0
   for (let index = 0; index < a.length; index += 1) difference |= a.charCodeAt(index) ^ b.charCodeAt(index)
   return difference === 0
+}
+
+async function signatureStatus(key: CryptoKey, row: SignedRow) {
+  const signature = row.integrity_sig
+  if (!signature) return 'unsigned'
+  const separator = signature.indexOf(':')
+  const version = separator < 0 ? 'v1' : signature.slice(0, separator)
+  const digest = signature.slice(separator + 1)
+  if (version === 'v3') return sameText(await signText(key, canonicalV3(row)), digest) ? 'valid' : 'tampered'
+  if (version !== 'v1' && version !== 'v2') return 'tampered'
+  if (row.reporter_id === null) return 'unverifiable'
+  if (version === 'v1') return sameText(await signText(key, canonicalV1(row)), digest) ? 'valid' : 'tampered'
+  if (sameText(await signText(key, canonicalV2(row)), digest)) return 'valid'
+
+  // A personal report may have been signed before the household list changed.
+  // Check the bounded set of prior lists while verifying every other signed field.
+  if (row.request_mode === 'self' && row.reporter_kind !== 'guest') {
+    for (let subset = 0; subset < 2 ** LEGACY_HOUSEHOLD_NEEDS.length; subset += 1) {
+      const needs = LEGACY_HOUSEHOLD_NEEDS.filter((_, index) => (subset & (1 << index)) !== 0)
+      if (sameText(await signText(key, canonicalV2(row, needs)), digest)) return 'valid'
+    }
+  }
+  return 'tampered'
 }
 
 Deno.serve(async (req) => {
@@ -129,7 +153,7 @@ Deno.serve(async (req) => {
 
     const { error: updateError } = await admin
       .from('incident_reports')
-      .update({ integrity_sig: await signRowV2(key, row), integrity_signed_at: new Date().toISOString() })
+      .update({ integrity_sig: `v3:${await signText(key, canonicalV3(row))}`, integrity_signed_at: new Date().toISOString() })
       .eq('id', reportId)
       .is('integrity_sig', null)
     if (updateError) return json({ error: 'Could not save the signature.' }, 500)
@@ -150,7 +174,7 @@ Deno.serve(async (req) => {
 
     const statuses: Record<string, string> = {}
     for (const row of rows as SignedRow[]) {
-      statuses[row.id] = !row.integrity_sig ? 'unsigned' : sameText(await expectedSig(key, row), row.integrity_sig) ? 'valid' : 'tampered'
+      statuses[row.id] = await signatureStatus(key, row)
     }
     return json({ statuses })
   }

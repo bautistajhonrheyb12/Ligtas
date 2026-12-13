@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { DECLARED_NEEDS, HOUSEHOLD_TERMS_DATE, PRIORITY_ICONS, PROOF_ACCEPT, RELATIONSHIPS, ageOf, householdFormProblem, memberCategories } from '../../lib/priority.js'
+import { DECLARED_NEEDS, HOUSEHOLD_TERMS_DATE, PRIORITY_ICONS, PROOF_ACCEPT, RELATIONSHIPS, ageOf, householdFormProblem, isoOffset as isoDate, memberCategories } from '../../lib/priority.js'
 import { clearPriorityInformation, getPriorityProofUrl, givePriorityConsent, removePriorityMember, saveMyHousehold, savePriorityMember } from '../../lib/supabase.js'
 import { Icon, getCurrentPosition } from '../../lib/ui.jsx'
 import { ConfirmAction } from '../../components/ConfirmDialog.jsx'
@@ -12,7 +12,6 @@ import { FamilyCard } from './Family.jsx'
 // Residents declare it themselves: no proof is needed, and an administrator's
 // verification (optional) never decides whether anyone gets help.
 
-const isoDate = (offsetDays) => new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10)
 const formatDate = (value, lang) => new Date(`${value}T00:00:00`).toLocaleDateString(lang === 'tl' ? 'fil-PH' : [], { month: 'short', day: 'numeric', year: 'numeric' })
 
 // Consent given before the household change agreed to less sharing.

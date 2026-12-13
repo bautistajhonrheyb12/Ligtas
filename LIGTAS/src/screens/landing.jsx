@@ -25,7 +25,7 @@ export function Illustration({ type, t }) {
     <span class="map-ping map-ping--high" style={{ left: '67%', top: '34%' }} />
     <span class="map-ping map-ping--medium" style={{ left: '24%', top: '64%' }} />
     <span class="map-ping map-ping--info" style={{ left: '86%', top: '22%' }} />
-    <div class="flood-card"><strong>{t('artFloodWarning')}</strong><span>Brgy. Santa Maria · Tungkong Mangga Rd, Bulacan</span></div>
+    <div class="flood-card"><strong>{t('artFloodWarning')}</strong><span>Brgy. Poblacion · Santa Maria, Bulacan</span></div>
   </div>
   if (type === 'alerts') return <div class="alert-visual" aria-hidden="true">
     <div class="bell"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>

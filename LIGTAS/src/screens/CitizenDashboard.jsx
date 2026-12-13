@@ -152,6 +152,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const sheetWasDraggedRef = useRef(false)
 
   const [profile, setProfile] = useState(null)
+  const profileRef = useRef(profile)
+  profileRef.current = profile
   const [allAlerts, setAlerts] = useState([])
   // Only alerts that have not ended; an alert disappears at its end time.
   const alertClock = useAlertClock(allAlerts)
@@ -210,9 +212,20 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // The SOS form at once: #map/sos (public map), or "Send an SOS" on the
   // emergency screen (startSos). It still asks for confirmation.
   const [dialog, setDialog] = useState(() => (guest?.startSos || startSos ? 'sos' : null))
-  // #map/sos opens the SOS form once; a refresh then reopens the map (and the
-  // rescue being followed), not the form again.
-  useEffect(() => { if (guest?.startSos && window.location.hash === '#map/sos') window.history.replaceState(window.history.state, '', '#map') }, [])
+  const guestSosRoute = guest?.startSos && window.location.hash === '#map/sos'
+  useEffect(() => {
+    if (!isGuest) return
+    const tab = guest?.startTab ?? 'home'
+    setActiveTab(tab)
+    setSheetState(tab === 'home' ? 'collapsed' : 'full')
+    if (guestSosRoute) {
+      setDialog('sos')
+      // Consume the one-shot address so refreshing returns to the map.
+      window.history.replaceState(window.history.state, '', '#map')
+    } else if (!guest?.startSos) {
+      setDialog(null)
+    }
+  }, [isGuest, guest?.startTab, guest?.startSos, guestSosRoute])
   // The profile page and the part of it shown first ('main', 'personal'...).
   const [profileView, setProfileView] = useState(null)
   // The evacuation center being navigated to, if any.
@@ -487,9 +500,11 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     const unsubscribeTables = subscribeToTables({
       alerts: (change) => {
         if (change.eventType === 'INSERT') {
-          const urgent = change.new.severity === 'High'
-          pushToast(tr('newAlertToast', { title: change.new.title }), urgent ? 'urgent' : 'info')
-          playAlertChime(urgent)
+          if (alertMatchesArea(change.new, profileRef.current?.barangay)) {
+            const urgent = change.new.severity === 'High'
+            pushToast(tr('newAlertToast', { title: change.new.title }), urgent ? 'urgent' : 'info')
+            playAlertChime(urgent)
+          }
           reloadAlerts.now()
         } else {
           reloadAlerts()
@@ -552,7 +567,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     openCenters: openCenters.length,
     slots: openLoads.length ? openLoads.reduce((sum, load) => sum + load.spaceLow, 0) : null,
     slotsEstimated: openLoads.some((load) => load.status === 'estimated'),
-    sheltered: centers.reduce((sum, center) => sum + center.occupants, 0),
+    sheltered: centers.reduce((sum, center) => sum + (center.occupants ?? 0), 0),
     danger: points.filter((point) => point.point_type === 'Danger zone').length,
   }
   const knownHouseholdSize = priorityMembers.reduce((count, member) => count + Number(member.relationship !== 'self'), 1)
@@ -1042,6 +1057,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
             {centersLoading && <LoadingCards label={t('loadingCenters')} count={2} />}
             <LoadError title={t('centersLoadFailed')} error={centersLoadError} onRetry={retryCenters} text={t} />
             {!centersLoading && !centersLoadError && centers.length === 0 && <EmptyState icon="home">{t('noCenters')}</EmptyState>}
+            {!centersLoading && !centersLoadError && centers.length > 0 && nearestCenters.length === 0 && <EmptyState icon="home">{t('noEligibleCenters')}</EmptyState>}
             <div class="nearest-list">
               {nearestCenters.map((center) => {
                 const load = centerLoad(center)
@@ -1173,10 +1189,11 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
       onNavigate={(center) => { setDialog(null); setCentersFocus(null); navigateToCenter(center) }}
       onShowOnMap={(center) => { setDialog(null); setFocusTarget({ latitude: center.latitude, longitude: center.longitude }); setIsSheetExpanded(false) }}
     />}
-    {dialog === 'report' && <ReportDialog t={t} ownerId={myId} limit={reportLimitReached(myReports, queuedReports)} restriction={myRestriction} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onSos={() => setDialog('sos')} hasPhone={Boolean(profile?.phone)} onAddPhone={() => { setDialog(null); setProfileView('personal') }} onClose={() => setDialog(null)} onDone={(result) => {
+    {dialog === 'report' && <ReportDialog t={t} ownerId={myId} limit={reportLimitReached(myReports, queuedReports)} restriction={myRestriction} isSuspended={isSuspended} suspensionReason={suspensionReason} onOpenStanding={() => { setDialog(null); setProfileView('standing') }} onSuspended={reloadStanding} onSos={() => setDialog('sos')} hasPhone={Boolean(profile?.phone)} onAddPhone={() => { setDialog(null); setProfileView('personal') }} onClose={() => setDialog(null)} onDone={(result, photoOmitted) => {
       setDialog(null)
       setQueuedReports(getQueuedReports(myId))
-      pushToast(t(result === 'queued' ? 'reportQueued' : result === 'paused' ? 'reportPaused' : 'reportSent'), result === 'sent' ? 'success' : 'info')
+      const message = result === 'queued' ? t('reportQueued') : result === 'paused' ? t('reportPaused') : t('reportSent')
+      pushToast(photoOmitted ? `${message} ${t('reportQueuedPhotoOmitted')}` : message, result === 'sent' ? 'success' : 'info')
       if (result !== 'queued') loadMyReports()
     }} />}
     {navTarget && <NavigationView
