@@ -16,6 +16,14 @@ const WAIT_KEY = 'ligtas-confirm-resend'
 const isEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 const isRateLimit = (error) => error?.status === 429 || /rate limit|security purposes|too many/i.test(error?.message ?? '')
 
+export function clearConfirmResendWaits() {
+  try {
+    localStorage.removeItem(WAIT_KEY)
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
 function readWaits() {
   try {
     return JSON.parse(localStorage.getItem(WAIT_KEY)) ?? {}

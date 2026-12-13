@@ -67,6 +67,7 @@ const draftFrom = (member) => ({
   details: member?.details ?? '',
   proofFile: null,
   oldProofPath: member?.proof_path ?? null,
+  removedOldProofPath: null,
   // A supporting document is preferred; a photo of the person is the
   // alternative (a child's photo needs a parent's or guardian's consent).
   proofKind: member?.proof_kind ?? 'document',
@@ -104,14 +105,19 @@ function MemberForm({ t, member, onSaved, onCancel }) {
 
   const save = async (event) => {
     event.preventDefault()
-    const problem = householdFormProblem(draft, t) || evidenceProblem()
+    const cleanDraft = {
+      ...draft,
+      birthDate: draft.useYear ? '' : draft.birthDate,
+      birthYear: draft.useYear ? draft.birthYear : '',
+    }
+    const problem = householdFormProblem(cleanDraft, t) || evidenceProblem()
     if (problem) {
       setError(problem)
       return
     }
     setIsSaving(true)
     try {
-      onSaved(await savePriorityMember({ ...draft, birthDate: draft.useYear ? '' : draft.birthDate, birthYear: draft.useYear ? draft.birthYear : '' }))
+      onSaved(await savePriorityMember(cleanDraft))
     } catch (saveError) {
       setError(saveError.message)
       setIsSaving(false)
@@ -192,7 +198,20 @@ function MemberForm({ t, member, onSaved, onCancel }) {
         <Icon name={draft.proofFile ? 'check' : 'camera'} size={18} />
         <span>{draft.proofFile ? draft.proofFile.name : draft.oldProofPath ? t('priorityProofReplace') : t('priorityProofChoose')}</span>
       </label>
+      {(draft.proofFile || draft.oldProofPath) && <button
+        type="button"
+        class="hh-inline-link"
+        onClick={() => setDraft((current) => ({
+          ...current,
+          proofFile: null,
+          removedOldProofPath: current.proofFile ? current.removedOldProofPath : (current.oldProofPath ?? current.removedOldProofPath),
+          oldProofPath: current.proofFile ? current.oldProofPath : null,
+          proofKind: current.proofFile ? current.proofKind : 'document',
+          guardianConsent: current.proofFile ? current.guardianConsent : false,
+        }))}
+      >{t('hhProofRemove')}</button>}
       {!draft.proofFile && draft.oldProofPath && <small>{t('priorityProofKeep')}</small>}
+      {!draft.proofFile && !draft.oldProofPath && draft.removedOldProofPath && <small>{t('hhProofRemoved')}</small>}
     </details>
 
     {error && <p class="form-error" role="alert" key={error}>{error}</p>}

@@ -86,10 +86,23 @@ export function splitPriority(report) {
 // (before the household migration) one per category listed.
 export const priorityPeopleOf = (report) => report.priority_people ?? report.priority_needs?.length ?? 0
 
+const isoOffset = (days) => {
+  const date = new Date()
+  date.setDate(date.getDate() + days)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
 // The form's checks, the same as the database's, so people see them before sending.
 export function householdFormProblem(draft, t) {
   if (draft.fullName.trim().length < 2) return t('priorityErrName')
-  if (draft.birthDate && new Date(`${draft.birthDate}T00:00:00`) > new Date()) return t('hhErrBirthDate')
-  if (draft.birthYear && (Number(draft.birthYear) > new Date().getFullYear() || Number(draft.birthYear) < 1900)) return t('priorityErrBirthYear')
+  if (draft.useYear) {
+    if (draft.birthYear && (Number(draft.birthYear) > new Date().getFullYear() || Number(draft.birthYear) < 1900)) return t('priorityErrBirthYear')
+  } else if (draft.birthDate) {
+    if (draft.birthDate > isoOffset(0)) return t('hhErrBirthDate')
+    if (draft.birthDate < '1900-01-01') return t('hhErrBirthDateRange')
+  }
+  if (draft.needs?.includes('pregnant') && draft.dueDate && (draft.dueDate < isoOffset(-30) || draft.dueDate > isoOffset(300))) {
+    return t('hhErrDueDate')
+  }
   return ''
 }

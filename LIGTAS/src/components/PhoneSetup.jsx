@@ -144,6 +144,8 @@ export function NotificationSettings({ role, lang = 'en' }) {
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState({ text: '', isError: false })
   const [testWait, setTestWait] = useState(false)
+  const testTimerRef = useRef(null)
+  useEffect(() => () => clearTimeout(testTimerRef.current), [])
 
   const run = async (name, action) => {
     setBusy(name)
@@ -160,7 +162,8 @@ export function NotificationSettings({ role, lang = 'en' }) {
     const sent = await sendTestPush()
     setNote({ text: sent > 0 ? t.testSent : t.testNone, isError: sent === 0 })
     setTestWait(true)
-    setTimeout(() => setTestWait(false), 60000)
+    clearTimeout(testTimerRef.current)
+    testTimerRef.current = setTimeout(() => setTestWait(false), 60000)
   })
 
   const status = push.status

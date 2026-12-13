@@ -72,7 +72,7 @@ export function useSosLiveShare({ reports, position, isOnline }) {
         else setStopped((current) => [...current, active.id])
       })
       .finally(() => { state.busy = false })
-  })
+  }, [active?.id, position?.latitude, position?.longitude, position?.accuracy, isOnline, tick])
 
   const stop = () => {
     if (!active) return

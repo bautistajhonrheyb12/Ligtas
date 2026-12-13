@@ -9,11 +9,12 @@ export const LIVE_FRESH_MS = 2 * 60 * 1000
 
 export function callLocation(report) {
   if (report.live_latitude != null && report.live_longitude != null) {
+    const fresh = Boolean(report.live_updated_at) && Date.now() - new Date(report.live_updated_at).getTime() < LIVE_FRESH_MS
     return {
       latitude: report.live_latitude,
       longitude: report.live_longitude,
       accuracy: report.live_accuracy ?? null,
-      isLive: true,
+      isLive: fresh,
       updatedAt: report.live_updated_at,
     }
   }

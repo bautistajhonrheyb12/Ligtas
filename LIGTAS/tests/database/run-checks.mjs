@@ -4019,6 +4019,83 @@ if (process.env.ONLY !== 'old') {
   const missing = expectedIndexes.filter((name) => !found.includes(name))
   check('all 17 Phase 7 operational/RLS indexes exist', missing.length === 0, JSON.stringify({ missing }))
 }
+// #35 Audit Phase 8 (AUD-36, AUD-40, AUD-41, AUD-48, AUD-56).
+{
+  startSection('Audit Phase 8')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);
+    delete from public.incident_reports; delete from public.priority_members; delete from storage.objects; delete from public.map_points; delete from public.household_evacuations;`)
+  const p8user = '90909090-0000-4000-8000-0000000000c1'
+  ids.p8cit = p8user
+  await db.exec(`reset role;
+    insert into auth.users (id, raw_user_meta_data, is_anonymous) values ('${p8user}', '{"display_name":"Phase 8 Citizen","barangay":"Poblacion"}', false);
+    insert into auth.sessions (id, user_id) values ('${sessionOf('p8cit')}', '${p8user}');`)
+
+  // 1. AUD-36: priority_members_evidence uses Asia/Manila year for child photo consent.
+  const manilaYear = (await one(`select extract(year from (now() at time zone 'Asia/Manila'))::integer as y`)).y
+  const p8Photo = `${ids.p8cit}/eeeeeeee-0000-4000-8000-000000000001.jpg`
+  await expectOk('p8 citizen gives priority consent', 'p8cit', `select public.give_priority_consent()`)
+  await expectOk('p8 citizen uploads proof image', 'p8cit', `insert into storage.objects (bucket_id, name) values ('priority-proofs', $1)`, [p8Photo])
+  await expectError('minor photo (age 17 Manila) without guardian_consent fails', 'p8cit',
+    `insert into public.priority_members (full_name, birth_year, proof_path, proof_kind, guardian_consent)
+     values ('Minor Photo', $1, $2, 'photo', false)`, [manilaYear - 17, p8Photo])
+  await expectOk('adult photo (age 18 Manila) without guardian_consent succeeds', 'p8cit',
+    `insert into public.priority_members (full_name, birth_year, proof_path, proof_kind, guardian_consent)
+     values ('Adult Photo', $1, $2, 'photo', false)`, [manilaYear - 18, p8Photo])
+
+  // 2. AUD-40: Deleting auth user preserves incident_reports & compliance audit logs with NULL FK.
+  const p8Rep = (await expectOk('p8 citizen creates report', 'p8cit',
+    `insert into public.incident_reports (reporter_id, report_type, location, notes, status, priority)
+     values (auth.uid(), 'Flooding', 'Poblacion', 'Knee deep', 'Pending', 'Normal') returning id`)).rows[0].id
+  await db.exec(`reset role;
+    insert into public.account_audit (user_id, action, detail) values ('${p8user}', 'violation_confirmed', 'Test audit');
+    insert into public.household_access_log (viewer_role, context, owner_id) values ('admin', 'admin_list', '${p8user}');
+    insert into public.priority_review_log (owner_id, decision, note) values ('${p8user}', 'verified', 'Checked');`)
+  await db.exec(`reset role; delete from auth.users where id = '${p8user}';`)
+  const repAfterDel = await one(`select id, reporter_id from public.incident_reports where id = '${p8Rep}'`)
+  const auditAfterDel = await one(`select count(*)::int as n, count(user_id)::int as non_null from public.account_audit where detail = 'Test audit'`)
+  const accessAfterDel = await one(`select count(*)::int as n, count(owner_id)::int as non_null from public.household_access_log where owner_id is null and context = 'admin_list'`)
+  const revAfterDel = await one(`select count(*)::int as n, count(owner_id)::int as non_null from public.priority_review_log where note = 'Checked'`)
+  check('deleting user preserves incident_reports and compliance logs with NULL FK',
+    Boolean(repAfterDel?.id) && repAfterDel.reporter_id === null
+      && auditAfterDel.n === 1 && auditAfterDel.non_null === 0
+      && accessAfterDel.n >= 1 && revAfterDel.n === 1 && revAfterDel.non_null === 0,
+    JSON.stringify({ repAfterDel, auditAfterDel, accessAfterDel, revAfterDel }))
+
+  // 3. AUD-41: pin move resets 'confirmed' to 'unconfirmed', and outside Santa Maria coords fail for centers & map_points.
+  const center = await one(`select id from public.evacuation_centers where name = 'Covered Court' and barangay = 'Bulac'`)
+  await expectOk('admin pins & confirms center inside Santa Maria', 'admin',
+    `update public.evacuation_centers set latitude = 14.8186, longitude = 120.9572, location_status = 'confirmed' where id = $1`, [center.id])
+  const moved = await expectOk('moving confirmed center pin resets status to unconfirmed', 'admin',
+    `update public.evacuation_centers set latitude = 14.8200, longitude = 120.9580, location_status = 'confirmed' where id = $1 returning location_status`, [center.id])
+  check('confirmed pin move becomes unconfirmed automatically', moved.rows[0].location_status === 'unconfirmed', JSON.stringify(moved.rows[0]))
+  await expectError('evacuation center outside Santa Maria rejected', 'admin',
+    `update public.evacuation_centers set latitude = 14.5995, longitude = 120.9842 where id = $1`, [center.id])
+  await expectError('map_point outside Santa Maria rejected', 'admin',
+    `insert into public.map_points (name, point_type, severity, latitude, longitude) values ('Manila Spot', 'Danger zone', 'High', 14.5995, 120.9842)`)
+  await expectOk('map_point inside Santa Maria allowed', 'admin',
+    `insert into public.map_points (name, point_type, severity, latitude, longitude) values ('Poblacion Spot', 'Danger zone', 'High', 14.8186, 120.9572)`)
+
+  // 4. AUD-48: v2 integrity signature format accepted.
+  const sigRow = await one(`update public.incident_reports set integrity_sig = 'v2:' || repeat('a', 64) where id = '${p8Rep}' returning integrity_sig`)
+  check('v2 integrity_sig prefix accepted by check constraint', sigRow?.integrity_sig === `v2:${'a'.repeat(64)}`)
+
+  // 5. AUD-56: admin evacuation_household view logged + third-party submit_citizen_sos priority_list persisted.
+  await expectOk('c1 gives priority consent', 'c1', `select public.give_priority_consent()`)
+  await expectOk('c1 declares a household member', 'c1',
+    `insert into public.priority_members (full_name, birth_year) values ('Lolo P8', $1)`, [manilaYear - 70])
+  const caseId = (await expectOk('admin starts evacuation case', 'admin',
+    `select public.start_household_evacuation($1, null, null, 'Near hall', false, 'Check') as id`, [ids.c1])).rows[0].id
+  await expectOk('admin views evacuation_household', 'admin', `select public.evacuation_household($1)`, [caseId])
+  const adminLog = await one(`select count(*)::int as n from public.household_access_log where owner_id = '${ids.c1}' and context = 'admin_evacuation'`)
+  check('admin evacuation_household read is logged as admin_evacuation', adminLog.n === 1, JSON.stringify(adminLog))
+
+  const p8sos = (await expectOk('citizen sends third-party SOS with priority_list', 'c1',
+    `select public.submit_citizen_sos('80808080-1111-4000-8000-000000000001', auth.uid(), 'other', 'Poblacion Market', 'Senior with wheelchair', null, null, null, null, 'Lolo Jose', '09171234567', 1, null, array['pwd', 'senior']) as r`)).rows[0].r
+  const p8sosRow = await one(`select priority_needs, request_mode from public.incident_reports where id = '${p8sos.id}'`)
+  check('third-party submit_citizen_sos persists priority_needs',
+    p8sosRow.request_mode === 'other' && JSON.stringify(p8sosRow.priority_needs) === JSON.stringify(['pwd', 'senior']),
+    JSON.stringify(p8sosRow))
+}
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)
 const total = sections.reduce((sum, s) => sum + s.ok, 0)

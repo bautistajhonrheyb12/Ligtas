@@ -1,0 +1,23 @@
+# Edge Function deployment configuration for LIGTAS (AUD-49).
+# Every LIGTAS Edge Function performs its own authorization inside Deno.serve
+# (caller JWT / role checks, single-use worker tickets, or Twilio signature
+# verification), so the Supabase gateway JWT pre-check must remain disabled so
+# both legacy JWT tokens and ES256 / sb_publishable_ callers behave uniformly.
+
+[functions.create-rescuer]
+verify_jwt = false
+
+[functions.drill-sms]
+verify_jwt = false
+
+[functions.guest-check]
+verify_jwt = false
+
+[functions.report-integrity]
+verify_jwt = false
+
+[functions.send-push]
+verify_jwt = false
+
+[functions.send-sms]
+verify_jwt = false

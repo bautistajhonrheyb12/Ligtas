@@ -104,6 +104,11 @@ function setState(next) {
   listeners.forEach((listener) => listener(state))
 }
 
+export function resetPushState() {
+  checked = false
+  setState({ status: quickStatus(), error: '' })
+}
+
 // 'unsupported', 'install-first' (iPhone not added to the Home Screen),
 // 'blocked' (the person refused permission), 'off' or 'on'.
 export async function refreshPush() {
@@ -200,14 +205,17 @@ export function usePush() {
     // again when it does, and whenever the person comes back to the app.
     const onVisible = () => { if (document.visibilityState === 'visible') refreshPush() }
     document.addEventListener('visibilitychange', onVisible)
+    let alive = true
     let permission = null
     navigator.permissions?.query({ name: 'notifications' })
       .then((status) => {
+        if (!alive) return
         permission = status
         status.addEventListener('change', refreshPush)
       })
       .catch(() => {})
     return () => {
+      alive = false
       listeners.delete(setCurrent)
       document.removeEventListener('visibilitychange', onVisible)
       permission?.removeEventListener('change', refreshPush)

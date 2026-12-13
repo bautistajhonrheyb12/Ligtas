@@ -63,3 +63,32 @@ test('the panel always carries the notice and escapes record text', () => {
   assert.match(html, /&lt;b&gt;on a house&lt;\/b&gt;/)
   assert.match(html, /href="https:\/\/example.com\/a" target="_blank" rel="noreferrer noopener"/)
 })
+
+test('source links allow https:// only and render unsafe schemes as plain text (AUD-55)', () => {
+  const badSites = [{
+    code: 'SM-LOC-999',
+    name: 'Test Spot',
+    barangay: 'Poblacion',
+    latitude: 14.8186,
+    longitude: 120.9572,
+    precision: 'exact',
+    incidents: [{
+      code: 'SM-INC-999',
+      hazard_types: ['Flood'],
+      incident_date: '2026-01-01',
+      verification: 'verified',
+      description: 'Water rose.',
+      sources: [
+        { outlet: 'BadOutlet', title: 'Bad', url: 'javascript:alert(1)' },
+        { outlet: 'PlainHttp', title: 'Plain', url: 'http://example.com' },
+        { outlet: 'SafeHttps', title: 'Good', url: 'https://example.org/report' },
+      ],
+    }],
+  }]
+  const [pin] = groupByPoint(badSites)
+  const html = historyPopupHtml(pin, { t })
+  assert.doesNotMatch(html, /javascript:alert/)
+  assert.doesNotMatch(html, /href="http:\/\/example\.com"/)
+  assert.match(html, /BadOutlet, PlainHttp/)
+  assert.match(html, /href="https:\/\/example\.org\/report"/)
+})

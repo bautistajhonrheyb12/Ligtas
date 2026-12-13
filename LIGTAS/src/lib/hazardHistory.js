@@ -99,7 +99,7 @@ export function historyPopupHtml(pin, { t, lang = 'en' }) {
         incident.road_status && `${t('historyRoad')}: ${incident.road_status}`,
       ].filter(Boolean).map((line) => `<small>${escape(line)}</small>`).join('')
       const verification = incident.verification === 'verified' ? t('historyVerified') : t('historyPartial')
-      const sources = (incident.sources ?? []).map((source) => source.url
+      const sources = (incident.sources ?? []).map((source) => typeof source.url === 'string' && /^https:\/\//i.test(source.url)
         ? `<a href="${escape(source.url)}" target="_blank" rel="noreferrer noopener">${escape(source.outlet || source.title)}</a>`
         : escape(source.outlet || source.title)).join(', ')
       return `<li><b>${escape(incidentDateText(incident, { t, lang }))}</b> · ${escape((incident.hazard_types ?? []).map((type) => typeLabel(t, type)).join(', '))}

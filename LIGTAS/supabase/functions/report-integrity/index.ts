@@ -15,7 +15,9 @@ const corsHeaders = {
 
 // Every field that never changes after a report is sent. Status, priority and
 // assignment change during the response, so they are not signed.
-const SIGNED_COLUMNS = 'id, reporter_id, report_type, location, notes, latitude, longitude, photo_path, contact_name, contact_phone, created_at, status, integrity_sig'
+// v2 covers the extended report and third-party/guest fields; v1 signatures are
+// still accepted for historical reports signed before v2 rollout.
+const SIGNED_COLUMNS = 'id, reporter_id, report_type, report_type_other, location, notes, latitude, longitude, photo_path, contact_name, contact_phone, request_mode, victim_name, victim_phone, people_affected, priority_needs, guest_check, created_at, status, integrity_sig'
 // A report can only be signed shortly after it was sent (offline reports are
 // sent, then signed, as soon as the connection returns).
 const SIGN_WINDOW_MS = 10 * 60 * 1000
@@ -42,19 +44,38 @@ function json(body: unknown, status = 200) {
   })
 }
 
-type SignedRow = Record<string, unknown> & { id: string; reporter_id: string; created_at: string; integrity_sig: string | null }
+type SignedRow = Record<string, unknown> & { id: string; reporter_id: string | null; created_at: string; integrity_sig: string | null }
 
-// The signed text: the protected fields in a fixed order.
-function canonical(row: SignedRow) {
+// Legacy v1 text (first 11 immutable fields) kept for verifying older rows.
+function canonicalV1(row: SignedRow) {
   return JSON.stringify([
     row.id, row.reporter_id, row.report_type, row.location, row.notes, row.latitude, row.longitude,
     row.photo_path, row.contact_name, row.contact_phone, row.created_at,
   ])
 }
 
-async function signRow(key: CryptoKey, row: SignedRow) {
-  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(canonical(row)))
+// Current v2 text covering third-party, Other type, people count, and guest check fields.
+function canonicalV2(row: SignedRow) {
+  return JSON.stringify([
+    row.id, row.reporter_id, row.report_type, row.report_type_other ?? null, row.location, row.notes,
+    row.latitude, row.longitude, row.photo_path, row.contact_name, row.contact_phone,
+    row.request_mode ?? null, row.victim_name ?? null, row.victim_phone ?? null,
+    row.people_affected ?? null, row.priority_needs ?? [], row.guest_check ?? null, row.created_at,
+  ])
+}
+
+async function signText(key: CryptoKey, text: string) {
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text))
   return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+async function signRowV2(key: CryptoKey, row: SignedRow) {
+  return `v2:${await signText(key, canonicalV2(row))}`
+}
+
+async function expectedSig(key: CryptoKey, row: SignedRow) {
+  if (row.integrity_sig?.startsWith('v2:')) return signRowV2(key, row)
+  return signText(key, canonicalV1(row))
 }
 
 // Compares in constant time so the check does not leak how much matched.
@@ -108,7 +129,7 @@ Deno.serve(async (req) => {
 
     const { error: updateError } = await admin
       .from('incident_reports')
-      .update({ integrity_sig: await signRow(key, row), integrity_signed_at: new Date().toISOString() })
+      .update({ integrity_sig: await signRowV2(key, row), integrity_signed_at: new Date().toISOString() })
       .eq('id', reportId)
       .is('integrity_sig', null)
     if (updateError) return json({ error: 'Could not save the signature.' }, 500)
@@ -129,7 +150,7 @@ Deno.serve(async (req) => {
 
     const statuses: Record<string, string> = {}
     for (const row of rows as SignedRow[]) {
-      statuses[row.id] = !row.integrity_sig ? 'unsigned' : sameText(await signRow(key, row), row.integrity_sig) ? 'valid' : 'tampered'
+      statuses[row.id] = !row.integrity_sig ? 'unsigned' : sameText(await expectedSig(key, row), row.integrity_sig) ? 'valid' : 'tampered'
     }
     return json({ statuses })
   }

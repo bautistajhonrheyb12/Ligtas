@@ -246,7 +246,7 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     .catch((error) => setAlertsError(error))
     .finally(() => setAlertsLoading(false))
   const loadPoints = () => getMapPoints().then(setPoints).catch((error) => showNotice(error.message, true))
-  const loadCenters = () => getEvacuationCenters()
+  const loadCenters = () => getEvacuationCenters({ includeAdmin: true })
     .then((data) => { setCenters(data); setCentersLoadError(null) })
     .catch((error) => setCentersLoadError(error))
     .finally(() => setCentersLoading(false))

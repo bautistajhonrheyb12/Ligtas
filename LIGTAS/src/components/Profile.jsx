@@ -90,6 +90,7 @@ const TEXT = {
     emailHelp: 'Used to sign in. It cannot be changed here.',
     save: 'Save changes',
     saved: 'Saved',
+    loadFirst: 'Could not load your current profile details. Reload and try again.',
     offline: 'You are offline. Connect to the internet to save changes.',
     currentPassword: 'Current password',
     enterCurrent: 'Enter your current password.',
@@ -174,6 +175,7 @@ const TEXT = {
     emailHelp: 'Ginagamit sa pag-sign in. Hindi ito mapapalitan dito.',
     save: 'I-save',
     saved: 'Nai-save',
+    loadFirst: 'Hindi ma-load ang kasalukuyang detalye ng profile mo. I-reload at subukan muli.',
     offline: 'Offline ka. Kumonekta sa internet para ma-save ang mga pagbabago.',
     currentPassword: 'Kasalukuyang password',
     enterCurrent: 'Ilagay ang kasalukuyang password mo.',
@@ -262,6 +264,7 @@ function PersonalForm({ t, role, profile, email, onSaved }) {
     if (name.trim().length < 2) return setError(t.nameShort)
     if (isCitizen && phone && !isValidMobile(phone)) return setError(t.phoneInvalid)
     if (isOffline()) return setError(t.offline)
+    if (!isCitizen && !profile) return setError(t.loadFirst)
     setState('saving')
     // Staff only edit their name; the rest is saved as it was.
     const details = isCitizen

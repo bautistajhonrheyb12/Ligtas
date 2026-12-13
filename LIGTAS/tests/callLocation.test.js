@@ -34,3 +34,15 @@ test('a landmark-only correction without a pin keeps the original text available
   assert.equal(placed.sentLocation, 'Purok 2')
   assert.deepEqual(placeReport(placed), placed)
 })
+
+test('stale live_updated_at marks isLive false while keeping last-known coordinates (AUD-55)', () => {
+  const stale = {
+    ...sent,
+    live_latitude: 14.82,
+    live_longitude: 120.97,
+    live_updated_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+  }
+  const loc = callLocation(stale)
+  assert.equal(loc.latitude, 14.82)
+  assert.equal(loc.isLive, false)
+})

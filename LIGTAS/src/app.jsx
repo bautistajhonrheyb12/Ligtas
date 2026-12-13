@@ -21,6 +21,8 @@ import { rescueHotline } from './lib/hotlines.js'
 import { Icon, Logo } from './lib/ui.jsx'
 import { useLanguage } from './lib/i18n.js'
 import { LEGAL_VERSION, privacyUrl, termsUrl } from './lib/legal.js'
+import { resetPushState } from './lib/push.js'
+import { clearConfirmResendWaits } from './components/EmailCheck.jsx'
 import { TermsGate } from './components/TermsGate.jsx'
 import { setOfflineAudience } from './components/OfflineNotice.jsx'
 import { InstallButton } from './components/PhoneSetup.jsx'
@@ -196,8 +198,8 @@ export function App() {
   const [confirmedNotice, setConfirmedNotice] = useState(cameFromConfirmLink)
   // True until the saved session is checked, so signed-in people never see the landing page flash.
   const [isRestoring, setIsRestoring] = useState(Boolean(supabase))
-  // Reset links land here with type=recovery in the address; Supabase removes it once read.
-  const [isRecoveringPassword, setIsRecoveringPassword] = useState(() => /type=recovery/.test(window.location.hash))
+  // Reset links land here with type=recovery in the hash (or query); Supabase removes it once read.
+  const [isRecoveringPassword, setIsRecoveringPassword] = useState(() => /(?:^|[#?&])type=recovery(?:&|$)/.test(`${window.location.hash}&${window.location.search.replace(/^\?/, '')}`))
   // 'enroll' or 'challenge' while an admin still has to pass two-step sign-in.
   const [twoStep, setTwoStep] = useState(null)
   useEffect(() => { if (userRole && userRole !== 'citizen') setIsStaffAccess(true) }, [userRole])
@@ -348,6 +350,8 @@ export function App() {
       setShowAuth(true)
       return false
     }
+    resetPushState()
+    clearConfirmResendWaits()
     setAuthMessage(null)
     return true
   }

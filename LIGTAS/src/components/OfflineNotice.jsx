@@ -183,7 +183,7 @@ export function OfflineNotice() {
       observer.disconnect()
       root.style.removeProperty('--offline-notice-space')
     }
-  })
+  }, [problem, backOnline, folded, who, chipsInHeader])
 
   if (!problem) {
     if (!backOnline) return null

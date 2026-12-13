@@ -709,6 +709,7 @@ export function playAlertChime(urgent = false) {
   try {
     navigator.vibrate?.(urgent ? [300, 120, 300, 120, 300] : [200])
     audioContext ??= new (window.AudioContext || window.webkitAudioContext)()
+    if (audioContext.state === 'suspended') audioContext.resume().catch(() => {})
     const notes = urgent ? [880, 660, 880, 660] : [660, 880]
     notes.forEach((frequency, index) => {
       const oscillator = audioContext.createOscillator()
@@ -755,7 +756,7 @@ export function downloadCsv(filename, rows) {
     // as a formula, so those are prefixed with ' to keep them as plain text.
     // Plain numbers such as +639171234567 are safe and left as they are.
     if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text) && !/^[+-]?\d[\d .]*$/.test(text)) text = `'${text}`
-    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
   }
   const csv = rows.map((row) => row.map(escape).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' }))
@@ -763,5 +764,5 @@ export function downloadCsv(filename, rows) {
   document.body.append(link)
   link.click()
   link.remove()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

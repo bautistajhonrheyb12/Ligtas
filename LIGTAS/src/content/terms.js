@@ -96,7 +96,7 @@ export const terms = {
           'After a review, an administrator may suspend an account that keeps sending false reports.',
         ] },
         { p: 'Administrators may adjust these numbers. You can see your standing, with each reason, and appeal in Profile → Account standing; an administrator replies there. Every decision is recorded.' },
-        { callout: '**SOS always works.** No restriction ever blocks or hides an SOS.', tone: 'info' },
+        { callout: '**SOS works under warnings and report pauses.** Warnings and temporary pauses on ordinary reports never block an SOS. If an account is suspended by an administrator, in-app SOS submissions are blocked until the suspension is lifted; call MDRRMO Rescue or 911 directly in an emergency, or appeal in Profile → Account standing.', tone: 'info' },
       ] },
       { id: 'priority', title: 'Priority rescue', blocks: [
         { list: [
@@ -262,7 +262,7 @@ export const terms = {
           'Matapos suriin, maaaring suspindihin ng administrator ang account na patuloy na nagpapadala ng pekeng ulat.',
         ] },
         { p: 'Maaaring baguhin ng mga administrator ang mga bilang na ito. Makikita mo ang katayuan mo, kasama ang bawat dahilan, at makakapag-apela ka sa Profile → Katayuan ng account; doon sasagot ang administrator. Itinatala ang bawat desisyon.' },
-        { callout: '**Laging gumagana ang SOS.** Walang paghihigpit na humaharang o nagtatago ng SOS.', tone: 'info' },
+        { callout: '**Gumagana ang SOS sa mga babala at paghinto ng ordinaryong ulat.** Hindi hinaharang ng babala o pansamantalang paghinto ng mga ordinaryong ulat ang SOS. Kung nasuspinde ng administrator ang account, hindi makakapagpadala ng SOS sa app hanggang maalis ang suspensiyon; tumawag direkta sa MDRRMO Rescue o 911 kung may emergency, o mag-apela sa Profile → Katayuan ng account.', tone: 'info' },
       ] },
       { id: 'priority', title: 'Priority rescue', blocks: [
         { list: [

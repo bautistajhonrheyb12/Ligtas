@@ -784,6 +784,7 @@ export async function submitCitizenSos(report, expectedOwner = null) {
     person_phone: report.victimPhone ?? null,
     people_count: report.peopleAffected ?? null,
     install_code: deviceCode() ?? null,
+    ...(report.priorityNeeds?.length ? { priority_list: report.priorityNeeds } : {}),
   })
   if (error) {
     await failIfSessionEnded(error)
@@ -838,9 +839,15 @@ export async function correctSosLocation({ sosId, latitude = null, longitude = n
 }
 
 // Asks the report-integrity function to sign a report just sent, so staff can
-// later tell whether it was changed outside the app.
-function signReport(reportId) {
-  requireClient().functions.invoke('report-integrity', { body: { action: 'sign', reportId } }).catch(() => {})
+// later tell whether it was changed outside the app (with bounded retry).
+function signReport(reportId, attempt = 0) {
+  requireClient().functions.invoke('report-integrity', { body: { action: 'sign', reportId } })
+    .then(({ error }) => {
+      if (error && attempt < 2) setTimeout(() => signReport(reportId, attempt + 1), attempt === 0 ? 1500 : 4000)
+    })
+    .catch(() => {
+      if (attempt < 2) setTimeout(() => signReport(reportId, attempt + 1), attempt === 0 ? 1500 : 4000)
+    })
 }
 
 // Checks report signatures; returns { [reportId]: 'valid' | 'unsigned' | 'tampered' }.
@@ -1753,15 +1760,19 @@ export async function getAlertPhotoUrl(path) {
 
 const CENTER_COLUMNS_BASE = 'id, name, location, latitude, longitude, capacity, occupants, is_open, updated_at'
 // Official or temporary, facility details, and capacity and location status
-// (evacuation center details migration).
-const CENTER_COLUMNS_DETAILS = `${CENTER_COLUMNS_BASE}, classification, facility_type, barangay, contact_numbers, capacity_status, capacity_max, capacity_source, location_status, location_source, source, remarks, verification_notes, suggested_latitude, suggested_longitude`
+// (evacuation center details migration). Admin-only verification notes and
+// suggested coordinates are omitted from citizen/rescuer selects and cache.
+const CENTER_COLUMNS_DETAILS_PUBLIC = `${CENTER_COLUMNS_BASE}, classification, facility_type, barangay, contact_numbers, capacity_status, capacity_max, capacity_source, location_status, location_source, source, remarks`
+const CENTER_COLUMNS_PUBLIC = `${CENTER_COLUMNS_DETAILS_PUBLIC}, facilities, accessibility_status, accessibility_notes, occupancy_version, occupancy_updated_at, available_slots, available_slots_max`
+const CENTER_COLUMNS_DETAILS = `${CENTER_COLUMNS_DETAILS_PUBLIC}, verification_notes, suggested_latitude, suggested_longitude`
 const CENTER_COLUMNS = `${CENTER_COLUMNS_DETAILS}, facilities, accessibility_status, accessibility_notes, occupancy_version, occupancy_updated_at, available_slots, available_slots_max`
 
-export async function getEvacuationCenters() {
-  return withOfflineCache('evacuation-centers', async () => {
+export async function getEvacuationCenters({ includeAdmin = false } = {}) {
+  const cacheKey = includeAdmin ? 'evacuation-centers:admin' : 'evacuation-centers'
+  return withOfflineCache(cacheKey, async () => {
     const load = (columns) => requireClient().from('evacuation_centers').select(columns).order('name', { ascending: true })
-    let { data, error } = await load(CENTER_COLUMNS)
-    if (isMissingColumn(error)) ({ data, error } = await load(CENTER_COLUMNS_DETAILS))
+    let { data, error } = await load(includeAdmin ? CENTER_COLUMNS : CENTER_COLUMNS_PUBLIC)
+    if (isMissingColumn(error)) ({ data, error } = await load(includeAdmin ? CENTER_COLUMNS_DETAILS : CENTER_COLUMNS_DETAILS_PUBLIC))
     if (isMissingColumn(error)) ({ data, error } = await load(CENTER_COLUMNS_BASE))
 
     if (error) {
@@ -2130,7 +2141,7 @@ export async function getRescuerAvatarUrl(avatarPath) {
   if (rescuerAvatarCache.has(avatarPath)) return rescuerAvatarCache.get(avatarPath)
   const { data: photo } = await requireClient().storage.from(AVATAR_BUCKET).download(avatarPath)
   const url = photo ? await blobToDataUrl(photo).catch(() => null) : null
-  rescuerAvatarCache.set(avatarPath, url)
+  if (url) rescuerAvatarCache.set(avatarPath, url)
   return url
 }
 
@@ -2302,7 +2313,7 @@ export async function answerPriorityQuestion(hasPriority) {
 // the member is saved. Age categories come from the birth date or year.
 // proofKind: 'document' (preferred) or 'photo' of the person; a child's photo
 // needs guardianConsent (checked again by the database).
-export async function savePriorityMember({ id = null, fullName, relationship = '', birthDate = '', birthYear = '', needs = [], dueDate = '', details = '', proofFile = null, oldProofPath = null, proofKind = null, guardianConsent = false }) {
+export async function savePriorityMember({ id = null, fullName, relationship = '', birthDate = '', birthYear = '', needs = [], dueDate = '', details = '', proofFile = null, oldProofPath = null, removedOldProofPath = null, proofKind = null, guardianConsent = false }) {
   const client = requireClient()
   const userId = await currentUserId()
   const proofPath = proofFile ? await uploadPriorityProof(userId, proofFile) : oldProofPath
@@ -2331,7 +2342,10 @@ export async function savePriorityMember({ id = null, fullName, relationship = '
     if (proofFile) removeProofs([proofPath])
     throw new Error(error.message)
   }
-  if (proofFile && oldProofPath && oldProofPath !== proofPath) removeProofs([oldProofPath])
+  const cleanups = []
+  if (proofFile && oldProofPath && oldProofPath !== proofPath) cleanups.push(oldProofPath)
+  if (removedOldProofPath && removedOldProofPath !== proofPath) cleanups.push(removedOldProofPath)
+  if (cleanups.length) removeProofs(cleanups)
   return data
 }
 
@@ -2495,7 +2509,7 @@ export function onRealtimeHealth(listener) {
   healthListeners.add(listener)
   return () => { healthListeners.delete(listener) }
 }
-const announceHealth = () => { const health = realtimeHealth(); healthListeners.forEach((listener) => listener(health)) }
+const announceHealth = (removed = false) => { const health = realtimeHealth(); healthListeners.forEach((listener) => listener(health, removed)) }
 
 // Channels that have been subscribed at least once. Only these can drop: a
 // channel opened later (SOS tracking opens some mid-visit) is still joining,
@@ -2504,13 +2518,13 @@ const everSubscribed = new Set()
 const hasDropped = () => [...channelStates].some(([name, status]) => everSubscribed.has(name) && status !== 'SUBSCRIBED')
 
 // Calls listener each time live updates come back after dropping (not on the
-// first connection, nor when a new channel joins): changes made while they
-// were down were never sent.
+// first connection, nor when a new channel joins, nor when a channel closes
+// intentionally): changes made while they were down were never sent.
 export function onRealtimeRecovered(listener) {
   let dropped = hasDropped()
-  return onRealtimeHealth(() => {
+  return onRealtimeHealth((_health, removed = false) => {
     const now = hasDropped()
-    if (dropped && !now) listener()
+    if (!removed && dropped && !now) listener()
     dropped = now
   })
 }
@@ -2554,7 +2568,7 @@ export function subscribeToTables(handlers, { onSubscribed } = {}) {
     }
     channelStates.delete(name)
     everSubscribed.delete(name)
-    announceHealth()
+    announceHealth(true)
     supabase.removeChannel(channel)
   }
 }
@@ -2600,7 +2614,7 @@ export function subscribeToTable(table, onChange, { onSubscribed } = {}) {
   return () => {
     channelStates.delete(name)
     everSubscribed.delete(name)
-    announceHealth()
+    announceHealth(true)
     supabase.removeChannel(channel)
   }
 }

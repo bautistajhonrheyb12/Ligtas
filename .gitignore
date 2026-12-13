@@ -1,3 +1,7 @@
 node_modules/
 dist/
+LIGTAS/dist/
 .env
+*.local
+supabase/.temp/
+output/

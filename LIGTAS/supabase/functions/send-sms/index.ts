@@ -23,14 +23,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { backoffSeconds, maskNumber, mockProvider, philsmsProvider, semaphoreProvider, twilioOutcome, twilioProvider, verifyTwilioSignature, type Provider } from './providers.ts'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-}
-
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
 // The project's API keys. The new keys (sb_secret_…) come first; the legacy
@@ -80,7 +74,7 @@ function liveProvider(): { provider: Provider | null; problem?: string } {
     const number = Deno.env.get('TWILIO_FROM_NUMBER') || undefined
     const messagingServiceSid = Deno.env.get('TWILIO_MESSAGING_SERVICE_SID') || undefined
     if (!sid || !token || (!number && !messagingServiceSid)) return { provider: null, problem: 'Live SMS is not set up: a Twilio secret is missing.' }
-    return { provider: twilioProvider(sid, token, { number, messagingServiceSid }, callbackUrl) }
+    return { provider: twilioProvider(sid, token, { number, messagingServiceSid }, getCallbackUrl() ?? undefined) }
   }
   return { provider: null, problem: 'Live SMS is not set up: SMS_PROVIDER is not philsms, semaphore or twilio.' }
 }
@@ -178,7 +172,6 @@ async function twilioCallback(request: Request) {
 }
 
 Deno.serve(async (request) => {
-  if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405)
   const url = new URL(request.url)
   if (url.searchParams.get('callback') === 'twilio') return twilioCallback(request)
