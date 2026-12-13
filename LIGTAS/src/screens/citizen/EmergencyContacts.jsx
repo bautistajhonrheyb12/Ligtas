@@ -126,17 +126,29 @@ export function SmsStatusLine({ t, reportId }) {
     if (!reportId) return undefined
     let stopped = false
     let timer = null
+    let pending = false
     const load = () => getSmsForReport(reportId).then((list) => {
       if (stopped) return
       const own = list.filter((row) => row.kind === 'sos_created')
       setRows(own)
+      pending = own.some((row) => ['queued', 'sending', 'submitted'].includes(row.status))
       // Looked at again while some are still on their way.
-      if (own.some((row) => ['queued', 'sending', 'submitted'].includes(row.status))) timer = setTimeout(load, 15000)
-    })
+      if (pending) {
+        timer = setTimeout(() => { if (document.visibilityState === 'visible') load() }, 15000)
+      }
+    }).catch(() => {})
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && pending) {
+        clearTimeout(timer)
+        load()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     load()
     return () => {
       stopped = true
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [reportId])
   if (!rows.length) return null

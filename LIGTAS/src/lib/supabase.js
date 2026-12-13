@@ -2515,11 +2515,73 @@ export function onRealtimeRecovered(listener) {
   })
 }
 
+const muxListeners = new Map()
+const muxChannels = new Map()
+
+// Multiplex multiple table postgres_changes subscriptions onto one Realtime
+// channel so dashboards open 1 WebSocket subscription instead of 10-18.
+export function subscribeToTables(handlers, { onSubscribed } = {}) {
+  if (!supabase) return () => {}
+  const entries = Object.entries(handlers ?? {})
+  if (!entries.length) return () => {}
+  const name = `ligtas-mux-${++channelCount}`
+  const muxInfo = { name, tables: entries.map(([table]) => table) }
+  channelStates.set(name, 'JOINING')
+  announceHealth()
+
+  const channel = supabase.channel(name)
+  for (const [table, handler] of entries) {
+    muxChannels.set(table, muxInfo)
+    channel.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
+      handler(payload)
+      muxListeners.get(table)?.forEach((entry) => entry.fn(payload))
+    })
+  }
+  channel.subscribe((status) => {
+    if (!channelStates.has(name)) return
+    channelStates.set(name, status)
+    if (status === 'SUBSCRIBED') {
+      everSubscribed.add(name)
+      onSubscribed?.()
+      muxInfo.tables.forEach((table) => muxListeners.get(table)?.forEach((entry) => entry.onSubscribed?.()))
+    }
+    announceHealth()
+  })
+
+  return () => {
+    for (const [table] of entries) {
+      if (muxChannels.get(table) === muxInfo) muxChannels.delete(table)
+    }
+    channelStates.delete(name)
+    everSubscribed.delete(name)
+    announceHealth()
+    supabase.removeChannel(channel)
+  }
+}
+
 // Calls onChange for every insert/update/delete the signed-in user may see.
-// Optional onSubscribed runs each time the channel reaches SUBSCRIBED so
-// callers can close any gap between an initial REST read and live events.
+// Reuses an active multiplexed channel for `table` when present; otherwise
+// opens a dedicated channel.
 export function subscribeToTable(table, onChange, { onSubscribed } = {}) {
   if (!supabase) return () => {}
+  const activeMux = muxChannels.get(table)
+  if (activeMux) {
+    let listeners = muxListeners.get(table)
+    if (!listeners) {
+      listeners = new Set()
+      muxListeners.set(table, listeners)
+    }
+    const entry = { fn: onChange, onSubscribed }
+    listeners.add(entry)
+    if (channelStates.get(activeMux.name) === 'SUBSCRIBED' && onSubscribed) {
+      queueMicrotask(() => { if (listeners.has(entry)) onSubscribed() })
+    }
+    return () => {
+      listeners.delete(entry)
+      if (!listeners.size) muxListeners.delete(table)
+    }
+  }
+
   const name = `ligtas-${table}-${++channelCount}`
   channelStates.set(name, 'JOINING')
   announceHealth()

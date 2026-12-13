@@ -105,28 +105,35 @@ self.addEventListener('fetch', (event) => {
           // or another file must never replace it.
           if (response.ok && (response.headers.get('content-type') ?? '').includes('text/html')) {
             const copy = response.clone()
-            caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy))
+            event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy)).catch(() => {}))
             event.waitUntil(response.clone().text().then(pruneAssets).catch(() => {}))
           }
           return response
         })
-        .catch(() => caches.match('/')),
+        .catch(async () => (await caches.match('/')) || Response.error()),
     )
     return
   }
 
   // Map tiles: serve the saved copy instantly and refresh it in the background.
-  if (url.hostname.endsWith('tile.openstreetmap.org')) {
+  if (/^(?:[abc]\.)?tile\.openstreetmap\.org$/.test(url.hostname)) {
     event.respondWith(
       caches.open(TILE_CACHE).then(async (cache) => {
         const cached = (await cache.match(request)) ?? (await oldTileCopy(cache, url))
         const network = fetch(request)
-          .then((response) => {
-            cache.put(request, response.clone()).then(() => trimCache(TILE_CACHE, MAX_TILES))
+          .then(async (response) => {
+            if (response.ok && response.type !== 'opaque') {
+              await cache.put(request, response.clone())
+              await trimCache(TILE_CACHE, MAX_TILES)
+            }
             return response
           })
           .catch(() => cached)
-        return cached ?? network
+        if (cached) {
+          event.waitUntil(network.catch(() => {}))
+          return cached
+        }
+        return network
       }),
     )
     return
@@ -187,10 +194,21 @@ self.addEventListener('push', (event) => {
 // Tapping a notification opens LIGTAS, or brings it forward if it is open.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const target = new URL(event.notification.data?.url || '/', self.location.origin).href
-  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+  let targetUrl = new URL('/', self.location.origin)
+  try {
+    const candidate = new URL(event.notification.data?.url || '/', self.location.origin)
+    if (candidate.origin === self.location.origin) targetUrl = candidate
+  } catch {
+    // Malformed notification URL stays on the app origin root.
+  }
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
     const open = windows.find((client) => client.url.startsWith(self.location.origin))
-    if (open) return open.focus()
-    return self.clients.openWindow(target)
+    if (open) {
+      if ('navigate' in open && open.url !== targetUrl.href) {
+        await open.navigate(targetUrl.href).catch(() => {})
+      }
+      return open.focus()
+    }
+    return self.clients.openWindow(targetUrl.href)
   }))
 })

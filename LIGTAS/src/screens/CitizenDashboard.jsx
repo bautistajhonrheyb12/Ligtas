@@ -21,6 +21,7 @@ import {
   submitIncidentReport,
   onRealtimeRecovered,
   subscribeToTable,
+  subscribeToTables,
   withdrawIncidentReport,
 } from '../lib/supabase.js'
 import { useLanguage } from '../lib/i18n.js'
@@ -483,8 +484,8 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     reloadPoints()
     reloadMyReports()
 
-    const unsubscribers = [
-      subscribeToTable('alerts', (change) => {
+    const unsubscribeTables = subscribeToTables({
+      alerts: (change) => {
         if (change.eventType === 'INSERT') {
           const urgent = change.new.severity === 'High'
           pushToast(tr('newAlertToast', { title: change.new.title }), urgent ? 'urgent' : 'info')
@@ -493,11 +494,11 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
         } else {
           reloadAlerts()
         }
-      }),
-      subscribeToTable('evacuation_centers', () => reloadCenters()),
-      subscribeToTable('map_points', () => reloadPoints()),
-      subscribeToTable('account_restrictions', () => reloadStanding()),
-      subscribeToTable('incident_reports', (change) => {
+      },
+      evacuation_centers: () => reloadCenters(),
+      map_points: () => reloadPoints(),
+      account_restrictions: () => reloadStanding(),
+      incident_reports: (change) => {
         if (change.eventType === 'UPDATE' && change.old?.status !== change.new.status && change.new.status && change.new.status !== 'Cancelled') {
           pushToast(tr('reportUpdatedToast', { type: tr('types')[change.new.report_type] ?? change.new.report_type, status: tr(statusKeys[change.new.status]) }), 'info')
         }
@@ -509,22 +510,22 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
           return
         }
         reloadMyReports()
-      }),
+      },
       // An admin verified or rejected a proof.
-      subscribeToTable('priority_members', (change) => {
+      priority_members: (change) => {
         const before = priorityMembersRef.current.find((member) => member.id === change.new?.id)
         if (change.eventType === 'UPDATE' && before && before.status !== change.new.status) {
           if (change.new.status === 'verified') pushToast(tr('priorityVerifiedToast', { name: change.new.full_name }), 'success')
           if (change.new.status === 'rejected') pushToast(tr('priorityRejectedToast', { name: change.new.full_name, reason: change.new.review_note ?? '' }), 'urgent')
         }
         reloadPriority()
-      }),
-    ]
+      },
+    })
     const flushOnReturn = () => flushQueue()
     const stopHealth = onRequestHealth((health) => { if (health === 'ok') flushOnReturn() })
     window.addEventListener('online', flushOnReturn)
     return () => {
-      unsubscribers.forEach((unsubscribe) => unsubscribe())
+      unsubscribeTables()
       stopHealth()
       window.removeEventListener('online', flushOnReturn)
     }

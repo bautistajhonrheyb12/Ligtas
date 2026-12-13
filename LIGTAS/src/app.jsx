@@ -25,7 +25,6 @@ import { TermsGate } from './components/TermsGate.jsx'
 import { setOfflineAudience } from './components/OfflineNotice.jsx'
 import { InstallButton } from './components/PhoneSetup.jsx'
 import { slides, Illustration } from './screens/landing.jsx'
-import { AboutPage } from './screens/AboutPage.jsx'
 import { AuthScreen } from './screens/AuthScreen.jsx'
 import { ResetPasswordScreen } from './screens/ResetPasswordScreen.jsx'
 import { TwoStepScreen } from './screens/TwoStepScreen.jsx'
@@ -38,7 +37,6 @@ import './polish.css'
 import './rescuer.css'
 import './citizen.css'
 import './admin.css'
-import './about.css'
 import './navigation.css'
 import './priority.css'
 import './legal.css'
@@ -208,7 +206,7 @@ export function App() {
   const dashboard = useDashboard(isAuthenticated ? userRole : guest ? 'citizen' : null)
   // The offline notice (components/OfflineNotice.jsx) says what still works for this person.
   useEffect(() => setOfflineAudience(isAuthenticated && userRole ? userRole : 'public'), [isAuthenticated, userRole])
-  // The Terms and Privacy pages (long, in two languages) download only when opened.
+  // The Terms, Privacy, and About pages download only when opened.
   const [legalPage, setLegalPage] = useState({ Page: null, error: '' })
   useEffect(() => {
     if (!legalDoc || legalPage.Page) return
@@ -216,6 +214,13 @@ export function App() {
       .then((module) => setLegalPage({ Page: module.LegalPage, error: '' }))
       .catch(() => setLegalPage({ Page: null, error: 'pageLoadFailed' }))
   }, [legalDoc])
+  const [aboutPage, setAboutPage] = useState({ Page: null, error: '' })
+  useEffect(() => {
+    if (!showAbout || aboutPage.Page) return
+    import('./screens/AboutPage.jsx')
+      .then((module) => setAboutPage({ Page: module.AboutPage, error: '' }))
+      .catch(() => setAboutPage({ Page: null, error: 'pageLoadFailed' }))
+  }, [showAbout])
 
   // Admins only reach their dashboard after the authenticator code step.
   const completeSignIn = async (role, userId) => {
@@ -716,11 +721,19 @@ export function App() {
     <nav aria-label={t('navFooter')}><a href="#top">{t('navHome')}</a><a href="#about-us">{t('navAbout')}</a><a href={termsUrl}>{t('navTerms')}</a><a href={privacyUrl}>{t('navPrivacy')}</a></nav>
   </footer>
 
-  if (showAbout) return <main class="site about-site">
-    {topbar}
-    <AboutPage t={t} onGetStarted={openAuth} />
-    {footer}
-  </main>
+  if (showAbout) {
+    if (aboutPage.Page) return <main class="site about-site">
+      {topbar}
+      <aboutPage.Page t={t} onGetStarted={openAuth} />
+      {footer}
+    </main>
+    return <main class="app-splash" aria-busy={!aboutPage.error} aria-label={t('loadingApp')}>
+      <Logo />
+      {aboutPage.error
+        ? <><p class="app-splash-error" role="alert">{t(aboutPage.error)}</p><button type="button" class="primary" onClick={() => goTo('')}>{t('back')}</button></>
+        : <span class="btn-spinner" aria-hidden="true" />}
+    </main>
+  }
 
   return <main class={`site stage-${slide.type}`}>
     {topbar}

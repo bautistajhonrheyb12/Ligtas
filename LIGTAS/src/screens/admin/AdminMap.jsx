@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import {
+  CLUSTER_UNTIL_ZOOM,
   createLigtasMap,
   drawEvacuationCenters,
   drawFloodHistory,
@@ -84,7 +85,16 @@ export function AdminOperationsMap({
     mapInstanceRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
     centersLayerRef.current = L.layerGroup().addTo(map)
-    map.on('zoomend', () => drawCentersRef.current())
+    let lastZoom = map.getZoom()
+    map.on('zoomend', () => {
+      const nextZoom = map.getZoom()
+      if (lastZoom >= CLUSTER_UNTIL_ZOOM && nextZoom >= CLUSTER_UNTIL_ZOOM) {
+        lastZoom = nextZoom
+        return
+      }
+      lastZoom = nextZoom
+      drawCentersRef.current()
+    })
     // Full screen and window changes: the whole town is fitted to the new size.
     const stopWatching = watchMapSize(map, mapRef.current, (wholeTown) => refitArea(map, undefined, wholeTown))
     return () => {
@@ -119,6 +129,9 @@ export function AdminOperationsMap({
       drawReports(layer, reports, { lang })
       drawTeams(layer, teams, lang)
     }
+  }, [points, reports, teams, historical, documented, lang, shown.hazards, shown.history, pastHazards])
+
+  useEffect(() => {
     drawCentersRef.current = () => {
       const centersLayer = centersLayerRef.current
       if (!centersLayer || !mapInstanceRef.current) return
@@ -126,7 +139,7 @@ export function AdminOperationsMap({
       if (!historical && shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
     }
     drawCentersRef.current()
-  }, [points, centers, reports, teams, historical, documented, lang, shown.hazards, shown.centers, shown.history, pastHazards])
+  }, [centers, historical, lang, shown.centers])
 
   // Leaflet adds its own classes to this element (including the one that clips the
   // tiles), so the placing-mode class is toggled here rather than set in JSX,

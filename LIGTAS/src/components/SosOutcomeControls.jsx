@@ -39,7 +39,9 @@ export function SosOutcomeControls({ report, lang = 'en', viewer = 'reporter', o
       if (change.new?.report_id === report.id && OUTCOME_EVENTS.has(change.new.action)) load()
     })
     const stopRecovered = onRealtimeRecovered(load)
-    const timer = setInterval(load, 30000)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) load()
+    }, 30000)
     return () => { active = false; unsubscribe(); stopRecovered(); clearInterval(timer) }
   }, [report.id, loadEnabled])
 

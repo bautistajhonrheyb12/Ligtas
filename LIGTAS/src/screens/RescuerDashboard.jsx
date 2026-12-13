@@ -1,6 +1,6 @@
 // The rescuer screens' own text, loaded with them (lib/i18n-rescuer.js).
 import '../lib/i18n-rescuer.js'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import {
   addFieldNote,
@@ -30,10 +30,11 @@ import {
   shareRescuerLocation,
   stopSharingRescuerLocation,
   onRealtimeRecovered,
-  subscribeToTable,
+  subscribeToTables,
   updateIncidentReport,
 } from '../lib/supabase.js'
 import {
+  CLUSTER_UNTIL_ZOOM,
   createLigtasMap,
   drawEvacuationCenters,
   drawFloodHistory,
@@ -155,7 +156,16 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     mapInstanceRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
     centersLayerRef.current = L.layerGroup().addTo(map)
-    map.on('zoomend', () => drawCentersRef.current())
+    let lastZoom = map.getZoom()
+    map.on('zoomend', () => {
+      const nextZoom = map.getZoom()
+      if (lastZoom >= CLUSTER_UNTIL_ZOOM && nextZoom >= CLUSTER_UNTIL_ZOOM) {
+        lastZoom = nextZoom
+        return
+      }
+      lastZoom = nextZoom
+      drawCentersRef.current()
+    })
     // Kept apart so frequent location updates don't redraw every marker.
     userLayerRef.current = L.layerGroup().addTo(map)
     // Keep auto-framing new data until the person pans the map themselves.
@@ -182,6 +192,15 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
     }
     if (shown.hazards) drawMapPoints(layer, points, { lang })
     drawReports(layer, reports, { selectedId, onSelect: (report) => onSelectRef.current?.(report), lang })
+    const located = reports.filter((report) => report.latitude != null).map((report) => [report.latitude, report.longitude])
+    const frame = located.length ? located : points.map((point) => [point.latitude, point.longitude])
+    if (!userMovedRef.current && frame.length > fittedCountRef.current) {
+      fitToContent(map, frame)
+      fittedCountRef.current = frame.length
+    }
+  }, [reports, points, selectedId, lang, shown.hazards, shown.history, pastHazards])
+
+  useEffect(() => {
     drawCentersRef.current = () => {
       const centersLayer = centersLayerRef.current
       if (!centersLayer || !mapInstanceRef.current) return
@@ -189,13 +208,7 @@ function RescuerSituationMap({ reports, points, centers, myPosition, isFullscree
       if (shown.centers) drawEvacuationCenters(centersLayer, centers, { labels: staffCenterLabels(lang), map: mapInstanceRef.current })
     }
     drawCentersRef.current()
-    const located = reports.filter((report) => report.latitude != null).map((report) => [report.latitude, report.longitude])
-    const frame = located.length ? located : points.map((point) => [point.latitude, point.longitude])
-    if (!userMovedRef.current && frame.length > fittedCountRef.current) {
-      fitToContent(map, frame)
-      fittedCountRef.current = frame.length
-    }
-  }, [reports, points, centers, selectedId, lang, shown.hazards, shown.centers, shown.history, pastHazards])
+  }, [centers, lang, shown.centers])
 
   // The selected call is brought into view where the call details do not
   // cover it: above them on phones, beside them on wider screens.
@@ -308,7 +321,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
       if (!cancelled) setPublicRoutingHazards(hazards)
     }).catch(() => {})
     reload()
-    const timer = setInterval(reload, 60000)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) reload()
+    }, 60000)
     return () => { cancelled = true; clearInterval(timer) }
   }, [isRouting])
   // The call picked on the field map.
@@ -500,12 +515,12 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     reloadStatuses()
     reloadActivity()
 
-    const unsubscribers = [
-      subscribeToTable('incident_reports', (change) => {
+    const unsubscribeTables = subscribeToTables({
+      incident_reports: (change) => {
         // Full row changes are visible only to the assigned teams.
         if (change.new?.id) reloadReports()
-      }),
-      subscribeToTable('rescuer_dispatch_queue', (change) => {
+      },
+      rescuer_dispatch_queue: (change) => {
         const me = myIdRef.current
         const previous = reportsRef.current.find((report) => report.id === (change.new?.id ?? change.old?.id))
         const isNewCall = change.new?.status === 'Verified' && previous?.status !== 'Verified' && !change.new.assigned_to
@@ -535,8 +550,8 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         }
         if (isNewCall || (me && change.new?.assigned_to === me && previous?.assigned_to !== me)) reloadReports.now()
         else reloadReports()
-      }),
-      subscribeToTable('alerts', (change) => {
+      },
+      alerts: (change) => {
         if (change.eventType === 'INSERT' && change.new.severity === 'High') {
           pushToast(tr('rxToastAlert', { title: change.new.title }), 'urgent')
           playAlertChime(true)
@@ -544,14 +559,14 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         } else {
           reloadAlerts()
         }
-      }),
-      subscribeToTable('map_points', () => reloadPoints()),
-      subscribeToTable('evacuation_centers', () => reloadCenters()),
-      subscribeToTable('rescuer_status', () => reloadStatuses()),
+      },
+      map_points: () => reloadPoints(),
+      evacuation_centers: () => reloadCenters(),
+      rescuer_status: () => reloadStatuses(),
       // Field notes and assignments (rescuers can read the activity of the calls they see).
       // SOS messaging: a new message on a call on screen.
       // Backup teams: a toast when an admin sends you as backup on an SOS.
-      subscribeToTable('sos_backup_teams', (change) => {
+      sos_backup_teams: (change) => {
         const me = myIdRef.current
         if (me && change.eventType === 'INSERT' && change.new?.rescuer_id === me) {
           const call = reportsRef.current.find((report) => report.id === change.new.report_id)
@@ -562,9 +577,9 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
         } else {
           reloadBackups()
         }
-      }),
-      subscribeToTable('sos_messages', (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) }),
-      subscribeToTable('report_events', (change) => {
+      },
+      sos_messages: (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) },
+      report_events: (change) => {
         reloadActivity()
         if (change.new?.action === 'Field note' && change.new.report_id) loadNotes([change.new.report_id])
         if (/^Backup /.test(change.new?.action ?? '')) {
@@ -588,12 +603,17 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
             pushToast(tr('rxSafeToast', { place: call.location }), 'info')
           }
         }
-      }),
-    ]
+      },
+    })
     // Safety net in case the realtime connection drops in the field.
-    const timer = setInterval(() => { reloadReports(); reloadActivity() }, 60000)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        reloadReports()
+        reloadActivity()
+      }
+    }, 60000)
     return () => {
-      unsubscribers.forEach((unsubscribe) => unsubscribe())
+      unsubscribeTables()
       clearInterval(timer)
       if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current)
     }
@@ -823,6 +843,14 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     let inFlight = false
     const timer = setInterval(() => {
       if (inFlight || Date.now() - lastSharedRef.current < HEARTBEAT_MS) return
+      const freshLive = [sharedPositionRef.current, livePositionRef.current]
+        .find((item) => isValidCoords(item) && item.at && Date.now() - item.at < HEARTBEAT_MS)
+      if (freshLive) {
+        setSharedPosition(freshLive)
+        lastSharedRef.current = Date.now()
+        shareRescuerLocation(freshLive).catch(() => {})
+        return
+      }
       inFlight = true
       getCurrentPosition()
         .then((coords) => {

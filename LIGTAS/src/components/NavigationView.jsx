@@ -286,7 +286,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
   useEffect(() => {
     const map = L.map(mapElRef.current, { zoomControl: false, attributionControl: false, zoomSnap: 0.25, minZoom: 9, maxZoom: 19 })
       .setView(target, 15)
-    L.tileLayer(mapTileUrl, { maxZoom: 19 }).addTo(map)
+    L.tileLayer(mapTileUrl, { maxZoom: 19, crossOrigin: true }).addTo(map)
     layers.current.hazards = L.layerGroup().addTo(map)
     layers.current.routes = L.layerGroup().addTo(map)
     layers.current.destination = L.marker(target, {

@@ -9,6 +9,7 @@ import { filterSites } from '../../lib/hazardHistory.js'
 import { HistoryFilters, NO_HISTORY_FILTERS, hasHistoryFilter, historyLegendGroup, usePublicHazardHistory } from '../../components/HazardHistoryKey.jsx'
 import {
   AREA_EDGE,
+  CLUSTER_UNTIL_ZOOM,
   createLigtasMap,
   createRescuerMarker,
   isRoughFix,
@@ -131,7 +132,16 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
     mapInstanceRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
     centersLayerRef.current = L.layerGroup().addTo(map)
-    map.on('zoomend', () => drawCentersRef.current())
+    let lastZoom = map.getZoom()
+    map.on('zoomend', () => {
+      const nextZoom = map.getZoom()
+      if (lastZoom >= CLUSTER_UNTIL_ZOOM && nextZoom >= CLUSTER_UNTIL_ZOOM) {
+        lastZoom = nextZoom
+        return
+      }
+      lastZoom = nextZoom
+      drawCentersRef.current()
+    })
     // Kept apart so frequent location updates don't redraw every marker.
     userLayerRef.current = L.layerGroup().addTo(map)
     // The rescuer coming to the person's open SOS, the route and the SOS spot.
@@ -178,6 +188,9 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
     if (shown.history && history) drawHazardHistory(layer, historySites, { t, lang })
     if (shown.hazards) drawMapPoints(layer, points, { lang })
     if (shown.publicIncidents) drawPublicHazards(layer, publicIncidents, { t, lang })
+  }, [points, publicIncidents, lang, shown.hazards, shown.publicIncidents, shown.history, history, historyFilters])
+
+  useEffect(() => {
     drawCentersRef.current = () => {
       const centersLayer = centersLayerRef.current
       if (!centersLayer || !mapInstanceRef.current) return
@@ -193,7 +206,7 @@ export function CitizenMap({ points, centers, publicIncidents = NO_PUBLIC_INCIDE
       })
     }
     drawCentersRef.current()
-  }, [points, centers, publicIncidents, lang, shown.hazards, shown.centers, shown.publicIncidents, shown.history, history, historyFilters])
+  }, [centers, lang, shown.centers])
 
   useEffect(() => {
     const map = mapInstanceRef.current

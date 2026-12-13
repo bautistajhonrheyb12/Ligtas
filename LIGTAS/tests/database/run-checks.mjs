@@ -3990,6 +3990,35 @@ if (process.env.ONLY !== 'old') {
   check('deactivated rescuer cannot delete own alert-photos object', (await as('p5deact', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [deactPhoto])).rows.length === 0)
   check('AAL1 admin cannot delete alert-photos object', (await as('admin:password-only', `delete from storage.objects where bucket_id = 'alert-photos' and name = $1 returning name`, [aPhoto])).rows.length === 0)
 }
+// #34 Audit Phase 7 (AUD-52 non-blocking operational/RLS indexes).
+{
+  startSection('Audit Phase 7')
+  const expectedIndexes = [
+    'incident_reports_photo_path_idx',
+    'sos_messages_photo_path_idx',
+    'report_events_action_created_idx',
+    'report_events_report_action_idx',
+    'push_subscriptions_session_idx',
+    'profiles_role_idx',
+    'alerts_created_by_created_idx',
+    'alerts_expires_at_idx',
+    'household_evacuations_owner_started_idx',
+    'household_evacuations_closed_idx',
+    'household_evacuations_center_idx',
+    'sos_outcome_requests_person_safe_idx',
+    'safety_checkins_safe_updated_idx',
+    'families_owner_idx',
+    'account_violations_user_created_idx',
+    'account_appeals_user_created_idx',
+    'sos_submission_keys_report_idx',
+  ]
+  const found = (await db.query(
+    `select indexname from pg_indexes where schemaname = 'public' and indexname = any($1)`,
+    [expectedIndexes],
+  )).rows.map((r) => r.indexname)
+  const missing = expectedIndexes.filter((name) => !found.includes(name))
+  check('all 17 Phase 7 operational/RLS indexes exist', missing.length === 0, JSON.stringify({ missing }))
+}
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)
 const total = sections.reduce((sum, s) => sum + s.ok, 0)

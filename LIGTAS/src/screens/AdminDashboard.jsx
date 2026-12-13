@@ -1,6 +1,6 @@
 // The admin screens' own text, loaded with them (lib/i18n-admin.js).
 import '../lib/i18n-admin.js'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   clearSecurityFlags,
   confirmFalseReport,
@@ -45,7 +45,7 @@ import {
   getStaffProfiles,
   reviewPriorityMember,
   onRealtimeRecovered,
-  subscribeToTable,
+  subscribeToTables,
   updateIncidentReport,
 } from '../lib/supabase.js'
 import {
@@ -71,16 +71,10 @@ import { translate, useLanguage } from '../lib/i18n.js'
 import { markTampered, useReportIntegrity } from '../lib/integrity.js'
 import { isInsideSantaMaria } from '../lib/santaMaria.js'
 import { AdminOperationsMap } from './admin/AdminMap.jsx'
-import { HistoricalHotspots } from './admin/HistoricalHotspots.jsx'
-import { HazardHistoryManager } from './admin/HazardHistoryManager.jsx'
-import { SafeList } from './admin/SafeList.jsx'
 import { CenterForm, PointForm } from './admin/AdminForms.jsx'
 import { BARANGAYS, centerLoad, centerTitle } from '../lib/centers.js'
 import { barangayKey } from '../lib/barangays.js'
 import { ActivityFeed, AlertForm, AlertList, CentersPanel, TeamsPanel } from './admin/AdminPanels.jsx'
-import { AnalyticsPanel } from './admin/AnalyticsPanel.jsx'
-import { PriorityPanel } from './admin/PriorityPanel.jsx'
-import { HouseholdsPanel } from './admin/HouseholdsPanel.jsx'
 import { memberCategories } from '../lib/priority.js'
 import { hazardZones } from '../lib/hazards.js'
 import { useConfirm } from '../components/ConfirmDialog.jsx'
@@ -88,13 +82,42 @@ import { rejectQuestion } from './admin/reportDecisions.js'
 import { placeReport } from '../lib/callLocation.js'
 import { ReportsPanel, reportSignature } from './admin/ReportsPanel.jsx'
 import { SituationSummary } from './admin/SituationSummary.jsx'
-import { SecurityWorkspace } from './admin/SecurityWorkspace.jsx'
 import { NotificationPrompt } from '../components/PhoneSetup.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { syncPush } from '../lib/push.js'
 import { priorityLabel } from '../lib/rescue.js'
 import { Tour } from '../components/Tour.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
+
+function lazyPanel(load) {
+  let cached = null
+  let pending = null
+  return function LazyPanel(props) {
+    const [Component, setComponent] = useState(() => cached)
+    const [failed, setFailed] = useState(false)
+    useEffect(() => {
+      if (Component) return undefined
+      let alive = true
+      setFailed(false)
+      if (!pending) pending = load().then((mod) => { cached = mod; return mod })
+      pending
+        .then((mod) => { if (alive) setComponent(() => mod) })
+        .catch(() => { pending = null; if (alive) setFailed(true) })
+      return () => { alive = false }
+    }, [Component])
+    if (failed) return <p class="admin-field-help">{props.lang === 'tl' ? 'Hindi ma-load ang bahaging ito. Subukang lumipat muli ng tab.' : 'Could not load this section. Try switching tabs again.'}</p>
+    if (!Component) return <LoadingCards />
+    return <Component {...props} />
+  }
+}
+
+const HistoricalHotspots = lazyPanel(() => import('./admin/HistoricalHotspots.jsx').then((m) => m.HistoricalHotspots))
+const HazardHistoryManager = lazyPanel(() => import('./admin/HazardHistoryManager.jsx').then((m) => m.HazardHistoryManager))
+const SafeList = lazyPanel(() => import('./admin/SafeList.jsx').then((m) => m.SafeList))
+const AnalyticsPanel = lazyPanel(() => import('./admin/AnalyticsPanel.jsx').then((m) => m.AnalyticsPanel))
+const PriorityPanel = lazyPanel(() => import('./admin/PriorityPanel.jsx').then((m) => m.PriorityPanel))
+const HouseholdsPanel = lazyPanel(() => import('./admin/HouseholdsPanel.jsx').then((m) => m.HouseholdsPanel))
+const SecurityWorkspace = lazyPanel(() => import('./admin/SecurityWorkspace.jsx').then((m) => m.SecurityWorkspace))
 
 // Stored point types; their wording is in adPointTypes.
 const POINT_TYPES = ['Evac. center', 'Danger zone', 'Closed road', 'Other info']
@@ -383,8 +406,8 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     currentUserId().then(setAdminId).catch(() => {})
     getRequestCountry().then(setNetworkCountry).catch(() => {})
 
-    const unsubscribers = [
-      subscribeToTable('incident_reports', (change) => {
+    return subscribeToTables({
+      incident_reports: (change) => {
         if (change.eventType === 'INSERT') {
           const isSos = change.new.report_type === 'SOS'
           if (change.new.status === 'Paused') {
@@ -398,37 +421,34 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
         else reloadReports()
         if (change.new?.resolution_outcome === 'False alarm' || (change.eventType === 'INSERT' && change.new?.content_flags?.includes('prank'))) reloadStandingReviews()
         if (usesHouseholds(activeTabRef.current)) reloadHouseholds()
-      }),
-      subscribeToTable('report_events', (change) => {
+      },
+      report_events: (change) => {
         reloadEvents()
         if (['Unassigned', 'Resolved', 'Backup team left'].includes(change.new?.action)) reloadRescuerActions()
-      }),
-      subscribeToTable('safety_checkins', () => reloadCheckins()),
-      subscribeToTable('alerts', () => reloadAlerts()),
-      subscribeToTable('map_points', () => reloadPoints()),
-      subscribeToTable('evacuation_centers', () => reloadCenters()),
-      subscribeToTable('rescuer_locations', () => reloadLocations()),
-      subscribeToTable('rescuer_status', () => reloadStatuses()),
-      subscribeToTable('security_flags', () => reloadSecurity()),
-      subscribeToTable('account_appeals', (change) => {
+      },
+      safety_checkins: () => reloadCheckins(),
+      alerts: () => reloadAlerts(),
+      map_points: () => reloadPoints(),
+      evacuation_centers: () => reloadCenters(),
+      rescuer_locations: () => reloadLocations(),
+      rescuer_status: () => reloadStatuses(),
+      security_flags: () => reloadSecurity(),
+      account_appeals: (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastAppeal'), 'info')
         reloadStanding()
-      }),
-      subscribeToTable('account_restrictions', () => reloadStanding()),
-      subscribeToTable('sos_messages', (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) }),
-      subscribeToTable('sos_backup_teams', () => reloadBackups()),
-      subscribeToTable('priority_members', (change) => {
+      },
+      account_restrictions: () => reloadStanding(),
+      sos_messages: (change) => { if (change.new?.report_id) loadSosMessages([change.new.report_id]) },
+      sos_backup_teams: () => reloadBackups(),
+      priority_members: (change) => {
         if (change.eventType === 'INSERT') pushToast(tr('adToastPriority'), 'info')
         reloadPriority()
         if (usesHouseholds(activeTabRef.current)) reloadHouseholds()
-      }),
+      },
       // A home pin or an admin's adjustment changes the priority list too.
-      subscribeToTable('households', () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() }),
-      subscribeToTable('household_priority_adjustments', () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() }),
-    ]
-    return () => {
-      unsubscribers.forEach((unsubscribe) => unsubscribe())
-    }
+      households: () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() },
+      household_priority_adjustments: () => { if (usesHouseholds(activeTabRef.current)) reloadHouseholds() },
+    })
   }, [])
 
   useEffect(() => {
@@ -701,16 +721,27 @@ export function AdminDashboard({ onSignOut, canStartTour = true }) {
     .sort((a, b) => (URGENCY[a.priority] ?? 3) - (URGENCY[b.priority] ?? 3) || new Date(b.created_at) - new Date(a.created_at))
   const freshReports = useFreshIds(reports, reportSignature, { ready: !reportsLoading })
   const sosReports = reports.filter((report) => report.report_type === 'SOS' && report.status === 'Verified' && !report.assigned_to)
-  const activeReports = reports.filter((report) => report.status === 'Verified' || report.status === 'Pending')
-  const pausedCount = reports.filter((report) => report.status === 'Paused').length
+  const activeReports = useMemo(
+    () => reports.filter((report) => report.status === 'Verified' || report.status === 'Pending'),
+    [reports],
+  )
+  const pausedCount = useMemo(
+    () => reports.filter((report) => report.status === 'Paused').length,
+    [reports],
+  )
   // Open SOS calls are shown where the person is now (live location).
-  const mapReports = markTampered(activeReports, integrity).map(placeReport)
-  const staffById = new Map(staff.map((person) => [person.id, person]))
-  const teams = (locations ?? []).filter((location) => Date.now() - new Date(location.updated_at).getTime() < TEAM_LIVE_MS).map((location) => ({
-    ...location,
-    id: location.rescuer_id,
-    name: staffById.get(location.rescuer_id)?.display_name || t('adRescueTeam'),
-  }))
+  const mapReports = useMemo(
+    () => markTampered(activeReports, integrity).map(placeReport),
+    [activeReports, integrity],
+  )
+  const teams = useMemo(() => {
+    const staffById = new Map(staff.map((person) => [person.id, person]))
+    return (locations ?? []).filter((location) => Date.now() - new Date(location.updated_at).getTime() < TEAM_LIVE_MS).map((location) => ({
+      ...location,
+      id: location.rescuer_id,
+      name: staffById.get(location.rescuer_id)?.display_name || t('adRescueTeam'),
+    }))
+  }, [locations, staff, lang])
   const openCenters = centers.filter((center) => center.is_open)
   const recentCheckins = (checkins ?? []).filter((checkin) => Date.now() - new Date(checkin.updated_at).getTime() < CHECKIN_WINDOW_MS)
   const needHelp = recentCheckins.filter((checkin) => checkin.status === 'Need help').length

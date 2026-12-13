@@ -1,3 +1,4 @@
+import '../about.css'
 import { Icon, Logo } from '../lib/ui.jsx'
 
 // The Founder first, then the Co-founders. Names and job titles stay as written.

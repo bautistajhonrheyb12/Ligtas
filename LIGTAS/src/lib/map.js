@@ -122,7 +122,7 @@ export function createLigtasMap(container, center = null, zoom = 13, { zoomPosit
   if (center) map.setView(center, zoom)
   else frameArea(map)
 
-  L.tileLayer(mapTileUrl, { attribution: mapAttribution, bounds: tileBounds, maxZoom: MAX_ZOOM }).addTo(map)
+  L.tileLayer(mapTileUrl, { attribution: mapAttribution, bounds: tileBounds, maxZoom: MAX_ZOOM, crossOrigin: true }).addTo(map)
   L.control.zoom({ position: zoomPosition }).addTo(map)
   // Between the tiles and the markers, and never catches clicks.
   const maskPane = map.createPane('areaMask')
