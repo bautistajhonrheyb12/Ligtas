@@ -64,6 +64,8 @@ const TEXT = {
     gps: { good: 'GPS good', fair: 'GPS fair', poor: 'GPS weak', lost: 'GPS lost' },
     gpsLost: 'GPS signal lost. Showing your last known position.',
     gpsDenied: 'Location access is off. Allow location for this site in your browser settings to navigate.',
+    gpsUnavailable: 'Your location could not be determined right now. Move to a clearer area and try again.',
+    gpsTimeout: 'Finding your location took too long. Check GPS signal and try again.',
     offlineReroute: 'You left the route, but the route cannot be recalculated right now. Head back to the blue line or check your connection.',
     rerouted: 'Route recalculated.',
     destinationMoved: 'The person moved {distance}. Route updated to where they are now.',
@@ -136,6 +138,8 @@ const TEXT = {
     gps: { good: 'Malakas ang GPS', fair: 'Katamtaman ang GPS', poor: 'Mahina ang GPS', lost: 'Walang GPS' },
     gpsLost: 'Nawala ang GPS. Ipinapakita ang huling alam mong lokasyon.',
     gpsDenied: 'Naka-off ang lokasyon. Payagan ang lokasyon para sa site na ito sa browser settings para makapag-navigate.',
+    gpsUnavailable: 'Hindi matukoy ang lokasyon mo ngayon. Lumipat sa mas bukas na lugar at subukan muli.',
+    gpsTimeout: 'Matagal nahanap ang lokasyon mo. Tingnan ang GPS signal at subukan muli.',
     offlineReroute: 'Lumihis ka sa ruta pero hindi makalkula ang bagong ruta ngayon. Bumalik sa asul na linya o tingnan ang koneksyon mo.',
     rerouted: 'Nakalkula na ang bagong ruta.',
     destinationMoved: 'Lumipat ang tao nang {distance}. Na-update ang ruta papunta sa kinaroroonan nila ngayon.',
@@ -194,10 +198,10 @@ function spokenDistance(meters) {
   return `${(meters / 1000).toFixed(1)} kilometers`
 }
 
-function speak(text) {
-  if (!('speechSynthesis' in window)) return
+function speak(text, lang = 'en') {
+  if (!('speechSynthesis' in window) || !text) return
   const utterance = new SpeechSynthesisUtterance(text)
-  utterance.lang = 'en-US'
+  utterance.lang = lang === 'tl' ? 'fil-PH' : 'en-US'
   window.speechSynthesis.cancel()
   window.speechSynthesis.speak(utterance)
 }
@@ -257,6 +261,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
   const [reportBusy, setReportBusy] = useState(false)
   const [arrivalDone, setArrivalDone] = useState(false)
   const [gps, setGps] = useState({ quality: 'lost', speed: null, denied: false })
+  const [gpsRetry, setGpsRetry] = useState(0)
   const [voiceOn, setVoiceOn] = useState(true)
   const [headingUp, setHeadingUp] = useState(true)
   const [following, setFollowing] = useState(true)
@@ -269,10 +274,10 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
   const mapRef = useRef(null)
   const layers = useRef({})
   const fixRef = useRef(null)
-  const live = useRef({ planned: false, navigating: false, route: null, hint: 0, displayed: null, heading: 0, spoken: new Set(), deviation: createDeviationTracker(), lastReroute: 0, rerouting: false, frame: 0 })
+  const live = useRef({ planned: false, navigating: false, route: null, hint: 0, displayed: null, heading: 0, spoken: new Set(), deviation: createDeviationTracker(), lastReroute: 0, rerouting: false, pendingHazardCheck: false, frame: 0 })
   // Latest values for the GPS callback, which is registered once.
   const state = useRef({})
-  state.current = { phase, mode, voiceOn, following, headingUp, zones, t, hazardDataCurrent, destinationUnavailable }
+  state.current = { phase, mode, voiceOn, following, headingUp, zones, t, lang, plan, hazardDataCurrent, destinationUnavailable }
   const planRequest = useRef(null)
   const initialRouteRef = useRef(initialRoute)
   useEffect(() => () => planRequest.current?.abort(), [])
@@ -346,7 +351,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       setError(null)
     } else {
       live.current.rerouting = true
-      setBanner(t.rerouting)
+      setBanner(state.current.t.rerouting)
     }
     try {
       if (state.current.destinationUnavailable) {
@@ -430,6 +435,10 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       if (planRequest.current === controller) {
         live.current.rerouting = false
         live.current.lastReroute = Date.now()
+        if (live.current.pendingHazardCheck) {
+          live.current.pendingHazardCheck = false
+          queueMicrotask(() => evaluateHazardReroute())
+        }
       }
     }
   }
@@ -475,7 +484,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
     current.deviation.reset()
     // Hazards this route passes (cautions, or any hazard on an unsafe route),
     // with where they begin, for "hazard ahead" warnings.
-    current.hazardsAhead = hazardsAlongRoute(route, zones)
+    current.hazardsAhead = hazardsAlongRoute(route, state.current.zones)
     current.warned = new Set()
     const group = layers.current.routes
     group.clearLayers()
@@ -485,10 +494,10 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
     setFollowing(true)
     setBanner(message)
     if (message) setTimeout(() => setBanner((value) => (value === message ? '' : value)), 6000)
-    const first = route.maneuvers[0]
+    const first = route.maneuvers?.[0]
     if (state.current.voiceOn) {
       const intro = isReroute ? message : `Starting route to ${destination.name}.`
-      speak(`${intro} ${route.safe ? '' : 'Warning. This route is not safe. '}${first.verbal}`)
+      speak(`${intro} ${route.safe ? '' : 'Warning. This route is not safe. '}${first?.verbal ?? ''}`.trim(), state.current.lang)
     }
     if (!isReroute) onStart?.()
     if (fixRef.current) onFix(fixRef.current)
@@ -503,14 +512,20 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       const distance = startsAt - alongM
       if (distance > lookAhead || distance < -zone.radiusM || current.warned.has(zone.id)) continue
       current.warned.add(zone.id)
-      const sourceText = zoneSource(zone, t, lang)
+      const sourceText = zoneSource(zone, s.t, s.lang)
       const source = sourceText.charAt(0).toLowerCase() + sourceText.slice(1)
+      const label = zoneName(zone, s.lang)
       const message = distance > 20
-        ? fill(t.hazardAhead, { label: zoneName(zone, lang), source, distance: formatMeters(distance) })
-        : fill(t.hazardHere, { label: zoneName(zone, lang), source })
+        ? fill(s.t.hazardAhead, { label, source, distance: formatMeters(distance) })
+        : fill(s.t.hazardHere, { label, source })
       setBanner(message)
       setTimeout(() => setBanner((value) => (value === message ? '' : value)), 9000)
-      if (s.voiceOn) speak(distance > 20 ? `Caution. ${zone.label} ahead in ${spokenDistance(distance)}.` : `Caution. You are passing ${zone.label}.`)
+      if (s.voiceOn) {
+        const spoken = s.lang === 'tl'
+          ? message
+          : (distance > 20 ? `Caution. ${label} ahead in ${spokenDistance(distance)}.` : `Caution. You are passing ${label}.`)
+        speak(spoken, s.lang)
+      }
       break
     }
   }
@@ -548,7 +563,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       setRotation(0)
       mapRef.current.setView(targetRef.current, 17, { animate: true })
       setPhase('arrived')
-      if (s.voiceOn) speak(`You have arrived at ${destination.name}.`)
+      if (s.voiceOn) speak(`You have arrived at ${destination.name}.`, s.lang)
       onArrive?.()
       return
     }
@@ -556,7 +571,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
     if (s.voiceOn) {
       const due = dueAnnouncement(progress, s.mode, current.spoken)
       const verbal = due?.maneuver.verbal ?? ''
-      if (due) speak(due.stage === 'now' ? verbal : `In ${spokenDistance(progress.distanceToNextM)}, ${verbal.charAt(0).toLowerCase()}${verbal.slice(1)}`)
+      if (due) speak(due.stage === 'now' ? verbal : `In ${spokenDistance(progress.distanceToNextM)}, ${verbal.charAt(0).toLowerCase()}${verbal.slice(1)}`, s.lang)
     }
     if (s.following) followCamera(shown, heading, fix.speed)
     const off = current.deviation.update(projection.offsetM, fix.accuracy, Date.now())
@@ -621,7 +636,10 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
     }
     let lastPoint = null
     const handle = (position) => {
-      const point = [position.coords.latitude, position.coords.longitude]
+      const lat = position?.coords?.latitude
+      const lng = position?.coords?.longitude
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6)) return
+      const point = [lat, lng]
       // A heading from the GPS if moving; otherwise from the last two fixes.
       let heading = position.coords.heading
       if ((heading == null || Number.isNaN(heading) || (position.coords.speed ?? 0) < 1) && lastPoint && distanceM(lastPoint, point) > 5) heading = bearing(lastPoint, point)
@@ -639,7 +657,14 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       if (watchError.code === watchError.PERMISSION_DENIED) {
         setGps((value) => ({ ...value, denied: true, quality: 'lost' }))
         if (state.current.phase === 'locating') {
-          setError({ kind: 'gps', message: t.gpsDenied })
+          setError({ kind: 'gps', message: state.current.t.gpsDenied })
+          setPhase('error')
+        }
+      } else {
+        setGps((value) => ({ ...value, quality: 'lost' }))
+        if (state.current.phase === 'locating') {
+          const message = watchError.code === watchError.TIMEOUT ? state.current.t.gpsTimeout : state.current.t.gpsUnavailable
+          setError({ kind: 'gps-retry', message })
           setPhase('error')
         }
       }
@@ -654,26 +679,35 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       navigator.geolocation.clearWatch(watchId)
       clearInterval(timer)
     }
-  }, [])
+  }, [gpsRetry])
 
   // A newly reported hazard on the current route triggers a reroute.
-  useEffect(() => {
+  function evaluateHazardReroute() {
+    const s = state.current
     const fix = fixRef.current
-    if (requireHazardAvoidance && fix && ['preview', 'planning'].includes(state.current.phase)) {
+    if (requireHazardAvoidance && fix && ['preview', 'planning'].includes(s.phase)) {
       planRoutes({ origin: fix.point })
       return
     }
     const route = live.current.route
-    if (!live.current.navigating || !route || !fix || live.current.rerouting) return
+    if (!live.current.navigating || !route || !fix) return
+    if (live.current.rerouting) {
+      live.current.pendingHazardCheck = true
+      return
+    }
     const ahead = route.coords.slice(live.current.hint)
     const blocking = requireHazardAvoidance
-      ? assessRoute({ coords: ahead }, zones, fix.point, targetRef.current).blocking
-      : routeExposure(ahead, zones).filter((zone) => zone.kind !== 'caution' && !plan?.containingIds?.has(zone.id) && !route.blocking?.some((known) => known.id === zone.id))
-    if (requireHazardAvoidance && (!hazardDataCurrent || destinationUnavailable)) {
+      ? assessRoute({ coords: ahead }, s.zones, fix.point, targetRef.current).blocking
+      : routeExposure(ahead, s.zones).filter((zone) => zone.kind !== 'caution' && !s.plan?.containingIds?.has(zone.id) && !route.blocking?.some((known) => known.id === zone.id))
+    if (requireHazardAvoidance && (!s.hazardDataCurrent || s.destinationUnavailable)) {
       planRoutes({ origin: fix.point, heading: fix.heading, reroute: true })
     } else if (blocking.length) {
-      planRoutes({ origin: fix.point, heading: fix.heading, reroute: true, reason: fill(t.reroutedHazard, { label: zoneName(blocking[0], lang) }) })
+      planRoutes({ origin: fix.point, heading: fix.heading, reroute: true, reason: fill(s.t.reroutedHazard, { label: zoneName(blocking[0], s.lang) }) })
     }
+  }
+
+  useEffect(() => {
+    evaluateHazardReroute()
   }, [zones, hazardDataCurrent, destinationUnavailable])
 
   // Map rotation follows the direction of travel only while following.
@@ -745,8 +779,14 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
 
   const retry = () => {
     const fix = fixRef.current
-    if (fix) planRoutes({ origin: fix.point })
-    else setPhase('locating')
+    if (fix) {
+      planRoutes({ origin: fix.point })
+    } else {
+      setError(null)
+      setGps((value) => ({ ...value, quality: 'lost' }))
+      setPhase('locating')
+      setGpsRetry((n) => n + 1)
+    }
   }
 
   const changeMode = (next) => {
@@ -823,7 +863,7 @@ export function NavigationView({ destination, points = EMPTY_REPORTS, reports = 
       {phase === 'planning' && <p class="nav-wait"><span class="btn-spinner" aria-hidden="true" /> {t.planning}</p>}
 
       {phase === 'error' && <div class="nav-error">
-        <p role="alert">{error?.kind === 'gps' ? error.message : t.routeErrors[error?.kind] ?? (error?.message || t.routeErrors.service)}</p>
+        <p role="alert">{error?.kind === 'gps' || error?.kind === 'gps-retry' ? error.message : t.routeErrors[error?.kind] ?? (error?.message || t.routeErrors.service)}</p>
         {!destinationUnavailable && <p class="nav-warning">{t.googleWarning}</p>}
         <div class="nav-actions">
           {error?.kind !== 'gps' && <button type="button" class="nav-primary" onClick={retry}>{t.retry}</button>}

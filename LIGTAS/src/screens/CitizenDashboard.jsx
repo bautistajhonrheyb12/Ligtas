@@ -55,7 +55,7 @@ import { NavigationView } from '../components/NavigationView.jsx'
 import { isRoughFix } from '../lib/map.js'
 import { findEvacuationRoute, nearestCenters as rankNearestCenters } from '../lib/evacuation.js'
 import { hazardZones } from '../lib/hazards.js'
-import { formatMeters, formatMinutes } from '../lib/navigation.js'
+import { distanceM, formatMeters, formatMinutes } from '../lib/navigation.js'
 import { CitizenMap } from './citizen/CitizenMap.jsx'
 import { CenterKindChip, CentersDirectory, capacityLine } from '../components/CentersDirectory.jsx'
 import { OCCUPANT_LIMIT, addressParts, canNavigateToCenter, centerAvailabilityKey, centerLoad, centerTitle } from '../lib/centers.js'
@@ -222,6 +222,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // Travel time by road to each open center (null: no safe road route),
   // populated when the citizen explicitly requests evacuation routing.
   const [travelTimes, setTravelTimes] = useState(null)
+  const travelTimesOriginRef = useRef(null)
   const [isFindingSafeCenter, setIsFindingSafeCenter] = useState(false)
   const [routingHazards, setRoutingHazards] = useState([])
   const [hazardDataCurrent, setHazardDataCurrent] = useState(false)
@@ -336,6 +337,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   useEffect(() => {
     if (!isOnline) {
       setHazardDataCurrent(false)
+      travelTimesOriginRef.current = null
       setTravelTimes(null)
       routeRequestRef.current?.abort()
       return undefined
@@ -650,6 +652,19 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // Without a location yet, the search waits for the first fix and then
   // carries on by itself (no second tap); a refused location ends the wait.
   const pendingEvacuationRef = useRef(false)
+  useEffect(() => {
+    if (!travelTimes) return
+    if (!userPosition) {
+      travelTimesOriginRef.current = null
+      setTravelTimes(null)
+      return
+    }
+    if (travelTimesOriginRef.current && distanceM(travelTimesOriginRef.current, [userPosition.latitude, userPosition.longitude]) > 100) {
+      travelTimesOriginRef.current = null
+      setTravelTimes(null)
+    }
+  }, [userPosition?.latitude, userPosition?.longitude, travelTimes])
+
   const goToNearestSafeCenter = async () => {
     if (routeRequestRef.current) return
     if (!userPosition) {
@@ -695,17 +710,14 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
     routeRequestRef.current = controller
     setIsFindingSafeCenter(true)
     try {
-      let data
-      try {
-        data = await freshEvacuationData()
-      } catch {
-        if (!centers.length) throw new Error('no-data')
-        data = { centers, zones: activeZones }
-      }
+      const data = await freshEvacuationData()
       const search = { ...data, origin, mode: evacuationMode, needs: { householdSize, needsAccessible }, signal: controller.signal }
       const result = await findEvacuationRoute(search)
       if (controller.signal.aborted) return
-      if (result.roadMetrics?.size) setTravelTimes(new Map(result.roadMetrics))
+      if (result.roadMetrics?.size) {
+        travelTimesOriginRef.current = origin
+        setTravelTimes(new Map(result.roadMetrics))
+      }
       openFromResult(result)
     } catch {
       if (!controller.signal.aborted) pushToast(t('evacuateUnavailable', { rescueNumber: rescueHotline.display }), 'urgent')

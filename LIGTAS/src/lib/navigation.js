@@ -74,8 +74,21 @@ export function projectOnRoute(point, coords, cumulative, hintIndex = 0) {
 // turn is, and how much distance and time remain.
 export function routeProgress(route, alongM) {
   const { maneuvers, cumulative } = route
-  const total = cumulative[cumulative.length - 1]
+  const total = cumulative[cumulative.length - 1] ?? 0
   const along = Math.max(0, Math.min(total, alongM))
+  if (!maneuvers?.length) {
+    const remainingM = Math.max(0, total - along)
+    const timeS = Number(route.timeS) || 0
+    return {
+      currentIndex: 0,
+      current: { type: 4, instruction: 'Proceed to the destination', verbal: 'Proceed to the destination.', beginIndex: 0, streets: [], timeS },
+      next: null,
+      distanceToNextM: remainingM,
+      remainingM,
+      remainingTimeS: total > 0 ? timeS * (remainingM / total) : timeS,
+      roadName: null,
+    }
+  }
   let current = 0
   for (let i = 0; i < maneuvers.length; i += 1) {
     if (cumulative[maneuvers[i].beginIndex] <= along + 0.5) current = i

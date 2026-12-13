@@ -102,12 +102,20 @@ export function progressiveSearchRings(origin, centers, zones = [], needs = {}, 
 
 function buildNearbyRoute(origin, destination, straightM, zones) {
   const coords = [origin, destination]
+  const timeS = Math.max(1, Math.round(straightM / 1.2))
   const base = {
     coords,
     cumulative: cumulativeDistances(coords),
-    maneuvers: [],
+    maneuvers: [{
+      type: 4,
+      instruction: 'Proceed to the evacuation center',
+      verbal: 'Proceed to the evacuation center.',
+      streets: [],
+      beginIndex: 0,
+      timeS,
+    }],
     distanceM: straightM,
-    timeS: Math.max(1, Math.round(straightM / 1.2)),
+    timeS,
     via: null,
     nearby: true,
     destination,
@@ -137,10 +145,11 @@ function isBetterVerifiedCandidate(next, current) {
 }
 
 function cacheSignature({ mode, candidates, zones, needs, radii }) {
-  const centerSig = candidates.map((c) => `${c.id}:${c.latitude},${c.longitude}:${c.tier}`).join('|')
+  const centerSig = candidates
+    .map((c) => `${c.id}:${c.latitude},${c.longitude}:${c.tier}:${c.occupants ?? 0}:${c.occupancy_version ?? 0}:${c.status ?? ''}`)
+    .join('|')
   const zoneSig = zones
-    .filter((z) => z.kind !== 'caution')
-    .map((z) => `${z.id}:${z.kind}:${z.lat},${z.lng}:${z.radiusM}`)
+    .map((z) => `${z.id}:${z.kind}:${z.lat},${z.lng}:${z.radiusM}:${z.generalized ? 1 : 0}`)
     .sort()
     .join('|')
   return `${mode}#${needs?.householdSize ?? 1}:${needs?.needsAccessible ? 1 : 0}#${radii.join(',')}#${centerSig}#${zoneSig}`
@@ -310,13 +319,9 @@ export async function findEvacuationRoute({
 
       // 1. Expand progressive radius wave whenever unchecked rings could still
       //    contain a center with a shorter actual road route than currentBoundM.
-      if (nextUnchecked && nextUnchecked.distanceM < currentBoundM) {
+      if (nextUnchecked && nextUnchecked.distanceM < currentBoundM && routeChecks < MAX_ROUTE_VERIFICATIONS) {
         const batch = collectWaveBatch(currentBoundM)
         if (!batch.length) break
-        batch.forEach(({ center, ringRadiusM }) => {
-          scannedIds.add(center.id)
-          maxScannedRadiusM = Math.max(maxScannedRadiusM ?? 0, ringRadiusM)
-        })
 
         let matrixCells = null
         try {
@@ -349,14 +354,20 @@ export async function findEvacuationRoute({
 
         if (matrixCells) {
           batch.forEach(({ center, ringRadiusM }, idx) => {
+            scannedIds.add(center.id)
+            maxScannedRadiusM = Math.max(maxScannedRadiusM ?? 0, ringRadiusM)
             const cell = matrixCells[idx]
             roadMetrics.set(center.id, cell)
             if (cell) pending.push({ center, matrix: cell, ringRadiusM })
           })
         } else {
           // Direct `/route` fallback when matrix cannot evaluate this batch.
+          // Only mark centers as scanned once actually checked so budget-capped
+          // trailing batch entries do not inflate maxScannedRadiusM.
           for (const { center, ringRadiusM } of batch) {
             if (routeChecks >= MAX_ROUTE_VERIFICATIONS) break
+            scannedIds.add(center.id)
+            maxScannedRadiusM = Math.max(maxScannedRadiusM ?? 0, ringRadiusM)
             routeChecks += 1
             const destination = [center.latitude, center.longitude]
             const { polygons } = avoidAreas(zones, origin, destination)

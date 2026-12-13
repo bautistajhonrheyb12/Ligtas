@@ -7,7 +7,7 @@
 // server finds the nearest named road, and the address says how far it is.
 import { requestNearbyRoads } from './routing.js'
 
-export const GEOCODER_URL = 'https://nominatim.openstreetmap.org/reverse'
+export const GEOCODER_URL = import.meta.env?.VITE_GEOCODER_URL || 'https://nominatim.openstreetmap.org/reverse'
 
 const MIN_GAP_MS = 1100
 const TIMEOUT_MS = 8000

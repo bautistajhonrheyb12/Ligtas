@@ -1001,9 +1001,9 @@ if (process.env.ONLY !== 'old') {
     from public.evacuation_centers where barangay is not null`)
   check('1 official center and 30 temporary sites', s.official === 1 && s.temporary === 30, JSON.stringify(s))
   check('22 covered courts estimated at 100–150, 9 unverified, none documented', s.courts === 22 && s.unverified === 9 && s.documented === 0, JSON.stringify(s))
-  // The re-checked list (20261211190000) confirms the 18 pins here that are still as seeded;
-  // the live table differs because admins had confirmed some in the app (see 'Confirmed center pins').
-  check('after the pins updates: 30 pins (18 confirmed from the re-checked list, 12 unconfirmed), 1 without a pin, no suggestions left', s.pinned === 12 && s.confirmed === 18 && s.unpinned === 1 && s.suggested === 0, JSON.stringify(s))
+  // After 20261211190000 + 20261213093000, all 25 matched re-checked pins are confirmed
+  // and 5 unmatched/ambiguous pins remain unconfirmed (plus 1 row without coordinates).
+  check('after the pins updates: 30 pins (25 confirmed from the re-checked list, 5 unconfirmed), 1 without a pin, no suggestions left', s.pinned === 5 && s.confirmed === 25 && s.unpinned === 1 && s.suggested === 0, JSON.stringify(s))
   check('all 24 barangays are covered', s.barangays === 24, JSON.stringify(s))
   check('imported centers start with no occupants', s.fresh)
   const official = await one(`select name, barangay, facility_type, contact_numbers from public.evacuation_centers where classification = 'official'`)
@@ -3845,6 +3845,43 @@ if (process.env.ONLY !== 'old') {
   const p3EntryResolved = famResolved?.members?.find((m) => m.user_id === ids.p3cit)
   check('my_family exposes sos_status Resolved with sos_resolved_at',
     p3EntryResolved?.sos_status === 'Resolved' && Boolean(p3EntryResolved?.sos_resolved_at), JSON.stringify(p3EntryResolved))
+}
+{
+  startSection('Audit Phase 4: Missed center pin confirmation & admin edit preservation (AUD-05)')
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '', false);`)
+  const migrationSql = fs.readFileSync(path.join(dir, '20261213093000_audit_phase4_confirm_missed_center_pins.sql'), 'utf8')
+  const missedRows = [1, 4, 5, 8, 11, 12, 19].map((n) => `Inventory of Evacuation Centers, Santa Maria, Bulacan (row ${n})`)
+
+  await db.exec('begin')
+  try {
+    // Restore the 7 rows back to their exact 17-digit 20261127 seeded coordinates,
+    // except customize row 4 as an admin edit that must NOT be overwritten.
+    await db.exec(`
+      update public.evacuation_centers set latitude = 14.809876361232376, longitude = 120.95979420026985, location_status = 'unconfirmed'
+      where source = 'Inventory of Evacuation Centers, Santa Maria, Bulacan (row 1)';
+      update public.evacuation_centers set latitude = 14.8001, longitude = 120.9921, location_status = 'unconfirmed'
+      where source = 'Inventory of Evacuation Centers, Santa Maria, Bulacan (row 4)';
+      update public.evacuation_centers set latitude = 14.824599618272234, longitude = 121.00984195215827, location_status = 'unconfirmed'
+      where source = 'Inventory of Evacuation Centers, Santa Maria, Bulacan (row 5)';
+      update public.evacuation_centers set latitude = 14.851294817192262, longitude = 120.97817807851168, location_status = 'unconfirmed'
+      where source = 'Inventory of Evacuation Centers, Santa Maria, Bulacan (row 8)';
+      update public.evacuation_centers set latitude = 14.83577375337853, longitude = 120.97636155315305, location_status = 'unconfirmed'
+      where source = 'Inventory of Evacuation Centers, Santa Maria, Bulacan (row 11)';
+      update public.evacuation_centers set latitude = 14.816303173104533, longitude = 120.94665343743848, location_status = 'unconfirmed'
+      where source = 'Inventory of Evacuation Centers, Santa Maria, Bulacan (row 12)';
+      update public.evacuation_centers set latitude = 14.819462392781727, longitude = 120.96027807942941, location_status = 'unconfirmed'
+      where source = 'Inventory of Evacuation Centers, Santa Maria, Bulacan (row 19)';
+    `)
+    await db.exec(migrationSql)
+    const rows = (await db.query(`select source, latitude, longitude, location_status from public.evacuation_centers where source = any($1::text[])`, [missedRows])).rows
+    const bySource = new Map(rows.map((r) => [r.source, r]))
+    const seededConfirmed = [1, 5, 8, 11, 12, 19].every((n) => bySource.get(`Inventory of Evacuation Centers, Santa Maria, Bulacan (row ${n})`)?.location_status === 'confirmed')
+    const customPreserved = bySource.get('Inventory of Evacuation Centers, Santa Maria, Bulacan (row 4)')?.location_status === 'unconfirmed'
+      && Math.abs(bySource.get('Inventory of Evacuation Centers, Santa Maria, Bulacan (row 4)').latitude - 14.8001) < 1e-9
+    check('Phase 4 pin migration confirms untouched seeded rows and preserves admin-moved row', seededConfirmed && customPreserved, JSON.stringify(rows))
+  } finally {
+    await db.exec('rollback')
+  }
 }
 console.log('\nSummary')
 for (const { name, ok, failed } of sections) console.log(`  ${name}: ${ok} passed${failed ? `, ${failed} FAILED` : ''}`)

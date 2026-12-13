@@ -48,13 +48,14 @@ export function hazardZones({ points = [], reports = [], now = Date.now() }) {
     // Public reports use the center of a 0.002-degree cell. Account for the
     // maximum displacement between the cell center and the original point.
     const cellBufferM = report.generalized ? 160 : 0
+    const generalized = Boolean(report.generalized)
     if (report.status === 'Pending') {
       // Unverified: never closes a road, only warns.
-      zones.push({ ...base, kind: 'caution', radiusM: RADIUS.unverified, sourceKind: 'unverifiedReport', source: `Unverified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'caution', radiusM: RADIUS.unverified, generalized, sourceKind: 'unverifiedReport', source: `Unverified ${name.toLowerCase()} report` })
     } else if (isClosure) {
-      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure + cellBufferM, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'closure', radiusM: RADIUS.closure + cellBufferM, generalized, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
     } else {
-      zones.push({ ...base, kind: 'hazard', radiusM: (report.report_type === 'Flooding' ? RADIUS.flood : RADIUS.otherHazard) + cellBufferM, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
+      zones.push({ ...base, kind: 'hazard', radiusM: (report.report_type === 'Flooding' ? RADIUS.flood : RADIUS.otherHazard) + cellBufferM, generalized, sourceKind: 'verifiedReport', source: `Verified ${name.toLowerCase()} report` })
     }
   }
   return zones
@@ -90,14 +91,21 @@ export function avoidAreas(zones, origin, destination) {
     if (containsPoint(zone, origin) || containsPoint(zone, destination)) containing.push(zone)
     else candidates.push(zone)
   }
-  const tripMid = [(origin[0] + destination[0]) / 2, (origin[1] + destination[1]) / 2]
+  const corridor = [origin, destination]
   candidates.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'closure' ? -1 : 1)
-    || distanceM([a.lat, a.lng], tripMid) - distanceM([b.lat, b.lng], tripMid))
+    || Math.max(0, distanceToRoute([a.lat, a.lng], corridor) - a.radiusM)
+      - Math.max(0, distanceToRoute([b.lat, b.lng], corridor) - b.radiusM)
+    || b.radiusM - a.radiusM)
   const used = []
   const skipped = []
   let outline = 0
   let vertices = 0
   for (const zone of candidates) {
+    // Skip zones completely covered by an already-selected exclusion polygon so
+    // duplicate/overlapping hazard pins do not consume polygon budget.
+    if (used.some((existing) => distanceM([existing.lat, existing.lng], [zone.lat, zone.lng]) + zone.radiusM <= existing.radiusM)) {
+      continue
+    }
     const zoneOutline = 2 * SIDES * (zone.radiusM / Math.cos(Math.PI / SIDES)) * Math.sin(Math.PI / SIDES)
     if (outline + zoneOutline > MAX_OUTLINE_M || vertices + SIDES + 1 > MAX_VERTICES) {
       skipped.push(zone)
@@ -137,7 +145,10 @@ export function assessRoute(route, zones, origin, destination) {
   const exposure = routeExposure(route.coords, zones)
   const blocking = exposure.filter((zone) => {
     if (zone.kind === 'caution') return false
-    if (zone.kind === 'closure' || containsPoint(zone, destination) || !containsPoint(zone, origin)) return true
+    // Exact closures at the user's start still block routes, whereas a generalized
+    // (~195 m) public closure cell only blocks destinations or re-entry so the
+    // person can still evacuate outward toward clear roads.
+    if ((zone.kind === 'closure' && !zone.generalized) || containsPoint(zone, destination) || !containsPoint(zone, origin)) return true
     const firstOutside = route.coords.findIndex((point) => !containsPoint(zone, point))
     return firstOutside === -1 || routeExposure(route.coords.slice(firstOutside), [zone]).length > 0
   })

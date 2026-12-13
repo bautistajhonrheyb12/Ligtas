@@ -13,6 +13,7 @@ import {
   travelTimesToCenters,
 } from '../src/lib/evacuation.js'
 import { assessRoute, avoidAreas, hazardZones } from '../src/lib/hazards.js'
+import { routeProgress } from '../src/lib/navigation.js'
 
 const now = Date.parse('2026-12-10T08:00:00.000Z')
 const headcount = new Date(now).toISOString()
@@ -458,4 +459,61 @@ test('edge cases: invalid GPS, out-of-range (>10 km), routing API error fallback
   const moved = await findEvacuationRoute({ origin: [14.8205, 120.96], centers: [nearbyCenter], zones: [] })
   assert.equal(moved.status, 'found')
   assert.ok(calls > callsAfterFirst)
+})
+
+test('Phase 4 remediation (AUD-04, AUD-15, AUD-23, AUD-26): nearby progress, generalized closure exit, polygon dedup & cache keys', async (t) => {
+  clearEvacuationCache()
+  const origin = [14.85, 120.99]
+
+  // AUD-04: routeProgress never crashes on empty maneuvers and nearby routes include a valid arrive step.
+  const emptyProgress = routeProgress({ coords: [origin, [14.8503, 120.99]], cumulative: [0, 33], maneuvers: [], timeS: 28 }, 10)
+  assert.equal(emptyProgress.current.type, 4)
+  assert.equal(emptyProgress.next, null)
+  assert.ok(emptyProgress.remainingM > 20 && emptyProgress.remainingTimeS > 0)
+
+  const nearbyCenter = makeCenter('nearby-40m', { latitude: 14.85036, longitude: 120.99 })
+  const nearbyRes = await findEvacuationRoute({ origin, centers: [nearbyCenter], zones: [] })
+  assert.equal(nearbyRes.status, 'nearby')
+  assert.ok(nearbyRes.route.maneuvers.length >= 1)
+  const nearbyHud = routeProgress(nearbyRes.route, 0)
+  assert.equal(nearbyHud.current.instruction, 'Proceed to the evacuation center')
+
+  // AUD-15: Generalized 195m road closure allows outward exit while non-generalized exact closure still blocks.
+  const genZones = hazardZones({
+    reports: [{ id: 'gen-cls', latitude: origin[0], longitude: origin[1], report_type: 'Blocked road', status: 'Verified', generalized: true, expires_at: new Date(now + 60000).toISOString() }],
+    now,
+  })
+  assert.equal(genZones[0].generalized, true)
+  const exitCoords = [origin, [14.855, 120.99]]
+  assert.equal(assessRoute({ coords: exitCoords }, genZones, origin, [14.855, 120.99]).safe, true)
+  assert.equal(assessRoute({ coords: [origin, [14.855, 120.99], origin, [14.856, 120.99]] }, genZones, origin, [14.856, 120.99]).safe, false)
+
+  // AUD-23: Avoid duplicate/contained polygons so overlapping hazard pins do not exhaust polygon budget.
+  const overlapping = [
+    { id: 'big', kind: 'hazard', lat: 14.855, lng: 120.99, radiusM: 300 },
+    { id: 'dup1', kind: 'hazard', lat: 14.85505, lng: 120.99, radiusM: 120 },
+    { id: 'dup2', kind: 'hazard', lat: 14.85495, lng: 120.99005, radiusM: 150 },
+    { id: 'corridor', kind: 'hazard', lat: 14.862, lng: 120.99, radiusM: 120 },
+  ]
+  const avoided = avoidAreas(overlapping, origin, [14.87, 120.99])
+  assert.deepEqual(avoided.used.map((z) => z.id), ['big', 'corridor'])
+
+  // AUD-26: cacheSignature busts when caution zones change or center occupancy changes.
+  clearEvacuationCache()
+  let fetchCalls = 0
+  const centerA = makeCenter('cache-a', { latitude: 14.854, longitude: 120.99, occupants: 20, occupancy_version: 1 })
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetchCalls += 1
+    return Response.json({
+      sources_to_targets: [[{ time: 180, distance: 0.6 }]],
+      trip: { legs: [{ shape: encodeShape([origin, [centerA.latitude, centerA.longitude]]), maneuvers: [] }], summary: { time: 180, length: 0.6 } },
+    })
+  })
+  await findEvacuationRoute({ origin, centers: [centerA], zones: [] })
+  const calls1 = fetchCalls
+  await findEvacuationRoute({ origin, centers: [centerA], zones: [{ id: 'c1', kind: 'caution', lat: 14.852, lng: 120.99, radiusM: 60 }] })
+  const calls2 = fetchCalls
+  assert.ok(calls2 > calls1)
+  await findEvacuationRoute({ origin, centers: [{ ...centerA, occupants: 45, occupancy_version: 2 }], zones: [{ id: 'c1', kind: 'caution', lat: 14.852, lng: 120.99, radiusM: 60 }] })
+  assert.ok(fetchCalls > calls2)
 })
