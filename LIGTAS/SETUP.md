@@ -1613,6 +1613,34 @@ SMS credits. Run them from the `LIGTAS/` folder:
 The `LIGTAS_PGLITE_MODULE` setting can point both parts at another copy of
 PGlite instead of step 1.
 
+## Demo accounts
+
+`scripts/demo-seed/` makes 450 synthetic accounts for demos: 350 residents,
+80 rescuers (MDRRMO, BFP, PNP, Red Cross and barangay emergency response teams)
+and 20 admins across the 24 barangays. 111 signed up from 3 November to
+9 December 2026 (all admins, 20 rescuers, 71 residents) and the other 339 (60
+rescuers, 279 residents) from 10 to 20 December, never after the day it runs: run it again with `--remove`
+first, on 20 December or later, to spread them over the whole range.
+Emails look like Gmail addresses (`maria_santos@gmail.com`) but each has an
+underscore, which Gmail never allows, so no real person can own one or reset
+its password. No phone numbers are set.
+
+1. Try it in memory first (needs step 1 above): `npm run seed:demo -- --pglite`.
+2. Seed a test project (the Supabase CLI must be logged in), in Git Bash:
+   `LIGTAS_DEMO_PASSWORD='choose-a-password' npm run seed:demo -- --project-ref <ref>`
+3. Seed the live project: `npm run seed:demo -- --project-ref bjpkhgfdymancqzsytlf --live`.
+   There each account gets its own random password that is never saved, so the
+   people show in lists but nobody can sign in as them (above all as a demo admin).
+4. Count only: `npm run seed:demo -- --project-ref <ref> --verify-only`.
+5. Remove them all again (only accounts this seed made): add `--remove` to step 2
+   or 3.
+
+Running it again adds only what is missing and never changes existing
+accounts. The last line reads `OK: 450 demo accounts = 350 residents + 80
+rescuers + 20 admins`. About 1 in 9 residents never confirmed their email and
+cannot sign in, and 20 residents carry a warning, pause, review or suspension.
+Demo admins have no admin rights until each sets up two-step sign-in (section 6).
+
 ## Notes
 
 - **Profile.** The round button with the person's initials, at the top right of

@@ -10,7 +10,8 @@
     "test": "npm run test:unit && npm run test:database",
     "test:unit": "node --test tests/*.test.js tests/*.test.mjs",
     "test:database": "node tests/database/run-checks.mjs",
-    "test:setup": "npm install --no-save @electric-sql/pglite@0.6.0"
+    "test:setup": "npm install --no-save @electric-sql/pglite@0.6.0",
+    "seed:demo": "node scripts/demo-seed/seed.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",
