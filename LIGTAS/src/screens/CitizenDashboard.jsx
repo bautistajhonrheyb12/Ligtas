@@ -549,7 +549,6 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
 
   // Guests have no barangay on file, so they see every public alert.
   const areaAlerts = isGuest ? alerts : alerts.filter((alert) => alertMatchesArea(alert, profile?.barangay))
-  const warningAlerts = areaAlerts.filter((alert) => alert.severity !== 'Low Severity')
   const visibleAlerts = alertsForSeverity(areaAlerts, alertFilter)
   // While the person's own SOS is open the home sheet keeps to the rescue: the
   // family list and the community numbers step aside until it is resolved.
@@ -850,13 +849,13 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   const tabs = isGuest
     ? [
       { id: 'home', icon: 'map', label: t('tabHome') },
-      { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: warningAlerts.length },
+      { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: areaAlerts.length },
       { id: 'hotlines', icon: 'phone', label: t('guestTabHotlines') },
       { id: 'prepare', icon: 'bag', label: t('tabPrepare') },
     ]
     : [
       { id: 'home', icon: 'map', label: t('tabHome') },
-      { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: warningAlerts.length },
+      { id: 'alerts', icon: 'bell', label: t('tabAlerts'), count: areaAlerts.length },
       { id: 'reports', icon: 'list', label: t('tabReports'), count: queuedReports.length },
       { id: 'prepare', icon: 'bag', label: t('tabPrepare') },
     ]

@@ -1203,7 +1203,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
     { id: 'active', label: t('rxTabActive'), icon: 'navigate', count: myReports.length, tone: 'info' },
     { id: 'map', label: t('rxTabMap'), icon: 'map' },
     { id: 'history', label: t('rxTabHistory'), icon: 'history' },
-    { id: 'alerts', label: t('rxTabAlerts'), icon: 'bell', count: urgentAlerts.length },
+    { id: 'alerts', label: t('rxTabAlerts'), icon: 'bell', count: alerts.length },
   ]
 
   const renderActions = (report) => {
