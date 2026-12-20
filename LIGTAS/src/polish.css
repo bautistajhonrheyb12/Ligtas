@@ -57,6 +57,20 @@
 }
 .rx-segment button:active,
 .citizen-alert-filter button:active { scale: .97; }
+/* Alert severity filter: All, Low, Moderate, High in one row, each count
+   under its label. Columns follow their words, so "Katamtaman" gets the room
+   it needs on a phone instead of breaking mid-word. */
+.alert-severity-filter { grid-template-columns: repeat(4, auto); }
+.alert-severity-filter button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 4px;
+  line-height: 1.15;
+}
+.alert-severity-filter button b { margin-left: 0; }
 
 /* app.css painted Cancel buttons green like the primary action. */
 .alert-cancel-button { border: 1px solid var(--ui-border-line); color: var(--ui-ink-text); background: rgb(var(--gray-100-bg)); }

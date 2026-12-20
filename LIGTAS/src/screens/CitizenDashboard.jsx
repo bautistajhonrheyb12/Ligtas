@@ -83,6 +83,7 @@ import { HouseholdPage, consentIsOld } from './citizen/Household.jsx'
 import { Tour } from '../components/Tour.jsx'
 import { ProfileButton, ProfilePage } from '../components/Profile.jsx'
 import { TOURS, markTourDone, tourDone } from '../lib/tours.js'
+import { ALERT_SEVERITY_FILTERS, alertsForSeverity } from '../lib/alertFilter.js'
 import { syncPush } from '../lib/push.js'
 import { AlertPhoto } from '../components/AlertFields.jsx'
 import { AlertAttribution } from '../components/AlertAttribution.jsx'
@@ -549,7 +550,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
   // Guests have no barangay on file, so they see every public alert.
   const areaAlerts = isGuest ? alerts : alerts.filter((alert) => alertMatchesArea(alert, profile?.barangay))
   const warningAlerts = areaAlerts.filter((alert) => alert.severity !== 'Low Severity')
-  const visibleAlerts = alertFilter === 'warnings' ? warningAlerts : areaAlerts
+  const visibleAlerts = alertsForSeverity(areaAlerts, alertFilter)
   // While the person's own SOS is open the home sheet keeps to the rescue: the
   // family list and the community numbers step aside until it is resolved.
   // Alerts are not on the sheet at all (the Alerts tab has its count).
@@ -1106,9 +1107,12 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
 
         {activeTab === 'alerts' && <div class="alerts-panel">
           <div class="alerts-header-row"><h2>{t('alertsTitle')}</h2><span class="severity-button">{areaAlerts.length}</span></div>
-          <div class="citizen-alert-filter" role="group" aria-label={t('alertFilterLabel')}>
-            <button type="button" aria-pressed={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{areaAlerts.length}</b></button>
-            <button type="button" aria-pressed={alertFilter === 'warnings'} class={alertFilter === 'warnings' ? 'is-active' : ''} onClick={() => setAlertFilter('warnings')}>{t('filterWarnings')} <b>{warningAlerts.length}</b></button>
+          <div class="citizen-alert-filter alert-severity-filter" role="group" aria-label={t('alertFilterLabel')}>
+            {ALERT_SEVERITY_FILTERS.map((level) => (
+              <button key={level} type="button" aria-pressed={alertFilter === level} class={alertFilter === level ? 'is-active' : ''} onClick={() => setAlertFilter(level)}>
+                {level === 'all' ? t('filterAll') : t(severityKeys[level])} <b>{alertsForSeverity(areaAlerts, level).length}</b>
+              </button>
+            ))}
           </div>
           <p class="section-hint">{isGuest
             ? <>{t('guestAlertsHint')} <button type="button" class="inline-link" onClick={guest.onRegister}>{t('guestRegister')}</button></>
@@ -1130,7 +1134,7 @@ export function CitizenDashboard({ onSignOut, notice = null, onNoticeShown, gues
               </div>
               <div class="alert-item__time">{timeAgo(item.createdAt, lang)}</div>
             </div>)}
-            {!alertsLoading && !alertsError && visibleAlerts.length === 0 && <EmptyState icon="bell">{alertFilter === 'warnings' ? t('noWarnings') : t('noAlerts')}</EmptyState>}
+            {!alertsLoading && !alertsError && visibleAlerts.length === 0 && <EmptyState icon="bell">{alertFilter === 'all' ? t('noAlerts') : t('noAlertsAtLevel', { level: t(severityKeys[alertFilter]) })}</EmptyState>}
           </div>
         </div>}
 

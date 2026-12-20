@@ -115,6 +115,7 @@ import { corroboration, incidentGroups } from '../lib/clusters.js'
 import { VERIFICATION_LABELS } from '../lib/verification.js'
 import { BARANGAYS } from '../lib/centers.js'
 import { MapLegend, staffLegend } from '../components/MapLegend.jsx'
+import { ALERT_SEVERITY_FILTERS, alertsForSeverity } from '../lib/alertFilter.js'
 
 const nextStage = { Assigned: 'En route', 'En route': 'On scene', 'On scene': 'In progress' }
 const stageButton = { Assigned: ['rxOnTheWay', 'navigate'], 'En route': ['rxOnScene', 'pin'], 'On scene': ['rxRescueStarted', 'heart'] }
@@ -891,7 +892,7 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
   // Only open calls with a position can be shown on the field map.
   const selectedCall = activeReports.find((report) => report.id === selectedCallId && report.latitude != null) ?? null
   const urgentAlerts = alerts.filter((alert) => alert.accent === 'red')
-  const visibleAlerts = alertFilter === 'urgent' ? alerts.filter((alert) => alert.severity !== 'Low Severity') : alerts
+  const visibleAlerts = alertsForSeverity(alerts, alertFilter)
   const latestUrgentAlert = urgentAlerts[0]
   const hour = new Date().getHours()
   const greeting = t(hour < 12 ? 'rxGoodMorning' : hour < 18 ? 'rxGoodAfternoon' : 'rxGoodEvening')
@@ -1477,9 +1478,12 @@ export function RescuerDashboard({ onSignOut, canStartTour = true }) {
           <div><h2 id="rx-alerts-title">{t('rxAlertsTitle')}</h2><small>{t('rxActiveUpdates', { n: alerts.length })}</small></div>
           <button type="button" class="rx-btn rx-btn--accent" onClick={() => { setAlertsError(''); setNewAlertPhoto(null); setIsAlertFormOpen(true) }}><Icon name="plus" size={18} /> {t('rxNewAlert')}</button>
         </div>
-        <div class="rx-segment" role="group" aria-label={t('rxAlertFilter')}>
-          <button type="button" aria-pressed={alertFilter === 'all'} class={alertFilter === 'all' ? 'is-active' : ''} onClick={() => setAlertFilter('all')}>{t('filterAll')} <b>{alerts.length}</b></button>
-          <button type="button" aria-pressed={alertFilter === 'urgent'} class={alertFilter === 'urgent' ? 'is-active' : ''} onClick={() => setAlertFilter('urgent')}>{t('filterWarnings')} <b>{alerts.filter((alert) => alert.severity !== 'Low Severity').length}</b></button>
+        <div class="rx-segment alert-severity-filter" role="group" aria-label={t('rxAlertFilter')}>
+          {ALERT_SEVERITY_FILTERS.map((level) => (
+            <button key={level} type="button" aria-pressed={alertFilter === level} class={alertFilter === level ? 'is-active' : ''} onClick={() => setAlertFilter(level)}>
+              {level === 'all' ? t('filterAll') : t(SEVERITY_KEYS[level])} <b>{alertsForSeverity(alerts, level).length}</b>
+            </button>
+          ))}
         </div>
         <LoadError error={alertsLoadError} onRetry={retryAlerts} text={t} />
         {alertsError && !isAlertFormOpen && <p class="admin-notice" role="alert">{alertsError}</p>}
